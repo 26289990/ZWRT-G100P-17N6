@@ -1,0 +1,70 @@
+Subject: [PATCH] mac80211: backports Linux 7.3 compatibility fixes
+
+1. Guard legacy SOCKWQ_ASYNC_* macros in backport-include/linux/net.h with
+   LINUX_VERSION_IS_LESS(4,4,0) because newer kernels define them as enum
+   constants rather than preprocessor macros.
+2. Include <linux/hex.h> for mac_pton() and return const struct ns_common *
+   from wiphy_namespace() on Linux >= 6.19 / 7.x.
+
+--- a/backport-include/linux/net.h
++++ b/backport-include/linux/net.h
+@@ -4,11 +4,13 @@
+ #include <linux/static_key.h>
+ 
+ 
++#if LINUX_VERSION_IS_LESS(4,4,0)
+ #ifndef SOCKWQ_ASYNC_NOSPACE
+ #define SOCKWQ_ASYNC_NOSPACE   SOCK_ASYNC_NOSPACE
+ #endif
+ #ifndef SOCKWQ_ASYNC_WAITDATA
+ #define SOCKWQ_ASYNC_WAITDATA   SOCK_ASYNC_WAITDATA
+ #endif
++#endif
+ 
+ #endif /* __BACKPORT_LINUX_NET_H */
+--- a/net/wireless/sysfs.c
++++ b/net/wireless/sysfs.c
+@@ -10,6 +10,9 @@
+ #include <linux/device.h>
+ #include <linux/module.h>
+ #include <linux/netdevice.h>
++#if LINUX_VERSION_IS_GEQ(6,19,0)
++#include <linux/hex.h>
++#endif
+ #include <linux/nl80211.h>
+ #include <linux/rtnetlink.h>
+ #include <net/cfg80211.h>
+@@ -174,12 +177,21 @@ static SIMPLE_DEV_PM_OPS(wiphy_pm_ops, w
+ #define WIPHY_PM_OPS NULL
+ #endif
+ 
++#if LINUX_VERSION_IS_GEQ(6,19,0)
++static const struct ns_common *wiphy_namespace(const struct device *d)
++{
++	struct wiphy *wiphy = container_of(d, struct wiphy, dev);
++
++	return to_ns_common(wiphy_net(wiphy));
++}
++#else
+ static const void *wiphy_namespace(const struct device *d)
+ {
+ 	struct wiphy *wiphy = container_of(d, struct wiphy, dev);
+ 
+ 	return wiphy_net(wiphy);
+ }
++#endif
+ 
+ struct class ieee80211_class = {
+ 	.name = "ieee80211",
+--- a/net/mac80211/debugfs_netdev.c
++++ b/net/mac80211/debugfs_netdev.c
+@@ -8,6 +8,9 @@
+ 
+ #include <linux/kernel.h>
+ #include <linux/device.h>
++#if LINUX_VERSION_IS_GEQ(6,19,0)
++#include <linux/hex.h>
++#endif
+ #include <linux/if.h>
+ #include <linux/if_ether.h>
+ #include <linux/interrupt.h>
