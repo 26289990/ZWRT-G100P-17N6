@@ -1,4 +1,4 @@
-# ZTE ZXEN G100S-17N3 Wi-Fi 7 MLO、802.11r/k/v 漫游与原生 Mesh 配置指南（`v1.1.0`）
+# ZTE ZXEN G100S-17N3 Wi-Fi 7 MLO、802.11r/k/v 漫游与原生 Mesh 配置指南（`v1.0.0`）
 
 > **安全与默认策略说明**
 > - 本固件内置的 `/etc/uci-defaults/96-g100s-wifi-mesh` **不会修改已有的 `/etc/config/wireless` 配置**（保留配置升级时 0 改动）；仅在新刷未配置设备上补齐 `country='CN'`、`ieee80211k='1'`、`bss_transition='1'`，并默认启用被动安全模式 `usteer`（无强制踢人）。
@@ -10,7 +10,7 @@
 
 在 G100S-17N3（MediaTek **MT7993** `14c3:7993`，2.4 GHz `radio0` + 5 GHz `radio1`，无 6 GHz）+ iStoreOS `25.12.6` 实测确认：
 
-| 能力 | `v1.1.0` 状态 | 说明 |
+| 能力 | `v1.0.0` 状态 | 说明 |
 | --- | --- | --- |
 | **Wi-Fi 7 MLO（2.4G + 5G）** | **四层代码支持，按需 CLI 启用** | `mt7996e` + `backports-6.18.55` + `wpad-openssl`（`hostapd v2.12-devel`）+ 已修复 2 处 `wifi-scripts` 缺陷；因 LuCI 暂不支持 `list device` 数组且 MLO 强制 WPA3，不作为默认配置 |
 | **802.11k / 802.11v / 802.11r 漫游** | **原生支持 + `usteer` 协同** | 内置 `usteer` + `luci-app-usteer`（中文界面）+ `hostapd-utils`（`hostapd_cli`）；支持多 AP 有线回程无缝漫游 |

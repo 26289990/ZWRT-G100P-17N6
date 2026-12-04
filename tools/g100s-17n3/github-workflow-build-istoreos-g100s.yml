@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional GitHub Release tag (e.g. v1.1.0); leave empty for artifact-only build"
+        description: "Optional GitHub Release tag (e.g. v1.0.0); leave empty for artifact-only build"
         required: false
         default: ""
       publish_kmods:
