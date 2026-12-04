@@ -1,10 +1,11 @@
 # iStoreOS 25.12.6 for ZTE ZXEN G100S-17N3 / G100P-17N3（`v1.0.0`）
 
-> 基于官方 **[istoreos/istoreos](https://github.com/istoreos/istoreos)**（`25.12.6`）源码构建，深度适配中兴 **ZX279133 + Linux 7.3.6** 硬件平台，统一采用 **464 MiB 单系统 UBI 分区布局**（可写 `/overlay` 约 **385 MiB**），支持构建**零 ABI 漂移签名在线 `kmod` 源**，内置一机一码 **MT7993 射频校准**、**802.11r/k/v + `usteer` 漫游**与 **FTTR 下行光口遥测**。
+> 基于官方 **[istoreos/istoreos](https://github.com/istoreos/istoreos)**（`25.12.6`）源码构建，深度适配中兴 **ZX279133 + Linux 7.3.6** 硬件平台，统一采用 **464 MiB 单系统 UBI 分区布局**（可写 `/overlay` 约 **385 MiB**），配备**零 ABI 漂移签名在线 `kmod` 源**、一机一码 **MT7993 射频校准**、**802.11r/k/v + `usteer` 漫游**与 **FTTR 下行光口遥测**。
 
 ### 快速入口
-- 📦 **当前分发方式**：本仓库当前仅提供 **`v1.0.0` 完整源码**（暂未挂出预编译固件 Release 与在线 `gh-pages` `kmod` 源），请按下方「[从源码复现编译](#从源码复现编译ubuntu-2404--debian-linux)」自行编译，或使用仓库内 Actions 模板构建个人 Release。
-- 🌱 **纯净上游 ImmortalWrt 最小补丁分支**：👉 **[Heroicus/ZWRT-G100S](https://github.com/Heroicus/ZWRT-G100S)**（直接基于 `fxfall/ZWRT` + Linux `7.3.7`，保持官方稳定软件源零改动）
+- 📦 **`v1.0.0` 正式版固件下载**：👉 **[Releases / v1.0.0](https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v1.0.0)**
+- 🧩 **官方签名在线 `kmod` 源（零 ABI 漂移）**：`https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.0.0/packages.adb`
+- 🌱 **纯净上游 ImmortalWrt 最小补丁分支**：👉 **[Heroicus/ZWRT-G100S](https://github.com/Heroicus/ZWRT-G100S)**（基于 `fxfall/ZWRT` + Linux `7.3.7`，保持官方稳定软件源零改动，同样提供 `v1.0.0` 固件）
 - 📖 **完整刷机、上网配置与救砖教程（Windows / macOS / Linux）**：👉 **[docs/INSTALL_GUIDE_ZH.md](docs/INSTALL_GUIDE_ZH.md)**
 - 📡 **Wi-Fi 7 MLO、802.11r/k/v 漫游与原生 802.11s Mesh 指南**：👉 **[docs/WIFI7_MLO_MESH_GUIDE_ZH.md](docs/WIFI7_MLO_MESH_GUIDE_ZH.md)**
 - 🔬 **硬件逆向档案（FTTR Mini-OLT / VoIP / PCA9535 / 射频校准）与路线图**：👉 **[docs/HARDWARE_ROADMAP_ZH.md](docs/HARDWARE_ROADMAP_ZH.md)**
@@ -23,7 +24,7 @@
 | **统一分区布局** | **464 MiB 单系统布局**（`compat_version = 2.0`）：完整保留前 28 MiB 原厂引导/校准分区（`mtd0–mtd6`）与末尾 4 MiB BBT；`mtd7` 16 MiB `kernel` + `mtd8` **464 MiB `ubi`**（实测可写 `/overlay` 约 **385 MiB**） |
 | **一机一码 MT7993 射频校准** | 开机通过 `11-mt76-caldata` 只读挂载原厂 `/dev/mtd4`（`wlan` JFFS2），提取每台机器独有的 `/caldata` 射频表与 `/paramtag` 原厂 Wi-Fi MAC，失败自动回退至内置 ROM 校准表 |
 | **完整指示灯与按键映射** | 完整映射 `PCA9535 @ 0x21` 指示灯（`green:wlan` 采用 `phy0radio` 联控 2.4G+5G；暴露 `green:olt`/`vpn`/`usb`/`lan1/2/3/5`），为 `Reset`/`WLAN` 按键添加 60 ms 防抖；严格锁定 `PCA9535 @ 0x22`（保护 MT7993 供电轨） |
-| **零 ABI 漂移签名 `kmod` 源** | 配套构建模板支持内置 ECDSA P-256 信任公钥并发布至 `gh-pages/kmods/<release_tag>/packages.adb`；单次同构编译 ~245 个 `kmod`（含 Docker `veth`/`br-netfilter`/`ipvs`/cgroup、CAKE SQM、USB 4G/5G 网卡/串口、NFSv3/v4、XFS、L2TP/PPTP 等），通过 5 道 ABI/签名门禁，发布后可直接 `apk update && apk add kmod-*` |
+| **零 ABI 漂移签名 `kmod` 源** | 预编译固件内置 ECDSA P-256 信任公钥并自动接入 `gh-pages/kmods/v1.0.0/packages.adb`；单次同构编译 245 个 `kmod`（含 Docker `veth`/`br-netfilter`/`ipvs`/cgroup、CAKE SQM、USB 4G/5G 网卡/串口、NFSv3/v4、XFS、L2TP/PPTP 等），通过 5 道 ABI/签名门禁，直接支持 `apk update && apk add kmod-*` |
 | **512 MiB 内存固化优化** | 固件默认集成 `nf_conntrack_max=32768`、`vm.vfs_cache_pressure=120`、`quickstart` Go 内存上限（`GOGC=35 GOMEMLIMIT=18MiB`）、192 MiB `zstd` ZRAM、`schedutil` 动态调频（`500–1000 MHz`），并在新装未配置时可逆停用空闲 NAS/WebTTY 守护进程 |
 | **Wi-Fi 7 MLO / 漫游 / Mesh** | 修复 `wifi-scripts` 两处上游缺陷（MLO 建口错误返回 + 扩展特性掩码）；内置 `usteer` + `luci-app-usteer`（中文，默认安全被动模式）+ `hostapd-utils`；保留 `wpad-openssl` 原生支持 802.11s Mesh / Multi-AP / 802.11r/k/v |
 | **FTTR 下行光口 Phase 1 遥测** | 内核补丁 `431` + `zte-ponctl fttr-status` + LuCI 概览卡片识别板载 **`ZX279201` Mini-OLT** 与 **`UX3326S @ i2c-1 0x60`** 光模块；默认严格锁定 1490 nm 下行激光关闭（`npu.zx279201_fttr_ctrl_en=0`），支持按需读取本机 `mtd3/bob_ux3326s.bin` 校准 |
@@ -41,14 +42,14 @@
 | 内存 | 可用约 `243 MiB`（升级前约 `236 MiB`）；`nf_conntrack_max=32768`、`vfs_cache_pressure=120` 生效；空闲 NAS / WebTTY 服务默认关闭 |
 | 漫游 | `usteerd` 运行并接管 2.4G / 5G 两个 AP |
 | FTTR 下行光口 | `ZX279201` 与 `UX3326S @ i2c-1 0x60` 识别正常；`tx_disable=1`；写 `tx_disable=0` 被内核以 `EPERM` 拒绝 |
-| 签名 `kmod` 源 | 启用 CI 发布签名 `kmod` 源后，`apk update` 与 `apk add kmod-veth` 加载正常（`vermagic 7.3.6 SMP preempt mod_unload aarch64`） |
+| 签名 `kmod` 源 | `apk update` 接入 `kmods/v1.0.0`，通过 5 道 ABI 与离线签名验证（`vermagic 7.3.6 SMP preempt mod_unload aarch64`） |
 | 稳定性 | 内核日志无 Oops / Panic / Call Trace |
 
 > 升级说明：由旧版通用 MAC 固件保留配置升级后，Wi-Fi 会改用本机出厂 MAC（BSSID 变化），终端重新连接一次即可；如曾在 `/etc/sysupgrade.conf` 手动保留 `mt7990_eeprom*.bin`，请先删除该行再升级，以免覆盖本机射频校准。物理按键与面板指示灯外观需在实机上自行按压 / 目视确认。
 
 ---
 
-## 编译产物与刷机工具清单
+## `v1.0.0` 发布文件清单
 
 | 文件名 | 用途 |
 | --- | --- |
@@ -64,13 +65,13 @@
 
 ## 刷机后快速上手
 
-1. **已有 464 MiB 单系统用户**：直接在后台 **系统 → 备份与升级** 上传自编译的 `squashfs-sysupgrade.bin` 即可保留配置一键升级（升级脚本会自动清理旧版单频 `system.led_wlan` 覆盖项，不会改动已配置的 Wi-Fi SSID/密码）。
+1. **已有 464 MiB 单系统用户**：直接在后台 **系统 → 备份与升级** 上传 `v1.0.0` 的 `squashfs-sysupgrade.bin` 即可保留配置一键升级（升级脚本会自动清理旧版单频 `system.led_wlan` 覆盖项并接入 `v1.0.0` 签名 `kmod` 源，不会改动已配置的 Wi-Fi SSID/密码）。
 2. **首次刷机用户**：刷入完成重启约 **60–90 秒** 后，电脑网线接光猫任意 LAN 口并设为自动获取 IP（DHCP），访问 **`http://192.168.100.1/`**（默认密码 `password`）。
 3. **打开左侧菜单「光猫模块」**：
    - **概览状态**：查看上行光路（`O5`）、RX/TX 光功率、6 个物理网口（含 `LAN1 2.5G`）、NPU 加速与 **FTTR 下行光口（ZX279201 / UX3326S）** 遥测状态。
    - **光猫配置**：填写宽带制式、LOID/SN、拨号接口（如 `pon.41`）与 PPPoE 账密，开启 **全锥型 NAT** 与 **NPU 硬件卸载**。
    - **硬件加速 / 诊断维护**：管理 NPU 流表卸载、FullCone NAT、BBR、CPU 调频、8 级硬件队列 SQM、光模块校准与分区备份。
-4. **在线安装扩展内核模块（若已通过 CI 模板自建签名 `gh-pages` `kmod` 源）**：
+4. **在线安装扩展内核模块（Docker / CAKE / USB 网卡等）**：
    ```sh
    apk update
    apk add kmod-veth kmod-br-netfilter kmod-sched-cake

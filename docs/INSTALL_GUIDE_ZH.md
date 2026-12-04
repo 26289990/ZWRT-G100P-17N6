@@ -2,7 +2,8 @@
 
 本教程适用于 **Windows / macOS / Linux**，覆盖**原厂中兴系统免拆机直刷**、**日常 Web 一键升级**、**首次联网与全锥型 NAT / 2.5G 配置**、**签名在线 `kmod` 源安装**以及 **USB-TTL 串口救砖**全流程。
 
-- **固件获取方式**：本仓库当前仅提供 `v1.0.0` 完整源码（暂未发布预编译固件 Release 与在线 `gh-pages` `kmod` 源），请先按 [README 编译指南](../README.md#从源码复现编译ubuntu-2404--debian-linux) 自行编译（或使用仓库 Actions 模板构建个人 Release）
+- **正式版下载**：[Releases / v1.0.0](https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v1.0.0)
+- **签名在线 `kmod` 源**：`https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.0.0/packages.adb`
 - **刷完默认后台**：`http://192.168.100.1/`（默认密码 `password`，默认简体中文）
 - **分区架构**：**464 MiB 单系统 UBI 布局**（`compat_version = 2.0`，可写 `/overlay` 约 **385 MiB**）
 
@@ -30,7 +31,7 @@
 
 ## 二、准备文件与校验 SHA-256
 
-将自编译产出的以下文件（固件位于 `bin/targets/zte/zx279133/`，辅助工具位于 `tools/g100s-17n3/`，若使用仓库 Actions 模板构建则从个人 Release / Artifact 获取）集中到电脑同一目录（日常 Web 升级只需准备 `squashfs-sysupgrade.bin` 与校验值）：
+从 **[v1.0.0 Release](https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v1.0.0)** 下载以下文件到电脑同一目录（日常 Web 升级只需下载 `squashfs-sysupgrade.bin` 与 `SHA256SUMS.txt`）：
 
 - `istoreos-zte-zx279133-zte_g100s-17n3-squashfs-sysupgrade.bin`（正式版 464M 固件）
 - `istoreos-zte-zx279133-zte_g100s-17n3-transit-464m-initramfs.itb`（轻量 XZ 内存过渡/救砖镜像，约 10 MiB）
@@ -259,7 +260,7 @@ bootm 0x88000000#config-1
 - **2. 一直停在 `O2 / O3 / O4` 或提示 `O7 静默`？**
   - 检查 **光猫配置 → 基础接入与认证** 中的工作制式（XG-PON vs GPON）、SN、LOID、Password 与运营商标识（`CTC` / `CMCC` / `CUCC`）是否与原厂光猫一致；部分地区需在「设备标识与伪装」同步原光猫 MAC 或将 OMCC 版本设为 `0xa0`。
 - **3. 如何在线安装 Docker / CAKE / USB 网卡等内核模块（`kmod-*`）？**
-  - 本地从源码直接编译时，`/etc/apk/repositories.d/g100s-kmods.list` 中的 GitHub Pages `kmod` 源默认处于注释状态（避免未发布 `gh-pages` 时 `apk update` 报 404）；建议在 `make menuconfig` 中随固件同构编译所需模块，或使用 [`tools/g100s-17n3/github-workflow-build-istoreos-g100s.yml`](../tools/g100s-17n3/github-workflow-build-istoreos-g100s.yml) 传入 `release_tag` 与 `publish_kmods=true` 自动签名并发布个人 `gh-pages` 零 ABI 漂移 `kmod` 源后再执行 `apk update && apk add kmod-*`。
+  - `v1.0.0` 官方预编译固件已内置 ECDSA P-256 签名公钥并默认启用版本锁定的签名 `kmod` 源（`/etc/apk/repositories.d/g100s-kmods.list` → `https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.0.0/packages.adb`），与当前 `Linux 7.3.6` 内核和 `mt7996e` / `ZX279133 NPU` 零 ABI 漂移。直接执行 `apk update && apk add kmod-veth kmod-br-netfilter kmod-sched-cake` 等即可免编译安全安装。（若从源码自行编译，该文件默认注释以避免 ABI 漂移，可在 `make menuconfig` 中同构编译或通过仓库 Actions 模板自建签名源。）
 - **4. 需要使用 Samba4 文件共享或网页终端（ttyd）但未自动启动？**
   - 为给 512 MiB 内存机型留足余量，`v1.0.0` 在全新未配置安装时默认关闭空闲的 `samba4`/`wsdd2`/`avahi-daemon`/`dbus`/`ttyd`（保留配置升级且已配置共享的用户不受影响）。如需使用，直接在后台 **系统 → 启动项** 开启 `samba4`（或 **服务 → 终端** 勾选启用 `ttyd`）即可。
 - **5. 忘记后台密码或改错网络配置进不去后台？**
