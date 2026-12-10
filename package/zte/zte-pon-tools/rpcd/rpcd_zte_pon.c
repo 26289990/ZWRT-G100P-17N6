@@ -6,7 +6,15 @@
  *   - < 0.20 ms ubus RPC response time
  *   - Delta static_gen protocol (~480 B steady tick vs ~16 KB full dump)
  *   - Atomic viewer heartbeat waking zte-pond 2s sampling on demand
+ *
+ * Compiled by the package Makefile with -std=c11 and no feature-test macro, so
+ * clock_gettime()/CLOCK_MONOTONIC would stay hidden behind musl's
+ * __POSIX_VISIBLE guard. Declare _GNU_SOURCE before the first system header.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
