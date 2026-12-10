@@ -19,6 +19,12 @@ DEFAULT_PACKAGES += \
 	kmod-zte-fnoffload \
 	kmod-nf-flow \
 	kmod-nft-offload \
+	kmod-nft-compat \
+	kmod-ipt-core \
+	kmod-ipt-conntrack \
+	kmod-ipt-conntrack-extra \
+	kmod-ipt-ipopt \
+	kmod-ipt-ipset \
 	kmod-nf-nat6 \
 	kmod-ip6-tunnel \
 	kmod-sit \
@@ -68,6 +74,8 @@ DEFAULT_PACKAGES += \
 	libopenssl-conf \
 	libopenssl-devcrypto \
 	openssl-util \
+	autocore \
+	cpufreq \
 	luci-app-cpufreq \
 	luci-i18n-cpufreq-zh-cn
 
