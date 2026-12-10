@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "zte_pond.h"
+#include "zte_pon_shm.h"
 
 #include <dirent.h>
 #include <errno.h>
