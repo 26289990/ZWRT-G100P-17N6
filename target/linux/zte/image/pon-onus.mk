@@ -139,3 +139,42 @@ define Device/zte_g100s-17n3-migrate
   SUPPORTED_DEVICES += zte,g100s-17n3 zte,zxen-g100s-17n3
 endef
 TARGET_DEVICES += zte_g100s-17n3-migrate
+
+define Device/zte_g100p-17n3-256m
+  $(Device/zte-xgpon-onu-nand-ubi)
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXEN G100P-17N3
+  DEVICE_VARIANT := 256M NAND
+  DEVICE_DTS := zx279133-zte-g100p-17n3-256m
+  DEVICE_COMPAT_VERSION := 1.0
+  DEVICE_COMPAT_MESSAGE := 256 MiB NAND single-system UBI layout (mtd7 16 MiB kernel @ 0x1700000 + mtd8 213 MiB ubi)
+  KERNEL_SIZE := 15360k
+  DEVICE_PACKAGES += kmod-mt7996e kmod-mt7990-firmware wpad-openssl iw iwinfo uboot-envtools
+  SUPPORTED_DEVICES += zte,g100p-17n3-256m
+endef
+TARGET_DEVICES += zte_g100p-17n3-256m
+
+define Device/zte_g100p-17n3-256m-migrate
+  $(Device/zte-xgpon-onu-nand-ubi)
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXEN G100P-17N3
+  DEVICE_VARIANT := 256M NAND RAM Transit & Recovery Initramfs
+  DEVICE_DTS := zx279133-zte-g100p-17n3-256m-migrate
+  DEVICE_COMPAT_VERSION := 1.0
+  KERNEL_SIZE := 15360k
+  DEVICE_PACKAGES := kmod-zte-npu kmod-zte-direct-ge dropbear openssh-sftp-server dnsmasq mtd ubi-utils nand-utils uboot-envtools \
+	-kmod-npu-tun -kmod-zte-fnoffload -kmod-nf-flow -kmod-nft-offload -kmod-nf-nat6 \
+	-kmod-ip6-tunnel -kmod-sit -kmod-ipip -kmod-gre -kmod-gre6 -kmod-wireguard -kmod-vxlan \
+	-ds-lite -6in4 -6rd -gre -wireguard-tools -luci-proto-ipv6 -luci-proto-wireguard -luci-proto-gre \
+	-ethtool -kmod-ipsec -kmod-ipsec4 -kmod-ipsec6 -kmod-xfrm-interface -kmod-nft-xfrm -xfrm -luci-proto-xfrm \
+	-kmod-tls -kmod-dm -kmod-crypto-essiv -kmod-macsec \
+	-kmod-crypto-aead -kmod-crypto-authenc -kmod-crypto-cbc -kmod-crypto-ccm -kmod-crypto-cmac \
+	-kmod-crypto-ctr -kmod-crypto-des -kmod-crypto-ecb -kmod-crypto-echainiv -kmod-crypto-gcm \
+	-kmod-crypto-hmac -kmod-crypto-md5 -kmod-crypto-seqiv -kmod-crypto-sha1 -kmod-crypto-sha256 \
+	-kmod-crypto-sha512 -kmod-crypto-user -zx-sec-ctl \
+	-libopenssl-conf -libopenssl-devcrypto -openssl-util \
+	-luci-app-cpufreq -luci-i18n-cpufreq-zh-cn
+  IMAGES :=
+  SUPPORTED_DEVICES += zte,g100p-17n3-256m
+endef
+TARGET_DEVICES += zte_g100p-17n3-256m-migrate
