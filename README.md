@@ -1,11 +1,11 @@
-# iStoreOS 25.12.6 for ZTE ZXEN G100S-17N3 / G100P-17N3（`v1.2.1`）
+# iStoreOS 25.12.6 for ZTE ZXEN G100S-17N3 / G100P-17N3（`v1.2.2`）
 
 > 基于官方 **[istoreos/istoreos](https://github.com/istoreos/istoreos)**（`25.12.6`）源码构建，深度适配中兴 **ZX279133 + Linux 7.3.8** 硬件平台（平台层随上游 **[fxfall/ZWRT](https://github.com/fxfall/ZWRT)** 演进），覆盖 **464 MiB（G100S-17N3）** 与 **256 MiB（G100P-17N3）** 两套 NAND 布局，配备**零 ABI 漂移签名在线 `kmod` 源**、**ZX279201 伴生 2.5G 口 NPU 硬件卸载**、**带 0x0703 tag 帧的 IDM 硬件校验和**、一机一码 **MT7993 射频校准**、**802.11r/k/v + `usteer` 漫游**与 **FTTR 下行光口遥测**。
 
 ### 快速入口
 
-- 📦 **最新固件下载**：👉 **[Releases / v1.2.1](https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v1.2.1)**
-- 🧩 **签名在线 `kmod` 源（零 ABI 漂移）**：`https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.2.1/packages.adb`
+- 📦 **最新固件下载**：👉 **[Releases / v1.2.2](https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v1.2.2)**
+- 🧩 **签名在线 `kmod` 源（零 ABI 漂移）**：`https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.2.2/packages.adb`
 - 🌱 **纯净上游 ImmortalWrt 最小补丁分支**：👉 **[Heroicus/ZWRT-G100S](https://github.com/Heroicus/ZWRT-G100S)**（基于 `fxfall/ZWRT`）
 - 📖 **刷机、上网配置与救砖教程（Windows / macOS / Linux）**：👉 **[docs/INSTALL_GUIDE_ZH.md](docs/INSTALL_GUIDE_ZH.md)**
 - 💾 **256M 缩水版（G100P-17N3）专用移植与刷机文档**：👉 **[docs/G100P_256M_PORT_ZH.md](docs/G100P_256M_PORT_ZH.md)**
@@ -30,7 +30,8 @@
 
 | 版本 | 内容 |
 | --- | --- |
-| `v1.2.1`（当前） | 同步上游修复：IPsec kTLS 分片 SG/PD0 优化（`258` 补丁）、Wi-Fi WOE direct-TUN 快速路径、多口 WAN/伴生口微调、`zte-pon-mgr` PON 模式硬件能力限定；**kmod 源默认激活** |
+| `v1.2.2`（当前） | 开启 `CONFIG_INET_DIAG` + `kmod-inet-diag`；**Wi-Fi D-15 快速路径 STA glue**（`zte_wltbl_sta_update` 接入 mt76 `sta_state`，修复 D-15 开启后客户端断网）；kmod 源指向 v1.2.2 |
+| `v1.2.2` | 同步上游修复：IPsec kTLS 分片 SG/PD0 优化（`258` 补丁）、Wi-Fi WOE direct-TUN 快速路径、多口 WAN/伴生口微调、`zte-pon-mgr` PON 模式硬件能力限定；kmod 源默认激活 |
 | `v1.2.0` | **平台升级 Linux 7.3.8**（并入 fxfall/ZWRT 平台层 + PR #2）：修复 2.5G 伴生口 NPU 卸载被 PPU 微码丢弃（SDT0 行缺 UNI57 成员 → drop reason 31），`companion_hw_offload`（默认 on）；带 0x0703 tag 帧走 IDM 硬件校验和；新增 256M 板型 |
 
 更早版本（PON v4 遥测、首版 464M 布局）见 [Releases](https://github.com/Heroicus/ZWRT-G100S-17N3/releases)。
@@ -48,7 +49,7 @@
 | **系统底座** | 官方原版 **iStoreOS `25.12.6`** + **Linux `7.3.8`**（简体中文，Argon + QuickStart + iStore 应用商店） |
 | **一机一码 MT7993 射频校准** | 开机通过 `11-mt76-caldata` 只读挂载原厂 `/dev/mtd4`（`wlan` JFFS2），提取每台机器独有的 `/caldata` 射频表与 `/paramtag` 原厂 Wi-Fi MAC，失败自动回退至内置 ROM 校准表 |
 | **完整指示灯与按键映射** | 完整映射 `PCA9535 @ 0x21` 指示灯（`green:wlan` 采用 `phy0radio` 联控 2.4G+5G；暴露 `green:olt`/`vpn`/`usb`/`lan1/2/3/5`），为 `Reset`/`WLAN` 按键添加 60 ms 防抖；严格锁定 `PCA9535 @ 0x22`（保护 MT7993 供电轨） |
-| **零 ABI 漂移签名 `kmod` 源** | 预编译固件内置 ECDSA P-256 信任公钥（签名身份 `56b9ce03`，所有版本一致）并默认接入 `gh-pages/kmods/<版本>/packages.adb`；247 个 `kmod`（含 Docker `veth`/`br-netfilter`/`ipvs`/cgroup、CAKE SQM、USB 4G/5G 网卡/串口、NFSv3/v4、XFS、L2TP/PPTP 等），直接支持 `apk update && apk add kmod-*` |
+| **零 ABI 漂移签名 `kmod` 源** | 预编译固件内置 ECDSA P-256 信任公钥（签名身份 `56b9ce03`，所有版本一致）并默认接入 `gh-pages/kmods/<版本>/packages.adb`；248 个 `kmod`（含 Docker `veth`/`br-netfilter`/`ipvs`/cgroup、CAKE SQM、USB 4G/5G 网卡/串口、NFSv3/v4、XFS、L2TP/PPTP 等），直接支持 `apk update && apk add kmod-*` |
 | **512 MiB 内存固化优化** | 固件默认集成 `nf_conntrack_max=32768`、`vm.vfs_cache_pressure=120`、`quickstart` Go 内存上限（`GOGC=35 GOMEMLIMIT=18MiB`）、192 MiB `zstd` ZRAM、`schedutil` 动态调频（`500–1000 MHz`），并在新装未配置时可逆停用空闲 NAS/WebTTY 守护进程 |
 | **Wi-Fi 7 MLO / 漫游 / Mesh** | 修复 `wifi-scripts` 两处上游缺陷（MLO 建口错误返回 + 扩展特性掩码）；内置 `usteer` + `luci-app-usteer`（中文，默认安全被动模式）+ `hostapd-utils`；保留 `wpad-openssl` 原生支持 802.11s Mesh / Multi-AP / 802.11r/k/v |
 | **FTTR 下行光口 Phase 1 遥测** | `zte-ponctl fttr-status` + LuCI 概览卡片识别板载 **`ZX279201` Mini-OLT** 与 **`UX3326S @ i2c-1 0x60`** 光模块；默认严格锁定 1490 nm 下行激光关闭（`npu.zx279201_fttr_ctrl_en=0`），支持按需读取本机 `mtd3/bob_ux3326s.bin` 校准 |
@@ -70,7 +71,7 @@
 
 > 升级说明：由旧版通用 MAC 固件保留配置升级后，Wi-Fi 会改用本机出厂 MAC（BSSID 变化），终端重新连接一次即可；如曾在 `/etc/sysupgrade.conf` 手动保留 `mt7990_eeprom*.bin`，请先删除该行再升级，以免覆盖本机射频校准。
 
-## `v1.2.1` 发布文件清单
+## `v1.2.2` 发布文件清单
 
 **G100S-17N3（464M，compat 2.0）**
 
