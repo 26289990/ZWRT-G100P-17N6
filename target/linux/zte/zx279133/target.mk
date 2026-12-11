@@ -74,8 +74,6 @@ DEFAULT_PACKAGES += \
 	libopenssl-conf \
 	libopenssl-devcrypto \
 	openssl-util \
-	autocore \
-	cpufreq \
 	luci-app-cpufreq \
 	luci-i18n-cpufreq-zh-cn
 

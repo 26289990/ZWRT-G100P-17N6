@@ -1,0 +1,193 @@
+#!/bin/sh
+grep -qE 'zte,(g100s-17n3|g100p-17n3-256m)' /proc/device-tree/compatible 2>/dev/null || exit 0
+
+# Record 448 MiB UBI + 16 MiB rescue compat_version=3.0
+if grep -q '^mtd[0-9]\+: 1c000000 .* "ubi"$' /proc/mtd 2>/dev/null && \
+   grep -q '^mtd[0-9]\+: 01000000 .* "rescue"$' /proc/mtd 2>/dev/null; then
+	uci -q set system.@system[0].compat_version='3.0'
+	uci -q commit system
+elif grep -q '^mtd[0-9]\+: 1d000000 .* "ubi"$' /proc/mtd 2>/dev/null; then
+	uci -q set system.@system[0].compat_version='2.0'
+	uci -q commit system
+elif grep -q '^mtd[0-9]\+: 0d500000 .* "ubi"$' /proc/mtd 2>/dev/null; then
+	# G100P-17N3 256 MiB NAND single-system layout (16 MiB kernel + 213 MiB ubi)
+	uci -q set system.@system[0].compat_version='1.0'
+	uci -q commit system
+fi
+
+# Configure and enable 192 MiB zstd ZRAM for 512 MiB RAM headroom (Docker/Samba4/Wi-Fi 7)
+if [ -x /etc/init.d/zram ]; then
+	[ -z "$(uci -q get system.@system[0].zram_enabled)" ] && \
+		uci -q set system.@system[0].zram_enabled='1'
+	[ -z "$(uci -q get system.@system[0].zram_size_mb)" ] && \
+		uci -q set system.@system[0].zram_size_mb='192'
+	[ -z "$(uci -q get system.@system[0].zram_comp_algo)" ] && \
+		uci -q set system.@system[0].zram_comp_algo='zstd'
+	uci -q commit system
+	/etc/init.d/zram enable 2>/dev/null || true
+fi
+
+# Default CPU dynamic frequency scaling (schedutil, capped at 1000 MHz for thermal/stability safety)
+if [ -f /etc/config/cpufreq ]; then
+	[ -z "$(uci -q get cpufreq.@cpufreq[0].governor)" ] && \
+		uci -q set cpufreq.@cpufreq[0].governor='schedutil'
+	[ -z "$(uci -q get cpufreq.@cpufreq[0].maxfreq)" ] && \
+		uci -q set cpufreq.@cpufreq[0].maxfreq='1000000'
+	uci -q commit cpufreq
+	[ -x /etc/init.d/cpufreq ] && /etc/init.d/cpufreq enable 2>/dev/null || true
+fi
+if [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq ]; then
+	echo 1000000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || true
+fi
+
+# Keep ZX279133 NPU hardware flow offloading enabled and avoid blocking IPv6 AAAA queries
+uci -q set firewall.@defaults[0].flow_offloading='1'
+uci -q set firewall.@defaults[0].flow_offloading_hw='1'
+uci -q commit firewall
+if [ "$(uci -q get dhcp.@dnsmasq[0].filter_aaaa)" = "1" ]; then
+	uci -q set dhcp.@dnsmasq[0].filter_aaaa='0'
+	uci -q commit dhcp
+fi
+
+# Keep Samba4 and ttyd bound to LAN (do not expose to public fiber WAN after 09_istoreos)
+if [ -f /etc/config/samba4 ] && [ "$(uci -q get samba4.@samba[0].interface)" = "lan wan" ]; then
+	uci -q set samba4.@samba[0].interface='lan'
+	uci -q commit samba4
+fi
+if [ -f /etc/config/ttyd ] && [ -z "$(uci -q get ttyd.@ttyd[0].interface)" ]; then
+	uci -q set ttyd.@ttyd[0].interface='br-lan'
+	uci -q commit ttyd
+fi
+
+# Constrain Go GC/heap footprint of quickstart on 512 MiB RAM (idempotent, syntax-checked)
+if [ -f /etc/init.d/quickstart ] && \
+   ! grep -q 'GOMEMLIMIT=' /etc/init.d/quickstart && \
+   ! grep -q 'GOGC=' /etc/init.d/quickstart; then
+	QS_TMP="/etc/init.d/.quickstart.init.$$"
+	if awk '
+		!done && /^[ \t]*procd_close_instance([ \t]|$)/ {
+			print "\tprocd_set_param env GOGC=35 GOMEMLIMIT=18MiB"
+			done = 1
+		}
+		{ print }
+		END { exit(done ? 0 : 1) }
+	' /etc/init.d/quickstart > "$QS_TMP" && sh -n "$QS_TMP"; then
+		chmod 0755 "$QS_TMP"
+		mv -f "$QS_TMP" /etc/init.d/quickstart
+	else
+		rm -f "$QS_TMP"
+	fi
+fi
+
+# Disable idle NAS/discovery/WebTTY daemons once on unconfigured install for 512 MiB RAM headroom.
+# Sentinel in /etc/config/system survives sysupgrade so user Web UI choices are preserved:
+# - Samba4 / WSDD2 / Avahi / D-Bus: re-enable anytime in LuCI (System -> Startup)
+# - ttyd: re-enable anytime in LuCI (Services -> Terminal -> Config -> Enable)
+if [ "$(uci -q get system.@system[0].g100s_idle_svc_init)" != "1" ]; then
+	SAMBA_CUSTOM=0
+	[ -n "$(uci -q get samba4.@sambashare[0])" ] && SAMBA_CUSTOM=1
+	[ "$(uci -q get unishare.@global[0].enabled)" = "1" ] && SAMBA_CUSTOM=1
+	[ -f /etc/samba/smb.conf ] && [ ! -L /etc/samba/smb.conf ] && SAMBA_CUSTOM=1
+	if [ "$SAMBA_CUSTOM" = "0" ]; then
+		for svc in samba4 wsdd2 avahi-daemon dbus; do
+			[ -x "/etc/init.d/$svc" ] && "/etc/init.d/$svc" disable 2>/dev/null || true
+		done
+	fi
+
+	if [ -f /etc/config/ttyd ]; then
+		TTYD_CUSTOM=0
+		[ -n "$(uci -q get ttyd.@ttyd[1])" ] && TTYD_CUSTOM=1
+		[ -n "$(uci -q get ttyd.@ttyd[0].enable)" ] && TTYD_CUSTOM=1
+		[ -n "$(uci -q get ttyd.@ttyd[0].port)" ] && TTYD_CUSTOM=1
+		[ -n "$(uci -q get ttyd.@ttyd[0].credential)" ] && TTYD_CUSTOM=1
+		[ -n "$(uci -q get ttyd.@ttyd[0].ssl)" ] && TTYD_CUSTOM=1
+		[ -n "$(uci -q get ttyd.@ttyd[0].unix_sock)" ] && TTYD_CUSTOM=1
+		TTYD_CMD="$(uci -q get ttyd.@ttyd[0].command)"
+		[ -n "$TTYD_CMD" ] && [ "$TTYD_CMD" != "/bin/login" ] && TTYD_CUSTOM=1
+		if [ "$TTYD_CUSTOM" = "0" ]; then
+			uci -q set ttyd.@ttyd[0].enable='0'
+			uci -q commit ttyd
+		fi
+	elif [ -x /etc/init.d/ttyd ]; then
+		/etc/init.d/ttyd disable 2>/dev/null || true
+	fi
+
+	uci -q set system.@system[0].g100s_idle_svc_init='1'
+	uci -q commit system
+fi
+
+# Default Simplified Chinese UI when unset
+if [ -z "$(uci -q get luci.main.lang)" ] || [ "$(uci -q get luci.main.lang)" = "auto" ]; then
+	uci -q set luci.main.lang='zh_cn'
+	uci -q commit luci
+fi
+
+# Configure tn-netports to match real G100S-17N3 / G100P-17N3 6 physical ports (1x XG-PON + 1x 2.5G + 4x 1G)
+if [ -x /usr/libexec/rpcd/netports ] && [ ! -s /etc/config/luci_netports ]; then
+	cat <<'NP_EOF' > /etc/config/luci_netports
+config global 'global'
+	option default_additional_info 'true'
+	option default_h_mode 'true'
+	option hv_mode_switch_button 'true'
+
+config port 'pon'
+	option ifname 'pon'
+	option name 'XG-PON'
+	option type 'sfp'
+
+config port 'lan1'
+	option ifname 'lan1'
+	option name 'LAN1 (2.5G)'
+	option type 'copper'
+
+config port 'lan2'
+	option ifname 'lan2'
+	option name 'LAN2 (1G)'
+	option type 'copper'
+
+config port 'lan3'
+	option ifname 'lan3'
+	option name 'LAN3 (1G)'
+	option type 'copper'
+
+config port 'lan4'
+	option ifname 'lan4'
+	option name 'LAN4 (1G)'
+	option type 'copper'
+
+config port 'lan5'
+	option ifname 'lan5'
+	option name 'LAN5 (1G)'
+	option type 'copper'
+NP_EOF
+fi
+
+# Silence non-existent upstream target/zte/zx279133 feed entries in distfeeds.list
+for f in /etc/apk/repositories.d/distfeeds.list; do
+	[ -f "$f" ] && sed -i 's|^https\?://[^ ]*/targets/zte/zx279133/.*|# & (custom target built locally)|' "$f"
+done
+rm -f /etc/apk/repositories.d/zwrt-g100s-kmods.list
+
+# Remove legacy v1.0.0 single-band system.led_wlan (dev=phy0.0-ap0) on upgrades
+# so DTS linux,default-trigger="phy0radio" reflects combined 2.4G + 5G radio state.
+if [ "$(uci -q get system.led_wlan.sysfs)" = "green:wlan" ] && \
+   [ "$(uci -q get system.led_wlan.dev)" = "phy0.0-ap0" ]; then
+	uci -q delete system.led_wlan
+	uci -q commit system
+fi
+
+# Optional signed GitHub Pages kmod feed (commented by default in source-only builds;
+# automatically uncommented & rewritten by the CI release workflow when publishing gh-pages)
+if [ -d /etc/apk/repositories.d ] && [ ! -f /etc/apk/repositories.d/g100s-kmods.list ]; then
+	cat <<'KMOD_EOF' > /etc/apk/repositories.d/g100s-kmods.list
+# ZTE ZXEN G100S-17N3 / G100P-17N3 signed kernel modules (kmods) feed (enable after publishing gh-pages)
+# https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.0.0/packages.adb
+KMOD_EOF
+fi
+
+# Pin MT7993 PCIe Wi-Fi 7 IRQ to CPU1 on boot (keeping Ethernet/PON on CPU0)
+if [ -f /etc/rc.local ] && ! grep -q 'mt7996e' /etc/rc.local; then
+	sed -i '/^exit 0/i MT_IRQ=$(awk -F: '\''/mt7996e/{gsub(/ /,"",$1); print $1; exit}'\'' /proc/interrupts)\n[ -n "$MT_IRQ" ] && [ -w "/proc/irq/$MT_IRQ/smp_affinity" ] && echo 2 > "/proc/irq/$MT_IRQ/smp_affinity" 2>/dev/null || true' /etc/rc.local
+fi
+
+exit 0

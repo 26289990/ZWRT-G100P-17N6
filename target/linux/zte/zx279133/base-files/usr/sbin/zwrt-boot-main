@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+CFG="/tmp/fw_env.config"
+/usr/sbin/zwrt-env-init-cfg "$CFG"
+fw_setenv -c "$CFG" bootcmd "run zwrt_arm1"
+echo "Re-armed main OS boot (bootcmd=run zwrt_arm1, 2-fail auto-rescue active)."
+if [ "$1" = "--reboot" ] || [ "$1" = "-r" ]; then
+	sync
+	reboot
+else
+	echo "Run 'reboot' now (or pass --reboot) to boot main iStoreOS."
+fi

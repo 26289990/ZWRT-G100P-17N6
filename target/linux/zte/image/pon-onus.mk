@@ -18,8 +18,7 @@
 #        - `$(Device/zte-xgpon-onu-zxboot)` for legacy single-slot `kernel1`
 #          (0x99999999 FIT+SquashFS + dedicated overlay UBI) boards, or
 #        - `$(Device/zte-xgpon-onu-nand-ubi)` for standard OpenWrt raw `kernel`
-#          + shared `linux,ubi` (sysupgrade-tar) boards like F7005MV3 / G7615
-#          and the ZTE G7615AV5 (ZX279133 FTTR master, Combo PON).
+#          + shared `linux,ubi` (sysupgrade-tar) boards like F7005MV3 / G7615.
 
 ZTE_ONU_COMMON_PACKAGES := \
 	kmod-gpio-button-hotplug \
@@ -29,7 +28,6 @@ ZTE_ONU_COMMON_PACKAGES := \
 	kmod-usb-core kmod-usb-storage kmod-usb-storage-uas kmod-loop \
 	dnsmasq-full ip-full ip-bridge mdio-tools i2c-tools \
 	firewall4 nftables-json \
-	kmod-usb-ledtrig-usbport \
 	luci-base luci-mod-admin-full luci-app-firewall luci-theme-bootstrap luci-theme-design \
 	luci-proto-ipv6 luci-proto-ppp ppp ppp-mod-pppoe \
 	odhcp6c odhcpd-ipv6only \
@@ -109,3 +107,79 @@ define Device/zte_g7615
   SUPPORTED_DEVICES += zte,g7615 zte,g7615-cu zte,g7615-ct
 endef
 TARGET_DEVICES += zte_g7615
+
+define Device/zte_g100s-17n3
+  $(Device/zte-xgpon-onu-nand-ubi)
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXEN G100S-17N3
+  DEVICE_DTS := zx279133-zte-g100s-17n3
+  DEVICE_COMPAT_VERSION := 2.0
+  DEVICE_COMPAT_MESSAGE := 464 MiB single-system UBI layout (mtd7 16 MiB kernel + mtd8 464 MiB ubi)
+  KERNEL_SIZE := 15360k
+  DEVICE_PACKAGES += kmod-zte-zx279201 kmod-mt7996e kmod-mt7990-firmware wpad-openssl iw iwinfo uboot-envtools
+  SUPPORTED_DEVICES += zte,g100s-17n3 zte,zxen-g100s-17n3
+endef
+TARGET_DEVICES += zte_g100s-17n3
+
+define Device/zte_g100s-17n3-migrate
+  $(Device/zte-xgpon-onu-nand-ubi)
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXEN G100S-17N3 (464M RAM Transit & Recovery Initramfs)
+  DEVICE_DTS := zx279133-zte-g100s-17n3-migrate
+  DEVICE_COMPAT_VERSION := 2.0
+  KERNEL_SIZE := 15360k
+  DEVICE_PACKAGES := kmod-zte-npu kmod-zte-direct-ge dropbear openssh-sftp-server dnsmasq mtd ubi-utils nand-utils uboot-envtools \
+	-kmod-npu-tun -kmod-zte-fnoffload -kmod-nf-flow -kmod-nft-offload -kmod-nf-nat6 \
+	-kmod-ip6-tunnel -kmod-sit -kmod-ipip -kmod-gre -kmod-gre6 -kmod-wireguard -kmod-vxlan \
+	-ds-lite -6in4 -6rd -gre -wireguard-tools -luci-proto-ipv6 -luci-proto-wireguard -luci-proto-gre \
+	-ethtool -kmod-ipsec -kmod-ipsec4 -kmod-ipsec6 -kmod-xfrm-interface -kmod-nft-xfrm -xfrm -luci-proto-xfrm \
+	-kmod-tls -kmod-dm -kmod-crypto-essiv -kmod-macsec \
+	-kmod-crypto-aead -kmod-crypto-authenc -kmod-crypto-cbc -kmod-crypto-ccm -kmod-crypto-cmac \
+	-kmod-crypto-ctr -kmod-crypto-des -kmod-crypto-ecb -kmod-crypto-echainiv -kmod-crypto-gcm \
+	-kmod-crypto-hmac -kmod-crypto-md5 -kmod-crypto-seqiv -kmod-crypto-sha1 -kmod-crypto-sha256 \
+	-kmod-crypto-sha512 -kmod-crypto-user -zx-sec-ctl \
+	-libopenssl-conf -libopenssl-devcrypto -openssl-util \
+	-luci-app-cpufreq -luci-i18n-cpufreq-zh-cn
+  IMAGES :=
+  SUPPORTED_DEVICES += zte,g100s-17n3 zte,zxen-g100s-17n3
+endef
+TARGET_DEVICES += zte_g100s-17n3-migrate
+
+define Device/zte_g100p-17n3-256m
+  $(Device/zte-xgpon-onu-nand-ubi)
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXEN G100P-17N3
+  DEVICE_VARIANT := 256M NAND
+  DEVICE_DTS := zx279133-zte-g100p-17n3-256m
+  DEVICE_COMPAT_VERSION := 1.0
+  DEVICE_COMPAT_MESSAGE := 256 MiB NAND single-system UBI layout (mtd7 16 MiB kernel @ 0x1700000 + mtd8 213 MiB ubi)
+  KERNEL_SIZE := 15360k
+  DEVICE_PACKAGES += kmod-zte-zx279201 kmod-mt7996e kmod-mt7990-firmware wpad-openssl iw iwinfo uboot-envtools
+  SUPPORTED_DEVICES += zte,g100p-17n3-256m
+endef
+TARGET_DEVICES += zte_g100p-17n3-256m
+
+define Device/zte_g100p-17n3-256m-migrate
+  $(Device/zte-xgpon-onu-nand-ubi)
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXEN G100P-17N3
+  DEVICE_VARIANT := 256M NAND RAM Transit & Recovery Initramfs
+  DEVICE_DTS := zx279133-zte-g100p-17n3-256m-migrate
+  DEVICE_COMPAT_VERSION := 1.0
+  KERNEL_SIZE := 15360k
+  DEVICE_PACKAGES := kmod-zte-npu kmod-zte-direct-ge dropbear openssh-sftp-server dnsmasq mtd ubi-utils nand-utils uboot-envtools \
+	-kmod-npu-tun -kmod-zte-fnoffload -kmod-nf-flow -kmod-nft-offload -kmod-nf-nat6 \
+	-kmod-ip6-tunnel -kmod-sit -kmod-ipip -kmod-gre -kmod-gre6 -kmod-wireguard -kmod-vxlan \
+	-ds-lite -6in4 -6rd -gre -wireguard-tools -luci-proto-ipv6 -luci-proto-wireguard -luci-proto-gre \
+	-ethtool -kmod-ipsec -kmod-ipsec4 -kmod-ipsec6 -kmod-xfrm-interface -kmod-nft-xfrm -xfrm -luci-proto-xfrm \
+	-kmod-tls -kmod-dm -kmod-crypto-essiv -kmod-macsec \
+	-kmod-crypto-aead -kmod-crypto-authenc -kmod-crypto-cbc -kmod-crypto-ccm -kmod-crypto-cmac \
+	-kmod-crypto-ctr -kmod-crypto-des -kmod-crypto-ecb -kmod-crypto-echainiv -kmod-crypto-gcm \
+	-kmod-crypto-hmac -kmod-crypto-md5 -kmod-crypto-seqiv -kmod-crypto-sha1 -kmod-crypto-sha256 \
+	-kmod-crypto-sha512 -kmod-crypto-user -zx-sec-ctl \
+	-libopenssl-conf -libopenssl-devcrypto -openssl-util \
+	-luci-app-cpufreq -luci-i18n-cpufreq-zh-cn
+  IMAGES :=
+  SUPPORTED_DEVICES += zte,g100p-17n3-256m
+endef
+TARGET_DEVICES += zte_g100p-17n3-256m-migrate

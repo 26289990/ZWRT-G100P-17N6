@@ -177,7 +177,7 @@ struct zte_pon_epon_info {
 #define ZTE_MAX_SCALAR_LEN		28U
 #define ZTE_MAX_TABLE_SLOTS		128U
 #define ZTE_MAX_TABLE_ROWS		64U
-#define ZTE_MAX_ROW_LEN			24U
+#define ZTE_MAX_ROW_LEN			64U
 #define ZTE_MAX_SNAP_BYTES		4096U
 #define ZTE_MAX_UPLOAD_RECS		1024U
 #define ZTE_MAX_AVC_QUEUE		16U

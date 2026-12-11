@@ -28,6 +28,7 @@ do_zte_ubi_overlay_prepare() {
 	local f mig_mnt=/tmp/.zte_ubi_mig mig_bak=/tmp/.zte_ubi_sysupgrade.tgz
 
 	[ -e /proc/device-tree/chosen/linux,initrd-start ] && return 0
+	grep -qE '^rootfs / rootfs |^tmpfs / tmpfs ' /proc/mounts 2>/dev/null && return 0
 
 	board="$(cat /tmp/sysinfo/board_name 2>/dev/null)"
 	if [ -z "$board" ] && [ -r /proc/device-tree/compatible ]; then
@@ -67,7 +68,7 @@ do_zte_ubi_overlay_prepare() {
 	done
 
 	if [ "$has_rootfs" -eq 1 ]; then
-		# Shared OpenWrt UBI (SR1010 Max / F7005MV3 / G7615): rootfs is live on ubiblock.
+		# Shared OpenWrt UBI (SR1010 Max / F7005MV3 / G7615 / G100S-17N3): rootfs is live on ubiblock.
 		# Never format/detach; only create rootfs_data in free space if absent.
 		if [ "$has_rootfs_data" -eq 0 ] && [ -c /dev/ubi0 ] && command -v ubimkvol >/dev/null 2>&1; then
 			echo "zx279133-preinit: creating missing rootfs_data volume on shared ubi0..." > /dev/kmsg
@@ -76,6 +77,16 @@ do_zte_ubi_overlay_prepare() {
 		zte_ubi_ensure_nodes
 		return 0
 	fi
+
+	# Never fall through to destructive ubiformat/flash_erase/ubirmvol on
+	# shared-UBI boards whose permanent SquashFS rootfs resides inside `ubi`.
+	case "$board" in
+		zte,g100s-17n3|zte,g100p-17n3-256m|zte,f7005mv3|zte,zx279133-sr1010-max|zte,g7615|zte,g7615-cu|zte,g7615-ct)
+			echo "zx279133-preinit: shared-UBI board $board without visible rootfs volume; refusing destructive recovery" > /dev/kmsg
+			zte_ubi_ensure_nodes
+			return 0
+			;;
+	esac
 
 	if [ "$has_rootfs_data" -eq 0 ]; then
 		echo "zx279133-preinit: formatting /dev/mtd${mtd_idx} and creating UBI rootfs_data..." > /dev/kmsg

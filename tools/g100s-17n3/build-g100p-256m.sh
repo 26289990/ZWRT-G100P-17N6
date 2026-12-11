@@ -18,9 +18,11 @@ cd "$TOPDIR"
 
 JOBS="$(nproc)"
 DO_DEPS=0
+FEEDS_UPDATE=1
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--deps) DO_DEPS=1 ;;
+		--no-feeds-update) FEEDS_UPDATE=0 ;;
 		-j) shift; JOBS="$1" ;;
 		*) echo "unknown arg $1" >&2; exit 2 ;;
 	esac
@@ -60,7 +62,7 @@ if [ ! -f private-key.pem ]; then
 fi
 [ -f public-key.pem ] || openssl ec -in private-key.pem -pubout -out public-key.pem 2>/dev/null
 
-./scripts/feeds update -a
+[ "$FEEDS_UPDATE" -eq 1 ] && ./scripts/feeds update -a
 ./scripts/feeds install -a
 
 cp configs/g100p-17n3-256m-istoreos-25.12.defconfig .config

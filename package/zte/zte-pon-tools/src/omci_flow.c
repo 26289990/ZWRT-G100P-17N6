@@ -357,8 +357,8 @@ dedup_rule:
 	return n;
 }
 
-static void add_resolved_flow(struct zte_pon_flow *flows, uint32_t *cnt,
-			      struct zte_pon_flow f)
+static bool add_resolved_flow(struct zte_pon_flow *flows, uint32_t *cnt,
+			      struct zte_pon_flow f, uint32_t *dropped)
 {
 	uint32_t i;
 
@@ -371,11 +371,16 @@ static void add_resolved_flow(struct zte_pon_flow *flows, uint32_t *cnt,
 		    flows[i].vlan_act == f.vlan_act) {
 			flows[i].pbit_mask |= f.pbit_mask;
 			flows[i].aes_enable |= f.aes_enable;
-			return;
+			return true;
 		}
 	}
-	if (*cnt < ZTE_PON_MAX_FLOWS)
+	if (*cnt < ZTE_PON_MAX_FLOWS) {
 		flows[(*cnt)++] = f;
+		return true;
+	}
+	if (dropped)
+		(*dropped)++;
+	return false;
 }
 
 struct mc_iwtp_entry {
@@ -506,8 +511,9 @@ static bool has_mc_flow_for_ani(const struct zte_pon_flow *flows, uint32_t cnt,
 	return false;
 }
 
-static void emit_mc_mvlan_flow(const struct zte_pond_ctx *ctx,
+static bool emit_mc_mvlan_flow(const struct zte_pond_ctx *ctx,
 			       struct zte_pon_flow *out_flows, uint32_t *nflows,
+			       uint32_t *dropped,
 			       uint16_t gem, uint16_t mvlan,
 			       const struct mc_prof_info *prof,
 			       const struct bridge_171_map *b171, size_t nb171,
@@ -516,7 +522,7 @@ static void emit_mc_mvlan_flow(const struct zte_pond_ctx *ctx,
 	struct zte_pon_flow f;
 
 	if (mvlan < 1U || mvlan > 4094U)
-		return;
+		return false;
 
 	memset(&f, 0, sizeof(f));
 	f.alloc_id = 0;
@@ -577,8 +583,8 @@ static void emit_mc_mvlan_flow(const struct zte_pond_ctx *ctx,
 
 	if (f.vlan_act == ZTE_PON_VLAN_PASS &&
 	    has_mc_flow_for_ani(out_flows, *nflows, gem, mvlan))
-		return;
-	add_resolved_flow(out_flows, nflows, f);
+		return true;
+	return add_resolved_flow(out_flows, nflows, f, dropped);
 }
 
 void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
@@ -633,7 +639,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 	size_t nbp = 0;
 
 	struct zte_pon_flow out_flows[ZTE_PON_MAX_FLOWS];
-	uint32_t nflows = 0;
+	uint32_t nflows = 0, dropped_flows = 0;
 	size_t i, j, k;
 
 	ctx->tcont_count = 0;
@@ -858,8 +864,6 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 			memset(sub, 0, sizeof(*sub));
 			sub->eid = e->entity_id;
 			sub->me_type = e->attrs[1].val[0];
-			if (p_eid != 0U && p_eid != 0xffffU)
-				sub->prof_eids[sub->nprof++] = p_eid;
 			if (t6) {
 				for (j = 0; j < t6->row_count && sub->nprof < 16U; j++) {
 					if (t6->rows[j].data_len >= 12U) {
@@ -878,6 +882,17 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 							sub->prof_eids[sub->nprof++] = pkg_peid;
 					}
 				}
+			}
+			if (p_eid != 0U && p_eid != 0xffffU && sub->nprof < 16U) {
+				bool dup = false;
+				for (k = 0; k < sub->nprof; k++) {
+					if (sub->prof_eids[k] == p_eid) {
+						dup = true;
+						break;
+					}
+				}
+				if (!dup)
+					sub->prof_eids[sub->nprof++] = p_eid;
 			}
 			nmc_sub++;
 		}
@@ -942,7 +957,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 							.multicast = 0,
 							.aes_enable = mappers[j].aes_us ? 1U : 0U,
 						};
-						add_resolved_flow(out_flows, &nflows, f);
+						add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 					}
 				}
 				for (k = 0; k < nbp; k++) {
@@ -964,7 +979,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 							.multicast = 0,
 							.aes_enable = iwtps[j].aes_us ? 1U : 0U,
 						};
-						add_resolved_flow(out_flows, &nflows, f);
+						add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 					}
 				}
 				for (k = 0; k < nbp; k++) {
@@ -988,7 +1003,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 							.multicast = 1U,
 							.aes_enable = 0,
 						};
-						add_resolved_flow(out_flows, &nflows, f);
+						add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 						mc_iwtps[j].bound_171 = true;
 						if (maps[m].ani_vid >= 1U && maps[m].ani_vid <= 4094U)
 							add_vid_unique(ctx->mcast_vids,
@@ -1145,7 +1160,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 											.multicast = 0,
 											.aes_enable = mappers[x].aes_us ? 1U : 0U,
 										};
-										add_resolved_flow(out_flows, &nflows, f);
+										add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 										bps[k].bound_171 = true;
 										matched_via_bp = true;
 									}
@@ -1163,7 +1178,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 											.multicast = 0,
 											.aes_enable = iwtps[x].aes_us ? 1U : 0U,
 										};
-										add_resolved_flow(out_flows, &nflows, f);
+										add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 										bps[k].bound_171 = true;
 										matched_via_bp = true;
 									}
@@ -1181,7 +1196,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 											.multicast = 1U,
 											.aes_enable = 0,
 										};
-										add_resolved_flow(out_flows, &nflows, f);
+										add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 										mc_iwtps[x].bound_171 = true;
 										bps[k].bound_171 = true;
 										if (exp_ani[ei] >= 1U && exp_ani[ei] <= 4094U)
@@ -1224,7 +1239,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 								.multicast = 0,
 								.aes_enable = mappers[j].aes_us ? 1U : 0U,
 							};
-							add_resolved_flow(out_flows, &nflows, f);
+							add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 						}
 						for (k = 0; k < nbp; k++) {
 							if (bps[k].tp_type == 3U &&
@@ -1270,7 +1285,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 							.multicast = 0,
 							.aes_enable = mappers[x].aes_us ? 1U : 0U,
 						};
-						add_resolved_flow(out_flows, &nflows, f);
+						add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 					}
 					if (bps[k].has_vf && me84_allows_untagged(bps[k].vf_fwd_op)) {
 						struct zte_pon_flow f = {
@@ -1283,7 +1298,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 							.multicast = 0,
 							.aes_enable = mappers[x].aes_us ? 1U : 0U,
 						};
-						add_resolved_flow(out_flows, &nflows, f);
+						add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 					}
 				} else if (bps[k].has_vf &&
 					   (bps[k].vf_fwd_op == 0x00U ||
@@ -1299,7 +1314,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 						.multicast = 0,
 						.aes_enable = mappers[x].aes_us ? 1U : 0U,
 					};
-					add_resolved_flow(out_flows, &nflows, f);
+					add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 				} else if (bps[k].has_vf && me84_allows_untagged(bps[k].vf_fwd_op)) {
 					struct zte_pon_flow f = {
 						.alloc_id = mappers[x].alloc,
@@ -1311,7 +1326,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 						.multicast = 0,
 						.aes_enable = mappers[x].aes_us ? 1U : 0U,
 					};
-					add_resolved_flow(out_flows, &nflows, f);
+					add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 				} else if (!bps[k].has_vf) {
 					struct zte_pon_flow f = {
 						.alloc_id = mappers[x].alloc,
@@ -1323,7 +1338,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 						.multicast = 0,
 						.aes_enable = mappers[x].aes_us ? 1U : 0U,
 					};
-					add_resolved_flow(out_flows, &nflows, f);
+					add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 				}
 			}
 		} else if (bps[k].tp_type == 5U) {
@@ -1348,7 +1363,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 							.multicast = 0,
 							.aes_enable = iwtps[x].aes_us ? 1U : 0U,
 						};
-						add_resolved_flow(out_flows, &nflows, f);
+						add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 					}
 					if (bps[k].has_vf && me84_allows_untagged(bps[k].vf_fwd_op)) {
 						struct zte_pon_flow f = {
@@ -1361,7 +1376,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 							.multicast = 0,
 							.aes_enable = iwtps[x].aes_us ? 1U : 0U,
 						};
-						add_resolved_flow(out_flows, &nflows, f);
+						add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 					}
 				} else if (bps[k].has_vf &&
 					   (bps[k].vf_fwd_op == 0x00U ||
@@ -1377,7 +1392,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 						.multicast = 0,
 						.aes_enable = iwtps[x].aes_us ? 1U : 0U,
 					};
-					add_resolved_flow(out_flows, &nflows, f);
+					add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 				} else if (bps[k].has_vf && me84_allows_untagged(bps[k].vf_fwd_op)) {
 					struct zte_pon_flow f = {
 						.alloc_id = iwtps[x].alloc,
@@ -1389,7 +1404,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 						.multicast = 0,
 						.aes_enable = iwtps[x].aes_us ? 1U : 0U,
 					};
-					add_resolved_flow(out_flows, &nflows, f);
+					add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 				} else if (!bps[k].has_vf) {
 					struct zte_pon_flow f = {
 						.alloc_id = iwtps[x].alloc,
@@ -1401,7 +1416,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 						.multicast = 0,
 						.aes_enable = iwtps[x].aes_us ? 1U : 0U,
 					};
-					add_resolved_flow(out_flows, &nflows, f);
+					add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 				}
 			}
 		}
@@ -1422,7 +1437,7 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 				.multicast = 0,
 				.aes_enable = iwtps[x].aes_us ? 1U : 0U,
 			};
-			add_resolved_flow(out_flows, &nflows, f);
+			add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 		}
 	}
 
@@ -1468,22 +1483,40 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 		if (!linked_prof && nmc_prof == 1U)
 			linked_prof = &mc_profs[0];
 
-		/* Priority 1: ME 309 Dynamic/Static ACL rows matching this GEM (or wildcard GEM=0) */
-		for (j = 0; j < nmc_prof; j++) {
+		/* Priority 1: ME 309 Dynamic/Static ACL rows (scoped to linked_prof when resolved) */
+		if (linked_prof) {
 			size_t a;
 
-			for (a = 0; a < mc_profs[j].nacl; a++) {
-				const struct mc_acl_rule *ar = &mc_profs[j].acls[a];
+			for (a = 0; a < linked_prof->nacl; a++) {
+				const struct mc_acl_rule *ar = &linked_prof->acls[a];
 
 				if (ar->mvlan == ZTE_PON_VLAN_UNSPEC)
 					continue;
 				if (ar->gem != 0U && ar->gem != mc_iwtps[i].gem)
 					continue;
-				emit_mc_mvlan_flow(ctx, out_flows, &nflows,
-						   mc_iwtps[i].gem, ar->mvlan,
-						   &mc_profs[j], b171_maps, nb171,
-						   has_bridge, mc_bridge_id);
-				emitted = true;
+				if (emit_mc_mvlan_flow(ctx, out_flows, &nflows, &dropped_flows,
+						       mc_iwtps[i].gem, ar->mvlan,
+						       linked_prof, b171_maps, nb171,
+						       has_bridge, mc_bridge_id))
+					emitted = true;
+			}
+		} else {
+			for (j = 0; j < nmc_prof; j++) {
+				size_t a;
+
+				for (a = 0; a < mc_profs[j].nacl; a++) {
+					const struct mc_acl_rule *ar = &mc_profs[j].acls[a];
+
+					if (ar->mvlan == ZTE_PON_VLAN_UNSPEC)
+						continue;
+					if (ar->gem != 0U && ar->gem != mc_iwtps[i].gem)
+						continue;
+					if (emit_mc_mvlan_flow(ctx, out_flows, &nflows, &dropped_flows,
+							       mc_iwtps[i].gem, ar->mvlan,
+							       &mc_profs[j], b171_maps, nb171,
+							       has_bridge, mc_bridge_id))
+						emitted = true;
+				}
 			}
 		}
 
@@ -1495,11 +1528,11 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 			    bps[k].tp_ptr != mc_iwtps[i].eid)
 				continue;
 			for (vi = 0; vi < bps[k].vf_cnt; vi++) {
-				emit_mc_mvlan_flow(ctx, out_flows, &nflows,
-						   mc_iwtps[i].gem, bps[k].vf_vids[vi],
-						   linked_prof, b171_maps, nb171,
-						   true, bps[k].bridge_id);
-				emitted = true;
+				if (emit_mc_mvlan_flow(ctx, out_flows, &nflows, &dropped_flows,
+						       mc_iwtps[i].gem, bps[k].vf_vids[vi],
+						       linked_prof, b171_maps, nb171,
+						       true, bps[k].bridge_id))
+					emitted = true;
 			}
 		}
 
@@ -1508,11 +1541,11 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 			uint8_t vi;
 
 			for (vi = 0; vi < ctx->mcast_vid_cnt; vi++) {
-				emit_mc_mvlan_flow(ctx, out_flows, &nflows,
-						   mc_iwtps[i].gem, ctx->mcast_vids[vi],
-						   linked_prof, b171_maps, nb171,
-						   has_bridge, mc_bridge_id);
-				emitted = true;
+				if (emit_mc_mvlan_flow(ctx, out_flows, &nflows, &dropped_flows,
+						       mc_iwtps[i].gem, ctx->mcast_vids[vi],
+						       linked_prof, b171_maps, nb171,
+						       has_bridge, mc_bridge_id))
+					emitted = true;
 			}
 		}
 
@@ -1528,10 +1561,15 @@ void zte_omci_resolve_flows(struct zte_pond_ctx *ctx)
 				.multicast = 1U,
 				.aes_enable = 0,
 			};
-			add_resolved_flow(out_flows, &nflows, f);
+			add_resolved_flow(out_flows, &nflows, f, &dropped_flows);
 		}
 	}
 
+	if (dropped_flows > 0U)
+		zte_pond_log_event(ctx, "datapath",
+				   "flow table capacity (%u) exceeded: dropped %u flow(s)",
+				   (unsigned int)ZTE_PON_MAX_FLOWS,
+				   (unsigned int)dropped_flows);
 	memcpy(ctx->flows, out_flows, nflows * sizeof(out_flows[0]));
 	ctx->flow_count = nflows;
 	ctx->active_alloc_id = 0;

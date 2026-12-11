@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "zte_pond.h"
+#include "ux3326s_fttr.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -14,6 +15,7 @@
 #include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -389,9 +391,21 @@ static bool query_pond_ipc(const char *sock_path, const char *cmd,
 	int fd;
 	ssize_t n;
 
+	struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
+	bool read_err = false;
+	char open_ch, close_ch;
+
+	if (out->buf) {
+		out->len = 0;
+		out->buf[0] = '\0';
+	}
+
 	fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (fd < 0)
 		return false;
+
+	(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
 	memset(&sun, 0, sizeof(sun));
 	sun.sun_family = AF_UNIX;
@@ -409,12 +423,29 @@ static bool query_pond_ipc(const char *sock_path, const char *cmd,
 		buf[n] = '\0';
 		sb_puts(out, buf);
 	}
+	if (n < 0 || out->oom)
+		read_err = true;
 	close(fd);
 	while (out->len > 0 &&
-	       (out->buf[out->len - 1] == '\n' || out->buf[out->len - 1] == '\r')) {
+	       (out->buf[out->len - 1] == '\n' || out->buf[out->len - 1] == '\r' ||
+		out->buf[out->len - 1] == ' ' || out->buf[out->len - 1] == '\t')) {
 		out->buf[--out->len] = '\0';
 	}
-	return out->len > 0 && (out->buf[0] == '{' || out->buf[0] == '[');
+	if (read_err || out->len < 2U) {
+		if (out->buf) {
+			out->len = 0;
+			out->buf[0] = '\0';
+		}
+		return false;
+	}
+	open_ch = out->buf[0];
+	close_ch = out->buf[out->len - 1];
+	if (!((open_ch == '{' && close_ch == '}') || (open_ch == '[' && close_ch == ']'))) {
+		out->len = 0;
+		out->buf[0] = '\0';
+		return false;
+	}
+	return true;
 }
 
 static void append_netdev_json(struct zte_strbuf *sb,
@@ -732,7 +763,7 @@ static bool query_kernel_datapath_json(const char *dev_path, struct zte_strbuf *
 			   (unsigned int)f->ani_vid,
 			   (unsigned int)f->vlan_act);
 		sb_put_json_str(sb, l2br_vlan_act_str(f->vlan_act));
-		sb_appendf(sb, ",\"pbit_mask\":255,\"multicast\":%s,\"aes_enable\":%s}",
+		sb_appendf(sb, ",\"pbit_mask\":null,\"multicast\":%s,\"aes_enable\":%s}",
 			   f->multicast ? "true" : "false",
 			   f->aes_enable ? "true" : "false");
 	}
@@ -784,8 +815,13 @@ static int cmd_status_json(const char *dev_path, const char *pon_cfg_path,
 	sb_init(&dp_sb, 1024);
 	have_pond = query_pond_ipc(sock_path, "STATUS\n", &pond_sb);
 	have_dp = query_pond_ipc(sock_path, "DATAPATH\n", &dp_sb);
-	if (!have_dp)
+	if (!have_dp) {
+		if (dp_sb.buf) {
+			dp_sb.len = 0;
+			dp_sb.buf[0] = '\0';
+		}
 		have_dp = query_kernel_datapath_json(dev_path, &dp_sb);
+	}
 
 	if (have_epon && einfo.registered && einfo.assigned_llid != 0xffffU)
 		snprintf(onu_id_buf, sizeof(onu_id_buf), "%u (0x%04x)",
@@ -1028,6 +1064,19 @@ static int cmd_status_json(const char *dev_path, const char *pon_cfg_path,
 	sb_puts(&sb, have_dp ? dp_sb.buf : "null");
 	sb_puts(&sb, ",\"l2br\":");
 	append_l2br_json(&sb, &l2st, have_l2br);
+	{
+		struct zte_fttr_status fttr_st;
+		char fttr_json[2048];
+		int fn;
+
+		zte_fttr_collect_status(-1, NULL, &fttr_st);
+		fn = zte_fttr_format_json(&fttr_st, fttr_json, sizeof(fttr_json));
+		sb_puts(&sb, ",\"fttr\":");
+		if (fn > 0 && (size_t)fn < sizeof(fttr_json))
+			sb_puts(&sb, fttr_json);
+		else
+			sb_puts(&sb, "{\"present\":false}");
+	}
 	sb_puts(&sb, "}\n");
 
 	if (!sb.oom && sb.buf)
@@ -3380,6 +3429,48 @@ static int run_calib_script(bool force)
 #endif
 }
 
+static int cmd_fttr_status(void)
+{
+	struct zte_fttr_status st;
+	char json[2048];
+	int n;
+
+	zte_fttr_collect_status(-1, NULL, &st);
+	n = zte_fttr_format_json(&st, json, sizeof(json));
+	if (n <= 0 || (size_t)n >= sizeof(json)) {
+		puts("{\"present\":false}");
+		return 1;
+	}
+	printf("%s\n", json);
+	return 0;
+}
+
+static int cmd_fttr_calibrate(const char *blob_path, int bus, bool force)
+{
+	struct zte_fttr_calib_result res;
+	int rc;
+
+	if (!blob_path || !*blob_path) {
+		fprintf(stderr, "zte-ponctl: fttr-calibrate requires <bob_ux3326s.bin> [bus]\n");
+		return 1;
+	}
+	memset(&res, 0, sizeof(res));
+	rc = zte_fttr_calibrate_from_file(blob_path, bus, force, true, &res);
+	if (rc < 0) {
+		fprintf(stderr, "zte-ponctl: fttr-calibrate failed (%d: %s)\n",
+			rc, strerror(-rc));
+		return 1;
+	}
+	printf("fttr_calib_status=%s\nfttr_chip=%s\nfttr_crc32=0x%08x\n"
+	       "fttr_bytes_written=%u\nfttr_pages_verified=%u\n",
+	       res.already_calibrated ? "already-calibrated" : "calibrated",
+	       res.chip_id[0] ? res.chip_id : "UX3326S",
+	       res.crc_computed,
+	       (unsigned int)res.bytes_written,
+	       (unsigned int)res.pages_verified);
+	return 0;
+}
+
 static void print_usage(void)
 {
 	fprintf(stderr,
@@ -3459,6 +3550,10 @@ int main(int argc, char **argv)
 
 	if (!strcmp(sub, "status-json"))
 		return cmd_status_json(dev_path, pon_cfg_path, sock_path);
+	if (!strcmp(sub, "fttr-status") || !strcmp(sub, "fttr-status-json"))
+		return cmd_fttr_status();
+	if (!strcmp(sub, "fttr-calibrate"))
+		return cmd_fttr_calibrate(arg1, arg2 ? atoi(arg2) : -1, reinit_flag);
 	if (!strcmp(sub, "l2br-json"))
 		return cmd_l2br(dev_path, true);
 	if (!strcmp(sub, "l2br"))

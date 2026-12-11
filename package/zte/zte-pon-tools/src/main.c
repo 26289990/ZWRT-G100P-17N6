@@ -984,7 +984,8 @@ static void drain_omci_channel(struct zte_pond_ctx *ctx)
 				memset(&msk_req, 0, sizeof(msk_req));
 				memcpy(msk_req.msk, ctx->esc_pending_msk, 16U);
 				msk_req.ik_mode = ctx->cfg.omci_ik_mode;
-				(void)ioctl(ctx->pon_fd, ZTE_PON_IOC_SET_MSK, &msk_req);
+				if (ioctl(ctx->pon_fd, ZTE_PON_IOC_SET_MSK, &msk_req) < 0)
+					zte_pond_log_event(ctx, "omci", "SET_MSK ioctl failed (errno=%d)", errno);
 				zte_secure_zero(&msk_req, sizeof(msk_req));
 				zte_secure_zero(ctx->esc_pending_msk,
 						sizeof(ctx->esc_pending_msk));

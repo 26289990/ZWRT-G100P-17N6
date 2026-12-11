@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+CFG="/tmp/fw_env.config"
+/usr/sbin/zwrt-env-init-cfg "$CFG"
+fw_setenv -c "$CFG" bootcmd "run zwrt_rescue"
+echo "Armed next boot into permanent RAM rescue (mtd8 @ 0x2c00000, SSH 192.168.1.1)."
+if [ "$1" = "--reboot" ] || [ "$1" = "-r" ]; then
+	sync
+	reboot
+else
+	echo "Run 'reboot' now (or pass --reboot) to enter rescue mode."
+fi
