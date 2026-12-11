@@ -175,6 +175,14 @@ else
 	fi
 fi
 
+# ZX279201 companion boards: the SoC XMAC0 conduit (eth0) carries all lan1
+# traffic but is not a bridge port. Bind it to an unaddressed interface so
+# netifd keeps it administratively up across network reloads (otherwise a
+# reload that releases eth0 takes lan1 down with it).
+if [ -e "$NPPT_DT/zte,companion-lan" ]; then
+	ucidef_set_interface "zx201_conduit" device "$(dt_read_label "$NPPT_DT" "eth0")" protocol "none"
+fi
+
 board_config_flush
 
 exit 0

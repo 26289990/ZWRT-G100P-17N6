@@ -35,6 +35,36 @@
 				],
 				"/tmp/zte-pon-mtd-calib.bin": [
 					"read"
+				],
+				"/usr/sbin/zte-pon-mgr status-json": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr fttr-status": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr l2br": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr l2br-json": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr status": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr events": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr hw-regs": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr capture-omci": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr capture-omci-json": [
+					"exec"
+				],
+				"/usr/sbin/zte-npu-status status": [
+					"exec"
 				]
 			}
 		},
@@ -62,6 +92,35 @@
 				],
 				"uci": [
 					"commit"
+				]
+			},
+			"file": {
+				"/usr/sbin/zte-pon-mgr apply": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr reinit": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr register": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr stop": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr calibrate": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr sync-factory": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr backup-param": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr backup-calib": [
+					"exec"
+				],
+				"/usr/sbin/zte-pon-mgr collect-debug": [
+					"exec"
 				]
 			}
 		}
