@@ -181,7 +181,7 @@ fi
 if [ -d /etc/apk/repositories.d ] && [ ! -f /etc/apk/repositories.d/g100s-kmods.list ]; then
 	cat <<'KMOD_EOF' > /etc/apk/repositories.d/g100s-kmods.list
 # ZTE ZXEN G100S-17N3 / G100P-17N3 signed kernel modules (kmods) feed (enable after publishing gh-pages)
-# https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.0.0/packages.adb
+https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.2.1/packages.adb
 KMOD_EOF
 fi
 
