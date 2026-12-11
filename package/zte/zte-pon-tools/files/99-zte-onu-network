@@ -15,7 +15,7 @@ esac
 uci -q set network.lan.device=br-lan
 uci -q set network.lan.proto=static
 case "$(board_name)" in
-zte,g100s-17n3|zte,zxen-g100s-17n3|zte,g100p-17n3-256m)
+zte,g100s-17n3|zte,zxen-g100s-17n3)
 	uci -q set network.lan.ipaddr=192.168.100.1
 	;;
 *)

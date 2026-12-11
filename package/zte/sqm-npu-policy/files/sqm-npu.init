@@ -33,7 +33,14 @@ start_service() {
 	start_daemon_instances
 }
 
-service_stopped() {
+reload_service() {
+	if [ "${SQM_NPU_SKIP_APPLY:-0}" != "1" ]; then
+		/usr/sbin/sqm-npu-ctl reload || return 1
+	fi
+	start_daemon_instances
+}
+
+stop_service() {
 	/usr/sbin/sqm-npu-ctl stop
 }
 

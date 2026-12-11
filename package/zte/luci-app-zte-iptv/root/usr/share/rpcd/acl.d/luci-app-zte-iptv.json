@@ -49,10 +49,6 @@
 			"ubus": {
 				"file": [
 					"exec"
-				],
-				"uci": [
-					"commit",
-					"revert"
 				]
 			},
 			"file": {

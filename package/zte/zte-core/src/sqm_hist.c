@@ -210,24 +210,6 @@ bool sqm_hist_clock_synced(void)
 #endif
 }
 
-static uint32_t hist_wall_ymd_from_epoch(int64_t epoch)
-{
-	time_t t = (time_t)epoch;
-	struct tm lt;
-
-	if (!localtime_r(&t, &lt))
-		return 0U;
-	int year = lt.tm_year + 1900;
-	if (year < 2024 || year > 2099)
-		return 0U;
-	uint32_t ymd = (uint32_t)year * 10000U +
-		       (uint32_t)(lt.tm_mon + 1) * 100U +
-		       (uint32_t)lt.tm_mday;
-	if (!is_valid_ymd(ymd) || ymd < 20240101U || ymd > 20991231U)
-		return 0U;
-	return ymd;
-}
-
 uint32_t sqm_hist_today_ymd(int64_t *epoch_out)
 {
 	time_t now = time(NULL);
@@ -245,7 +227,18 @@ uint32_t sqm_hist_today_ymd(int64_t *epoch_out)
 	if (!sqm_hist_clock_synced())
 		return 0U;
 
-	return hist_wall_ymd_from_epoch((int64_t)now);
+	struct tm lt;
+	if (!localtime_r(&now, &lt))
+		return 0U;
+	int year = lt.tm_year + 1900;
+	if (year < 2024 || year > 2099)
+		return 0U;
+	uint32_t ymd = (uint32_t)year * 10000U +
+		       (uint32_t)(lt.tm_mon + 1) * 100U +
+		       (uint32_t)lt.tm_mday;
+	if (!is_valid_ymd(ymd) || ymd < 20240101U || ymd > 20991231U)
+		return 0U;
+	return ymd;
 }
 
 static int64_t ymd_to_days(uint32_t ymd)
@@ -317,9 +310,8 @@ static void ensure_dir_parents(const char *abs_dir)
 static int g_hist_lock_fd = -1;
 static pid_t g_hist_lock_pid = -1;
 static unsigned int g_hist_lock_depth = 0U;
-static bool g_hist_lock_exclusive = false;
 
-static int hist_lock_acquire_mode(bool exclusive)
+int sqm_hist_lock_acquire(void)
 {
 	pid_t me = getpid();
 
@@ -327,29 +319,20 @@ static int hist_lock_acquire_mode(bool exclusive)
 		close(g_hist_lock_fd);
 		g_hist_lock_fd = -1;
 		g_hist_lock_depth = 0U;
-		g_hist_lock_exclusive = false;
 	}
 	if (g_hist_lock_fd >= 0 && g_hist_lock_depth > 0U) {
-		if (exclusive && !g_hist_lock_exclusive) {
-			while (flock(g_hist_lock_fd, LOCK_EX) != 0) {
-				if (errno != EINTR)
-					return -errno;
-			}
-			g_hist_lock_exclusive = true;
-		}
 		g_hist_lock_depth++;
 		return 1;
 	}
 
-	ensure_dir_parents("/var/run");
+	ensure_dir_parents(SQM_HIST_DIR_PATH);
 	char rel[384];
 	const char *lp = zc_rel_path(SQM_HIST_LOCK_PATH, rel, sizeof(rel));
 	int fd = open(lp, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
 	if (fd < 0)
 		return -errno;
 
-	int op = exclusive ? LOCK_EX : LOCK_SH;
-	while (flock(fd, op) != 0) {
+	while (flock(fd, LOCK_EX) != 0) {
 		if (errno != EINTR) {
 			int err = -errno;
 			close(fd);
@@ -359,18 +342,7 @@ static int hist_lock_acquire_mode(bool exclusive)
 	g_hist_lock_fd = fd;
 	g_hist_lock_pid = me;
 	g_hist_lock_depth = 1U;
-	g_hist_lock_exclusive = exclusive;
 	return 1;
-}
-
-int sqm_hist_lock_acquire(void)
-{
-	return hist_lock_acquire_mode(true);
-}
-
-int sqm_hist_lock_acquire_shared(void)
-{
-	return hist_lock_acquire_mode(false);
 }
 
 void sqm_hist_lock_release(int tok)
@@ -382,7 +354,6 @@ void sqm_hist_lock_release(int tok)
 		return;
 	}
 	g_hist_lock_depth = 0U;
-	g_hist_lock_exclusive = false;
 	(void)flock(g_hist_lock_fd, LOCK_UN);
 	close(g_hist_lock_fd);
 	g_hist_lock_fd = -1;
@@ -708,8 +679,7 @@ static int zbh_save_file(const char *path, const struct sqm_hist_table *tbl)
 }
 
 static struct sqm_hist_mac *hist_find_or_add_mac(struct sqm_hist_table *tbl,
-						 const uint8_t mac[6],
-						 uint64_t incoming_bytes)
+						 const uint8_t mac[6])
 {
 	for (uint32_t i = 0; i < tbl->count && i < SQM_HIST_MAX_MACS; i++) {
 		if (memcmp(tbl->entries[i].mac, mac, 6) == 0)
@@ -721,19 +691,16 @@ static struct sqm_hist_mac *hist_find_or_add_mac(struct sqm_hist_table *tbl,
 		memcpy(m->mac, mac, 6);
 		return m;
 	}
-	/* Evict lowest-byte entry only if incoming MAC exceeds its traffic */
+	/* Evict lowest-byte entry when table is saturated */
 	uint32_t vic = 0;
 	uint64_t min_b = UINT64_MAX;
 	for (uint32_t i = 0; i < SQM_HIST_MAX_MACS; i++) {
-		uint64_t b = sat_add_u64(tbl->entries[i].rx_bytes,
-					 tbl->entries[i].tx_bytes);
+		uint64_t b = tbl->entries[i].rx_bytes + tbl->entries[i].tx_bytes;
 		if (b < min_b) {
 			min_b = b;
 			vic = i;
 		}
 	}
-	if (incoming_bytes <= min_b)
-		return NULL;
 	struct sqm_hist_mac *m = &tbl->entries[vic];
 	memset(m, 0, sizeof(*m));
 	memcpy(m->mac, mac, 6);
@@ -784,11 +751,7 @@ static void hist_merge_mac_entry(struct sqm_hist_table *dst,
 	    src->rx_pkts == 0ULL && src->tx_pkts == 0ULL)
 		return;
 
-	struct sqm_hist_mac *m = hist_find_or_add_mac(dst, src->mac,
-						      sat_add_u64(src->rx_bytes,
-								  src->tx_bytes));
-	if (!m)
-		return;
+	struct sqm_hist_mac *m = hist_find_or_add_mac(dst, src->mac);
 	if (src->ipv4_be != 0U)
 		m->ipv4_be = src->ipv4_be;
 	if (src->hostname[0])
@@ -1166,7 +1129,7 @@ int sqm_hist_flush_live(const struct zte_npu_sqm_mac_rec *live,
 					(void)unlink(day_path);
 			}
 		}
-	} else if (have_base && base->date_ymd != today_ymd && delta_bytes == 0ULL) {
+	} else if (have_base && base->date_ymd != today_ymd) {
 		/* Re-anchor tmpfs base to today_ymd across idle midnight rollover */
 		ensure_dir_parents("/var/run");
 		hist_build_base_from_live(live, live_cnt, today_ymd, now_ts,
@@ -1185,63 +1148,20 @@ out_unlock:
 	return rc;
 }
 
-static uint32_t hist_resolve_today_with_base(uint32_t today_ymd,
-					     int64_t now_epoch,
-					     const struct sqm_hist_table *base_tbl)
-{
-	if (today_ymd >= 20240101U && today_ymd <= 20991231U)
-		return today_ymd;
-	if (!base_tbl || !is_valid_ymd(base_tbl->date_ymd) ||
-	    base_tbl->date_ymd < 20240101U || base_tbl->date_ymd > 20991231U)
-		return 0U;
-	/*
-	 * Tmpfs base proves NTP synced during this boot; recover wall date if
-	 * adjtimex temporarily reports STA_UNSYNC so persisted today.zbh is
-	 * never hidden while base is still subtracted from live counters.
-	 */
-	uint32_t wall_ymd = hist_wall_ymd_from_epoch(now_epoch);
-	return (wall_ymd >= base_tbl->date_ymd) ? wall_ymd : base_tbl->date_ymd;
-}
-
 int sqm_hist_query_range(const struct zte_npu_sqm_mac_rec *live,
 			 uint32_t live_cnt, const struct zc_uci_doc *opt_doc,
 			 uint32_t start_ymd, uint32_t end_ymd,
 			 struct sqm_hist_table *out_tbl,
 			 struct sqm_hist_meta *out_meta)
 {
-	int rc = 0;
-	uint32_t *all_dates = NULL;
-	struct sqm_hist_table *tmp = NULL;
-	struct sqm_hist_table *base_tbl = NULL;
-	bool have_base = false;
-
 	memset(out_tbl, 0, sizeof(*out_tbl));
 	memset(out_meta, 0, sizeof(*out_meta));
 
 	sqm_hist_load_uci_cfg(opt_doc, &out_meta->enabled,
 			      &out_meta->flush_min, &out_meta->retain_days);
 
-	int ltok = sqm_hist_lock_acquire_shared();
-	if (ltok < 0)
-		return ltok;
-
-	base_tbl = calloc(1, sizeof(*base_tbl));
-	if (!base_tbl) {
-		rc = -ENOMEM;
-		goto out_unlock;
-	}
-	{
-		char base_rel[384];
-		have_base = (zbh_load_file(zc_rel_path(SQM_HIST_BASE_PATH,
-						       base_rel,
-						       sizeof(base_rel)),
-					   base_tbl) == 0);
-	}
-
 	int64_t now_epoch = 0;
 	uint32_t today_ymd = sqm_hist_today_ymd(&now_epoch);
-	if (today_ymd == 0U && have_base)
-		today_ymd = hist_resolve_today_with_base(today_ymd, now_epoch, base_tbl);
 	out_meta->today_ymd = today_ymd;
 
 	bool default_today_query = (start_ymd == 0U && end_ymd == 0U);
@@ -1266,11 +1186,9 @@ int sqm_hist_query_range(const struct zte_npu_sqm_mac_rec *live,
 	 * then truncate oldest entries if > SQM_HIST_MAX_DAYS (366).
 	 */
 	size_t all_cap = 384U, all_cnt = 0U;
-	all_dates = malloc(all_cap * sizeof(*all_dates));
-	if (!all_dates) {
-		rc = -ENOMEM;
-		goto out_unlock;
-	}
+	uint32_t *all_dates = malloc(all_cap * sizeof(*all_dates));
+	if (!all_dates)
+		return -ENOMEM;
 
 	char dir_rel[384];
 	DIR *dir = opendir(zc_rel_path(SQM_HIST_DIR_PATH, dir_rel, sizeof(dir_rel)));
@@ -1299,8 +1217,8 @@ int sqm_hist_query_range(const struct zte_npu_sqm_mac_rec *live,
 					uint32_t *nd = realloc(all_dates, ncap * sizeof(*all_dates));
 					if (!nd) {
 						closedir(dir);
-						rc = -ENOMEM;
-						goto out_unlock;
+						free(all_dates);
+						return -ENOMEM;
 					}
 					all_dates = nd;
 					all_cap = ncap;
@@ -1320,10 +1238,10 @@ int sqm_hist_query_range(const struct zte_npu_sqm_mac_rec *live,
 		out_meta->dates[i] = all_dates[keep_off + i];
 
 	/* Stream matching day files one at a time (bounded single-day heap) */
-	tmp = calloc(1, sizeof(*tmp));
+	struct sqm_hist_table *tmp = calloc(1, sizeof(*tmp));
 	if (!tmp) {
-		rc = -ENOMEM;
-		goto out_unlock;
+		free(all_dates);
+		return -ENOMEM;
 	}
 
 	for (size_t i = keep_off; i < all_cnt; i++) {
@@ -1351,7 +1269,6 @@ int sqm_hist_query_range(const struct zte_npu_sqm_mac_rec *live,
 		}
 	}
 	free(all_dates);
-	all_dates = NULL;
 
 	/*
 	 * Merge live kernel delta ONLY for default live/today queries or when
@@ -1366,8 +1283,13 @@ int sqm_hist_query_range(const struct zte_npu_sqm_mac_rec *live,
 	if (incl_today && live && live_cnt > 0U) {
 		struct sqm_hist_table *delta = calloc(1, sizeof(*delta));
 		if (delta) {
+			char base_rel[384];
+			bool have_base = (zbh_load_file(zc_rel_path(SQM_HIST_BASE_PATH,
+								    base_rel,
+								    sizeof(base_rel)),
+							tmp) == 0);
 			hist_compute_live_delta(live, live_cnt,
-						have_base ? base_tbl : NULL,
+						have_base ? tmp : NULL,
 						today_ymd, NULL, NULL,
 						delta, NULL);
 
@@ -1420,12 +1342,8 @@ int sqm_hist_query_range(const struct zte_npu_sqm_mac_rec *live,
 		qsort(out_tbl->entries, out_tbl->count,
 		      sizeof(out_tbl->entries[0]), cmp_hist_mac_desc);
 
-out_unlock:
-	free(all_dates);
 	free(tmp);
-	free(base_tbl);
-	sqm_hist_lock_release(ltok);
-	return rc;
+	return 0;
 }
 
 int sqm_hist_clear_range(uint32_t start_ymd, uint32_t end_ymd,
@@ -1439,19 +1357,7 @@ int sqm_hist_clear_range(uint32_t start_ymd, uint32_t end_ymd,
 
 	uint32_t del_cnt = 0U;
 	uint64_t freed = 0ULL;
-	int64_t now_epoch = 0;
-	uint32_t today_ymd = sqm_hist_today_ymd(&now_epoch);
-	if (today_ymd == 0U) {
-		struct sqm_hist_table *bt = calloc(1, sizeof(*bt));
-		if (bt) {
-			char brel[384];
-			if (zbh_load_file(zc_rel_path(SQM_HIST_BASE_PATH,
-						      brel, sizeof(brel)),
-					  bt) == 0)
-				today_ymd = hist_resolve_today_with_base(0U, now_epoch, bt);
-			free(bt);
-		}
-	}
+	uint32_t today_ymd = sqm_hist_today_ymd(NULL);
 
 	if (start_ymd > end_ymd) {
 		uint32_t t = start_ymd;
@@ -1554,20 +1460,10 @@ int sqm_hist_clear_today_mac(const uint8_t mac[6])
 	if (ltok < 0)
 		return ltok;
 
-	int64_t now_epoch = 0;
-	uint32_t today_ymd = sqm_hist_today_ymd(&now_epoch);
 	char base_rel[384];
-	const char *base_path = zc_rel_path(SQM_HIST_BASE_PATH, base_rel, sizeof(base_rel));
-	if (today_ymd == 0U) {
-		struct sqm_hist_table *bt = calloc(1, sizeof(*bt));
-		if (bt) {
-			if (zbh_load_file(base_path, bt) == 0)
-				today_ymd = hist_resolve_today_with_base(0U, now_epoch, bt);
-			free(bt);
-		}
-	}
-	(void)remove_mac_from_file(base_path, mac);
+	(void)remove_mac_from_file(zc_rel_path(SQM_HIST_BASE_PATH, base_rel, sizeof(base_rel)), mac);
 
+	uint32_t today_ymd = sqm_hist_today_ymd(NULL);
 	if (today_ymd >= 20240101U) {
 		char day_path[416];
 		format_day_path(today_ymd, day_path, sizeof(day_path));
