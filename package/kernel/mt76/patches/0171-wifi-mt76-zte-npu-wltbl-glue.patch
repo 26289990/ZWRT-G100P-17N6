@@ -1,0 +1,91 @@
+From: Heroicus <163228373+Heroicus@users.noreply.github.com>
+Subject: [PATCH] wifi: mt76: ZTE ZX279133 NPU WLTBL glue for D-15 fastpath
+
+Feed per-STA entries into the ZX279133 WLTBL so the PPU D-15 fastpath can
+match client MACs. Without this the hardware STA table stays empty and
+frames steered into D-15 are dropped instead of punted (WiFi appears
+offline when npu.wifi_d15_en=1). Uses symbol_get() so the mt76 module has
+no hard link dependency on kmod-zte-npu and other targets are unaffected.
+
+Authorized stations are added on MT76_STA_EVENT_AUTHORIZE and removed on
+NONE->NOTEXIST. MLD/unassigned WCIDs are skipped via the idx bounds check.
+
+--- a/mac80211.c
++++ b/mac80211.c
+@@ -1639,6 +1639,38 @@
+ 	mutex_unlock(&dev->mutex);
+ }
+ 
++#if IS_ENABLED(CONFIG_ZTE_ZX279133_ETH)
++#include <linux/module.h>
++
++extern int zte_wltbl_sta_update(u16 wcid, u8 vport, const u8 *mac, bool valid);
++extern int zte_wifi_get_vport(struct net_device *dev);
++
++static void mt76_zte_wltbl_update(struct ieee80211_vif *vif,
++				  struct ieee80211_sta *sta,
++				  u16 wcid, bool valid)
++{
++	int (*wltbl_sta_update)(u16, u8, const u8 *, bool);
++	int (*wifi_get_vport)(struct net_device *);
++	struct net_device *ndev;
++	int vport;
++
++	if (!vif || !sta || wcid == 0xffff || wcid >= 512)
++		return;
++	ndev = ieee80211_vif_to_wdev(vif)->netdev;
++	if (!ndev)
++		return;
++	wltbl_sta_update = symbol_get(zte_wltbl_sta_update);
++	wifi_get_vport = symbol_get(zte_wifi_get_vport);
++	if (!wltbl_sta_update || !wifi_get_vport)
++		return;
++	vport = wifi_get_vport(ndev);
++	if (vport >= 0)
++		wltbl_sta_update(wcid, (u8)vport, sta->addr, valid);
++	symbol_put(zte_wifi_get_vport);
++	symbol_put(zte_wltbl_sta_update);
++}
++#endif
++
+ int mt76_sta_state(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+ 		   struct ieee80211_sta *sta,
+ 		   enum ieee80211_sta_state old_state,
+@@ -1657,8 +1689,15 @@
+ 		return mt76_sta_add(phy, vif, sta);
+ 
+ 	if (old_state == IEEE80211_STA_NONE &&
+-	    new_state == IEEE80211_STA_NOTEXIST)
++	    new_state == IEEE80211_STA_NOTEXIST) {
++#if IS_ENABLED(CONFIG_ZTE_ZX279133_ETH)
++		struct mt76_wcid *wcid = (struct mt76_wcid *)sta->drv_priv;
++
++		if (wcid)
++			mt76_zte_wltbl_update(vif, sta, wcid->idx, false);
++#endif
+ 		mt76_sta_remove(phy, vif, sta);
++	}
+ 
+ 	if (!dev->drv->sta_event)
+ 		return 0;
+@@ -1667,8 +1706,19 @@
+ 	    new_state == IEEE80211_STA_ASSOC)
+ 		ev = MT76_STA_EVENT_ASSOC;
+ 	else if (old_state == IEEE80211_STA_ASSOC &&
+-		 new_state == IEEE80211_STA_AUTHORIZED)
++		 new_state == IEEE80211_STA_AUTHORIZED) {
+ 		ev = MT76_STA_EVENT_AUTHORIZE;
++#if IS_ENABLED(CONFIG_ZTE_ZX279133_ETH)
++		{
++			struct mt76_wcid *wcid =
++				(struct mt76_wcid *)sta->drv_priv;
++
++			if (wcid)
++				mt76_zte_wltbl_update(vif, sta, wcid->idx,
++						      true);
++		}
++#endif
++	}
+ 	else if (old_state == IEEE80211_STA_ASSOC &&
+ 		 new_state == IEEE80211_STA_AUTH)
+ 		ev = MT76_STA_EVENT_DISASSOC;
