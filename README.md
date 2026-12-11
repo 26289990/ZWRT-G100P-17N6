@@ -1,4 +1,4 @@
-# iStoreOS 25.12.6 for ZTE ZXEN G100S-17N3 / G100P-17N3（`v1.2.2`）
+# iStoreOS 25.12.6 for ZTE ZXEN G100S-17N3 / G100P-17N3（`v1.2.3`）
 
 > 基于官方 **[istoreos/istoreos](https://github.com/istoreos/istoreos)**（`25.12.6`）源码构建，平台层随上游 **[fxfall/ZWRT](https://github.com/fxfall/ZWRT)** 演进到 **Linux 7.3.8**，覆盖 **464 MiB（G100S-17N3）** 与 **256 MiB（G100P-17N3）** 两套 NAND 布局。
 >
@@ -6,8 +6,8 @@
 
 ### 快速入口
 
-- 📦 **最新固件**：👉 **[Releases / v1.2.2](https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v1.2.2)**
-- 🧩 **签名 `kmod` 源（零 ABI 漂移）**：`https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.2.2/packages.adb`
+- 📦 **最新固件**：👉 **[Releases / v1.2.3](https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v1.2.3)**
+- 🧩 **签名 `kmod` 源（零 ABI 漂移）**：`https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.2.3/packages.adb`
 - 📖 **刷机 / 上网配置 / 救砖**：[docs/INSTALL_GUIDE_ZH.md](docs/INSTALL_GUIDE_ZH.md)
 - 💾 **256M 缩水版专用移植与刷机**：[docs/G100P_256M_PORT_ZH.md](docs/G100P_256M_PORT_ZH.md)
 - 📡 **Wi-Fi 7 MLO / 802.11r/k/v / 802.11s Mesh**：[docs/WIFI7_MLO_MESH_GUIDE_ZH.md](docs/WIFI7_MLO_MESH_GUIDE_ZH.md)
@@ -30,7 +30,8 @@
 
 | 版本 | 要点 |
 | --- | --- |
-| `v1.2.2`（当前） | 开启 `CONFIG_INET_DIAG`（`=m`）并内置 `kmod-inet-diag`；**Wi-Fi D-15 STA glue**（`zte_wltbl_sta_update` 接入 mt76 `sta_state`，修复开启 D-15 后客户端断网）；`kmod` 源指向 v1.2.2 |
+| `v1.2.3`（当前） | **修正 Wi-Fi D-15 STA glue 挂点**：mt7996 用自己的 `mt7996_sta_state()`，原先挂 `mt76_sta_state()` 是死代码；现按 `mt7996_sta_state()` 的 AUTHORIZE / NOTEXIST 写入 deflink wcid |
+| `v1.2.2` | 开启 `CONFIG_INET_DIAG`（`=m`）并内置 `kmod-inet-diag`；首次引入 Wi-Fi D-15 STA glue（挂点有误，已由 v1.2.3 修正）；`kmod` 源指向 v1.2.2 |
 | `v1.2.0` | 平台升级 **Linux 7.3.8**（并入 fxfall/ZWRT 平台层与 PR #2）：修复 2.5G 伴生口 NPU 卸载被 PPU 微码丢弃（SDT0 行缺 UNI57 → drop reason 31）；带 0x0703 tag 帧改走 IDM 硬件校验和；新增 256M 板型 |
 
 更早版本（PON v4 遥测、首版 464M 布局）见 [Releases](https://github.com/Heroicus/ZWRT-G100S-17N3/releases)。
@@ -50,7 +51,7 @@
 
 - `wifi_d15_en`（默认 `1`）：绑定 WLAN 网口为 vport（`phy0.x-ap0` → vport 16/17）；
 - D-15a 下行 / D-15b 上行由 PPU 完成，**前提是 L2 桥卸载已 arm**（`/sys/kernel/debug/zx279133-l2br` 的 `ppu_armed=1`）；
-- **STA 硬件表 glue**（`0171` 补丁）：`zte_wltbl_sta_update()` 原先零调用者，导致 STA 表永远为空、帧被吞而不回吐（表现为「有信号连不上」）。现由 mt76 `mt76_sta_state()` 在 AUTHORIZE 增加、NOTEXIST 移除，`symbol_get` 弱耦合，非 ZTE 目标编译为空气。
+- **STA 硬件表 glue**（`0172` 补丁，挂 `mt7996_sta_state()`）：`zte_wltbl_sta_update()` 原先零调用者，导致 STA 表永远为空、帧被吞而不回吐（表现为「有信号连不上」）。现由 `mt7996_sta_state()` 在 AUTHORIZE 增加、NOTEXIST 移除（deflink wcid），`symbol_get` 弱耦合，非 ZTE 目标编译为空气。
 - **验证**：`cat /sys/kernel/debug/zx279133_wifi` → `mode=idm-direct-d15`、`stas≥1`、打流时 `up_ppu_pkts`/`dn_xmit_pkts` 增长、`up_punt_pkts≈0`。
 - **回滚**：`echo 0 > /sys/module/npu/parameters/wifi_d15_en`（立即回软件转发）。
 
@@ -90,7 +91,7 @@
 
 > 升级提示：从通用 MAC 旧固件保留配置升级后 BSSID 变化，终端重连一次即可；若 `/etc/sysupgrade.conf` 手动保留过 `mt7990_eeprom*.bin`，请删除该行再升级，避免覆盖本机校准。
 
-## `v1.2.2` 发布文件清单
+## `v1.2.3` 发布文件清单
 
 **G100S-17N3（464M，compat 2.0）**
 
