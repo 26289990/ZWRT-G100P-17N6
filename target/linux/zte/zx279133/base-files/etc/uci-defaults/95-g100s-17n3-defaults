@@ -1,5 +1,5 @@
 #!/bin/sh
-grep -q 'zte,g100s-17n3' /proc/device-tree/compatible 2>/dev/null || exit 0
+grep -qE 'zte,(g100s-17n3|g100p-17n3-256m)' /proc/device-tree/compatible 2>/dev/null || exit 0
 
 # Record 448 MiB UBI + 16 MiB rescue compat_version=3.0
 if grep -q '^mtd[0-9]\+: 1c000000 .* "ubi"$' /proc/mtd 2>/dev/null && \
@@ -8,6 +8,10 @@ if grep -q '^mtd[0-9]\+: 1c000000 .* "ubi"$' /proc/mtd 2>/dev/null && \
 	uci -q commit system
 elif grep -q '^mtd[0-9]\+: 1d000000 .* "ubi"$' /proc/mtd 2>/dev/null; then
 	uci -q set system.@system[0].compat_version='2.0'
+	uci -q commit system
+elif grep -q '^mtd[0-9]\+: 0d500000 .* "ubi"$' /proc/mtd 2>/dev/null; then
+	# G100P-17N3 256 MiB NAND single-system layout (16 MiB kernel + 213 MiB ubi)
+	uci -q set system.@system[0].compat_version='1.0'
 	uci -q commit system
 fi
 

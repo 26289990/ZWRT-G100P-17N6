@@ -1,9 +1,10 @@
 {
 	"luci-app-zte-sqm": {
-		"description": "Control ZX279133/ZX279132 NPU DPU SQM v5, low-wear daily MAC behavior telemetry, Chinese OAF rule override, and scheduled MAC policies",
+		"description": "Control ZX279133/ZX279132 NPU SQM v5, external OAF rule packages, low-wear daily MAC behavior telemetry, and scheduled MAC policies",
 		"read": {
 			"cgi-io": [
-				"exec"
+				"exec",
+				"download"
 			],
 			"ubus": {
 				"file": [
@@ -36,6 +37,10 @@
 					"read",
 					"stat"
 				],
+				"/etc/sqm-npu/oaf.db": [
+					"read",
+					"stat"
+				],
 				"/tmp/run/sqm-npu-apps.json": [
 					"read",
 					"stat"
@@ -46,20 +51,17 @@
 				],
 				"/usr/sbin/sqm-npu-ctl app-limit list": [
 					"exec"
-				],
-				"/usr/sbin/zte-npu-status status": [
-					"exec"
 				]
 			},
 			"uci": [
 				"sqm-npu",
-				"network",
-				"firewall"
+				"network"
 			]
 		},
 		"write": {
 			"cgi-io": [
-				"exec"
+				"exec",
+				"upload"
 			],
 			"ubus": {
 				"file": [
@@ -78,13 +80,13 @@
 				"/usr/sbin/sqm-npu-ctl *": [
 					"exec"
 				],
-				"/usr/sbin/zte-npu-status": [
-					"exec"
-				],
-				"/usr/sbin/zte-npu-status *": [
-					"exec"
-				],
 				"/etc/sqm-npu/custom_oaf.cfg": [
+					"write"
+				],
+				"/etc/sqm-npu/oaf.db": [
+					"write"
+				],
+				"/tmp/sqm-npu-oaf.db.upload": [
 					"write"
 				],
 				"/etc/init.d/sqm-npu": [
