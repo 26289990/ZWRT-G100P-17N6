@@ -1,0 +1,65 @@
+--- a/drivers/net/ethernet/zte/zx279133-np.c
++++ b/drivers/net/ethernet/zte/zx279133-np.c
+@@ -613,6 +613,29 @@
+ };
+ 
+ /*
++ * The ZX279201 companion 2.5G LAN is PPU UNI port 57. PPU PC 854 looks the
++ * egress port 2-bit mode up in the SDT0 row of the frame VID and PC 864 drops
++ * mode 0 with drop reason 31, so the board row (which leaves port 57 at 0)
++ * blackholes every hardware flow towards the companion port. Admit it like
++ * the direct LAN ports whenever the 0x0703 companion tag is in use.
++ */
++#define ZX279133_ZX201_UNI_PORT	57U
++
++static bool zx201_companion_offload = true;
++module_param_named(zx201_companion_offload, zx201_companion_offload, bool, 0644);
++MODULE_PARM_DESC(zx201_companion_offload,
++		 "Admit ZX279201 UNI57 as an SDT0 egress member so hardware flows reach the 2.5G companion LAN (default 1)");
++
++static void zx279133_vlan0_row(struct zx279133_eth *eth,
++			       u32 row[ZX279133_SMMU0_WORDS])
++{
++	memcpy(row, zx279133_vlan0_entry, sizeof(zx279133_vlan0_entry));
++	if (READ_ONCE(eth->zx279201_tag_0703) && READ_ONCE(zx201_companion_offload))
++		row[3 - ZX279133_ZX201_UNI_PORT / 16] |=
++			3U << ((ZX279133_ZX201_UNI_PORT % 16) * 2);
++}
++
++/*
+  * np_ppu_init() tail recovered from np.ko: the i-key response FIFO almost
+  * full config, the global L2 MTU (SE ERAM sdt 1) and the per-wanid L3 MTU
+  * (SE ERAM sdt 2) settings.
+@@ -1962,16 +1985,19 @@
+ {
+ 	u32 vlan_base = zx279133_eram_pre_qmg_block(eth,
+ 						    ZX279133_VLAN_ERAM_BASE_BLOCK);
++	u32 row[ZX279133_SMMU0_WORDS];
+ 	u16 vid;
+ 	int ret;
+ 
++	zx279133_vlan0_row(eth, row);
++
+ 	/* SDT0 is a 4096-entry, 128-bit VLAN action table. Apply the board-proven
+ 	 * port policy to VID 0 and, on DSA-switched boards, to VIDs 59..62.
+ 	 */
+ 	ret = zx279133_smmu0_write(eth,
+ 				  vlan_base << 7,
+-				  zx279133_vlan0_entry,
+-				  ARRAY_SIZE(zx279133_vlan0_entry),
++				  row,
++				  ARRAY_SIZE(row),
+ 				  ZX279133_SMMU0_CMD_WRITE);
+ 	if (ret || eth->multi_port_mode)
+ 		return ret;
+@@ -1980,8 +2006,8 @@
+ 	     vid <= ZX279133_LAN_TRANSPORT_VID_MAX; vid++) {
+ 		ret = zx279133_smmu0_write(eth,
+ 					  (vlan_base << 7) + vid * 128,
+-					  zx279133_vlan0_entry,
+-					  ARRAY_SIZE(zx279133_vlan0_entry),
++					  row,
++					  ARRAY_SIZE(row),
+ 					  ZX279133_SMMU0_CMD_WRITE);
+ 		if (ret)
+ 			return ret;
