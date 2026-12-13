@@ -42,7 +42,9 @@ WORLD_FILES = (
     "usr/share/luci/menu.d/luci-app-zte-sqm.json",
     "usr/share/luci/menu.d/luci-app-zte-roam.json",
     "usr/share/rpcd/acl.d/luci-app-zte-pon.json",
+    "usr/share/rpcd/acl.d/luci-app-zte-sqm.json",
     "usr/share/rpcd/acl.d/luci-app-zte-roam.json",
+    "usr/share/quickstart/cards.d/zte-apps.json",
 )
 WORLD_DIR_PREFIXES = ("usr/share/", "www/", "etc/hotplug.d/", "lib/preinit/")
 # Device, fwtool compatibility, env offset, kernel offset, UBI size, transit suffix
@@ -242,7 +244,7 @@ def manifest(path):
     for name in ("kernel", COMPANION, "kmod-mt7996e", "kmod-zte-npu", "kmod-zte-npu-pon",
                  "kmod-mac80211", "wpad-openssl", "usteer", "zte-core", "zte-miniolt",
                  "kmod-npu-tun", "luci-app-zte-pon", "luci-app-zte-sqm", "luci-app-zte-roam",
-                 "zte-pon-tools"):
+                 "sqm-npu-policy", "zte-pon-tools"):
         require(name in packages, f"Missing package {name}")
     require(re.fullmatch(r"[0-9.]+~[0-9a-f]{32}-r[0-9]+", packages["kernel"]),
             "Bad kernel ABI version in manifest")
@@ -251,8 +253,8 @@ def manifest(path):
                           ("kmod-mt7996e", 16), ("kmod-mac80211", 10), ("wpad-openssl", 9),
                           ("usteer", 4), ("zte-core", 13), ("zte-miniolt", 3),
                           ("zte-pon-tools", 10), ("luci-app-zte-pon", 5),
-                          ("luci-app-zte-sqm", 6), ("luci-app-zte-roam", 3),
-                          ("zte-iptv-msd", 4)):
+                          ("luci-app-zte-sqm", 7), ("luci-app-zte-roam", 3),
+                          ("sqm-npu-policy", 26), ("zte-iptv-msd", 4)):
         suffix = re.search(r"-r(\d+)$", packages[name])
         require(suffix and int(suffix[1]) >= minimum, f"Stale package {name}: {packages[name]}")
     return packages
@@ -294,6 +296,22 @@ def check_ui_helpers(listing, read):
     require(b"Edit radio settings" in wireless_ui and b"filterHTModesForBand" in wireless_ui and
             b"has_active_mlo_on_radio" in wireless_ui,
             "Missing radio-only edit or 2.4 GHz / MLO guard in LuCI wireless view")
+    card_manifest = read("usr/share/quickstart/cards.d/zte-apps.json")
+    require(b'"plugin.zte-apps"' in card_manifest and b'"quickstart-card-v1"' in card_manifest,
+            "Missing native quickstart-card-v1 manifest")
+    card_js = read("www/luci-static/zte-apps/card.c1779186c099.js")
+    require(b"apiVersion" in card_js and b"card-runtime-v1.js" in card_js,
+            "Missing native quickstart-card-v1 ESM card")
+    card_lua = read("usr/lib/lua/luci/controller/zte_apps_card.lua")
+    require(b"action_card" in card_lua, "Missing quickstart-card-v1 Lua controller")
+    apps_view = read("www/luci-static/resources/view/status/apps.js")
+    require(b"zte-app-icons" in apps_view, "Missing status/apps.js detail view")
+    require(read("www/luci-static/resources/zte-app-icons/sprite.webp").startswith(b"RIFF"),
+            "Missing or invalid official app icon sprite.webp")
+    require(b'"by_name"' in read("www/luci-static/resources/zte-app-icons/apps.json"),
+            "Missing or invalid official app icon apps.json")
+    oaf_db = read("usr/share/sqm-npu/oaf.db")
+    require(oaf_db.startswith(b"ZOAF") and len(oaf_db) >= 8000, "Missing or truncated ZOAF v2 oaf.db")
 
 
 def check_rootfs_permissions(listing):
