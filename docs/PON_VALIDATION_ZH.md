@@ -77,3 +77,12 @@ FTTR 的 TX 禁用标志和从光猫在线数不能证明实际发光状态。
 - **诊断维护**读到 64 条运行事件和 32 条 OMCI 记录，核对了现有报文筛选及寄存器快照。未触发校准、重新注册、停用光口或分区导出。
 
 上述结论限于本次实机和线路。EPON、其他运营商配置、FTTR 从设备接入及故障恢复场景仍按上文列出的证据范围理解。
+
+## v1.4.0 G100S 实机验收（r0-bcb15ee6）
+
+在 G100S-17N3 上以保留配置方式升级至 `r0-bcb15ee6`（`8fcfd558...`）后，对统一五页 ONT 控制中心（概览状态、光猫配置、硬件加速、智能漫游、诊断维护）与 FTTR 下行 Mini-OLT 进行了实机核对：
+
+- **统一入口与页面资源**：`wireless.js` 及全部 8 个 ONT 控制中心静态资源（`zte-pon.css`、`zte-roam.css`、`api.js`、`status.js`、`config.js`、`diagnostics.js`、`zte-sqm.js`、`zte-roam.js`）均返回 HTTP 200，原有重复子导航已收敛为单一左侧菜单入口。
+- **上联 XG-PON 与宽带业务**：保留配置冷启动后 XG-PON 达到 `O5`、`service_ready=1`、`init_errno=0`，PPPoE 正常拨号在线，内核零告警。
+- **FTTR 下行 Mini-OLT 与双寄存器硬件激光互锁**：`zte-miniolt r3` 在 `procd` 下自动拉起且 `fttr0` 加入 `br-lan`（`spi errors=0`、`dtx_tx_cfg=0x00000036`、`laser_allowed=1`）。UX3326S 光模块实时 DDM 读数为 1490nm Class B+ 正常发光（`temp_c=40.34 ℃`、`vcc_v=3.2592 V`、`tx_bias_ma=22.68 mA`、`tx_power_dbm=+3.52 dBm`）；在内核 `765` 双寄存器互锁验证中，服务停止或守护进程被强制结束（`kill -9`）后均在 2 秒内硬件关断光发射（`dtx_tx_cfg=0x00000037`、`tx_bias_ma=1.75 mA`、`tx_power_dbm=-22.76 dBm`）。
+- **已核实的边界**：本次测试现场未接入物理下行 FTTR 从光猫（`pon_abs=1`、`rx_power_dbm=-40.00 dBm`、`onu_online=0`），从光猫注册上线、OMCI 业务下发及下行流量互通尚未实机验证。

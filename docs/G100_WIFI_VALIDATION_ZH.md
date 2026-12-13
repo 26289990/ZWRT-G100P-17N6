@@ -60,8 +60,20 @@ CPU 取打流阶段每秒读取的 /proc/stat，先算每轮区间百分比，�
 ### 运行范围
 
 - MLO 和 MRU 沿用原来的开关。非 MLO 终端同一时刻仍只连接一个频段。usteer 能区分同一接口下的不同链路，默认不主动引导 MLD 上的终端。启用链路识别不会额外广播热点。
-- 同名双频 AP 的硬件下行在普通构建中默认关闭。只有本地试验构建显式设置 `G100_MLD_WOE_LAB=1`，并使用独立的测试签名。它允许符合条件的 2.4 GHz、5 GHz 终端分配各自的无线出口。真正的双链终端只按已确认的初始关联链路尝试单播直送，不支持将两条链路的吞吐量相加。
+- 从 `v1.4.0` 起，同名双频 MLD 的硬件下行（MLD WOE Direct，`zte_mld5_direct=1`）已升级为默认启用，支持单链 2.4 GHz/5 GHz 终端及 5 GHz 初始关联的双链 MLO 终端使用硬件直送；同时显式禁止双链 MLO 终端绑定到 2.4 GHz WOE，并在非对称省电场景下由主机发送路径自动转向唤醒中的 5 GHz 链路（单播择优转发，不叠加双链峰值吞吐）。
 - NPU 为独立出口核对 BSS 和频段，写完八条 TID 再发布 MAC 查找。桥接、路由和按 MAC 限速共用出口判定。未能确认链路、密钥、授权或硬件回执时回到软件转发。可用子口有上限，失败的撤销会保留隔离状态。单站变更可能触发路由加速表重建。
 - 虚拟无线测试不覆盖真实芯片 DMA、空口收包或 CPU 负载。不要在主光猫上用本地试验镜像代替已验收版本。测试镜像采用独立签名，内核模块只能使用配套的 kmods。保留配置升级会沿用显式设置的 MRU 和 WOE 参数。
 - 内部 eth0 和外部 LAN1 共用硬件调度槽。升级迁移仅在板级信息一致、没有自定义占用时补齐无地址的内部接口。端口载波、外部 2.5 Gbps 链路及升级保留配置仍需在实机核验。
 - 新版 mt7996e 依赖新版 npu.ko 导出的接口。内核包修订号已更新，升级时使用同版完整镜像，避免跨版本混装模块。
+
+## v1.4.0 发布镜像的实机验收（r0-bcb15ee6）
+
+在 G100S-17N3 上以保留配置方式刷写发布候选镜像 `r0-bcb15ee6`（`SHA-256: 8fcfd5589b5b0064b24f7f3aaa5c8df7b1b131cd5a7a0b4ed85eb728f8ea2126`，对应固件源码提交 `bcb15ee6a7`）。回读的 FIT 内核与 SquashFS 根文件系统 SHA-256 均匹配，设备端 `/etc/apk/keys/public-key.pem` DER 指纹与官方公钥 `56b9ce03...` 一致，软件源自动指向 `v1.4.0/packages.adb`。
+
+- **零手工干预自启动**：SquashFS 权限核验通过（`/usr/share`、`/etc/hotplug.d`、`/etc/board.d`、`/etc/rc.d` 等均为 `0755`），冷启动后 `hostapd`/`wpa_supplicant` 自动注册 `ubus`，`zte-mld0` 双链（2.4 GHz + 5 GHz 160 MHz）自动拉起并加入 `br-lan`，`mt7996e r16` 默认参数 `zte_woe_en=Y`、`zte_mld5_direct=Y`、`zte_mld5_all=Y`、`zte_mld5_mlo=Y`、`zte_mld2=Y`、`zte_mru=1`。
+- **双链 MLO 非对称省电与 5 GHz 链路择优**：实机核对所有在线双链 MLO 与 2.4 GHz MLO 终端——`zx279133_tcf` 中零个双链 MLO 终端绑定到 2.4 GHz WOE（`band=0`）；两台 5 GHz 关联的双链 MLO 终端（iOS / Android）均通过 5 GHz 硬件出口运行且 `stat3=0`、`no_try=0`、`pm_stat=0`，`aqm` 无 CoDel 拥塞丢包（此前 2.4 GHz 休眠导致的 ~6 Mbps 限速与 `stat=3 reason=16` 丢包风暴已消除）。非阻塞记录：`woe_rate` 对空闲 MLO 站点的 `ALL_STA` EHT 速率刷新采取保守跳过（`eht=0`，空闲显示可能保持 `6.0 MBit/s`），不影响实际发送速率与数据面。
+- **全功能共存下的 WOE 省电并发实测**（`zte-miniolt` 1490nm 发光运行中 + `usteer r4` `balanced` 运行中 + `mt7996e r16`，4 AC AQL 默认 `5000/12000`、`schedutil`）：
+  - 批量下行（400 Mbps，50,000 包，1,400 B UDP）：实收 **50,000 / 50,000**，`loss=0`，`dup=0`，`no_try=0`，`relief=0`，`hw=46,334`，`host=3,670`，`hold=3,664/3,664`。
+  - 省电脉冲突发（850 Mbps，8×16,384 = 131,072 包，2,400 ms 间隔）：实收 **131,072 / 131,072**，`loss=0`，`dup=0`，`no_try=0`，`relief=0`，`hw=31,651`，`host=99,476`，`hold=99,417/99,417`。
+  - 全程 `rx_crc_errors` 增量 0、`kernel_alerts=0`、`mt76_alerts=0`、`gi_failures=0`。
+- **智能漫游与 LuCI 无线射频独立编辑**：`usteer r4` 在线观测到 802.11k 测量与 2.4 GHz→5 GHz BTM 引导，`legacy_kick_tx=0`。`/luci-static/resources/view/network/wireless.js` 返回 HTTP 200 并包含独立「编辑射频」与 2.4 GHz/MLO 频宽保护逻辑；将 `radio0.htmode` 由 `EHT160` 改为 `EHT40` 后，`zte_wifi7_mlo` 配置逐字节未变（现场 2.4 GHz 因邻区 OBSS 且 `noscan=0` 按 802.11 规范回落 20 MHz；单频 `wifi reload` 场景下执行 `wifi down && wifi up` 可完整重挂载双频 MLD）。
