@@ -179,28 +179,7 @@ return view.extend({
 	statusData: null,
 	loadError: null,
 	formMap: null,
-	headerRightEl: null,
 	activeScenario: 'router',
-
-	buildHeaderBadges: function() {
-		var st = this.statusData || {};
-		var drv = st.driver || {};
-		var pond = st.pond || {};
-		var hs = api.humanState(drv, pond);
-
-		var fwSid = getFirewallDefaultsSid();
-		var fcVal = fwSid ? uci.get('firewall', fwSid, 'fullcone') : null;
-		var fcOn = (String(fcVal) === '2' || String(fcVal) === '1');
-		var swOn = fwSid ? api.flagOn(uci.get('firewall', fwSid, 'flow_offloading')) : false;
-		var hwOn = fwSid ? api.flagOn(uci.get('firewall', fwSid, 'flow_offloading_hw')) : false;
-
-		return [
-			api.badge(hs.tone, hs.title),
-			api.badge(fcOn ? 'ok' : 'muted', fcOn ? '已配置全锥型 NAT' : '未配置全锥型 NAT'),
-			api.badge((swOn && hwOn) ? 'ok' : (swOn ? 'info' : 'muted'),
-				(swOn && hwOn) ? '已配置硬件卸载' : (swOn ? '已配置软件卸载' : '卸载关闭'))
-		];
-	},
 
 	load: function() {
 		var self = this;
@@ -236,8 +215,10 @@ return view.extend({
 
 		if (uci.get('pon', 'main', 'serial_number') || uci.get('pon', 'main', 'macaddr'))
 			this.activeScenario = 'clone';
-		else if (!uci.get('network', 'wan', 'proto') || uci.get('network', 'wan', 'proto') === 'none')
-			this.activeScenario = 'bridge';
+		else if (uci.get('network', 'wan', 'proto') && uci.get('network', 'wan', 'proto') !== 'none')
+			this.activeScenario = 'router';
+		else
+			this.activeScenario = 'auth';
 
 		var m = new form.Map('pon', '光猫配置', '');
 		this.formMap = m;
@@ -687,18 +668,19 @@ return view.extend({
 			});
 		});
 
-		this.headerRightEl = E('div', { 'class': 'zont-header-right' }, this.buildHeaderBadges());
 		var headerEl = E('div', { 'class': 'zont-header' }, [
 			E('div', { 'class': 'zont-header-left' }, [
-				E('div', { 'class': 'zont-header-icon' }, [ api.svgIcon('sliders', 19) ]),
+				E('div', { 'class': 'zont-header-icon' }, [ api.svgIcon('sliders', 20) ]),
 				E('div', {}, [
-					E('div', { 'class': 'zont-kicker' }, 'ONT CONFIGURATION'),
-					E('h2', { 'class': 'zont-header-title' }, '光猫配置'),
+					E('div', { 'class': 'zont-kicker' }, 'ONT ACCESS & PROVISIONING'),
+					E('h2', { 'class': 'zont-header-title' }, '光猫接入配置中心'),
 					E('div', { 'class': 'zont-header-sub' },
-						'保存仅暂存编辑。保存并应用使用 LuCI 回滚保护，应用后请在概览核对运行状态。')
+						'保存仅暂存编辑。保存并应用使用 LuCI 回滚保护，应用后请在概览状态或硬件加速页核对生效情况。')
 				])
 			]),
-			this.headerRightEl
+			E('div', { 'class': 'zont-header-right' }, [
+				api.pillCta('查看概览状态', L.url('admin', 'ont', 'status'), 'dark')
+			])
 		]);
 
 		return m.render().then(function(mapNode) {
@@ -708,9 +690,9 @@ return view.extend({
 			};
 
 			var modeCards = [
-				{ id: 'router', tab: 'wan_nat', title: '1. 宽带路由拨号', tag: 'PPPoE / FullCone', desc: '由 G100S 直接完成光猫注册、PPPoE 拨号、全锥型 NAT 与 NPU 硬件流表卸载。' },
-				{ id: 'bridge', tab: 'wan_nat', title: '2. 桥接前的 WAN 设置', tag: 'D-13 L2BR', desc: '停止本机拨号后还需单独配置网桥、VLAN 和下行端口。' },
-				{ id: 'clone', tab: 'identity', title: '3. 运营商设备克隆', tag: 'SN / MAC / Vendor', desc: '替代原厂光猫时克隆旧猫 SN、MAC、厂商 ID 与型号，或用出厂标识补全表单。' }
+				{ id: 'auth', tab: 'auth', title: '1. 光口接入与 LOID 认证', tag: 'XG-PON / LOID', desc: '选择局端 PON 制式，配置运营商 LOID / Password / Registration ID 与接入开关。' },
+				{ id: 'router', tab: 'wan_nat', title: '2. 宽带拨号、NAT 与加速', tag: 'PPPoE / FullCone', desc: '配置 WAN 子接口 VLAN、PPPoE/DHCP 或停用拨号，并管理全锥型 NAT 与流卸载策略。' },
+				{ id: 'clone', tab: 'identity', title: '3. 运营商设备克隆与出厂标识', tag: 'SN / MAC / Vendor', desc: '替代原厂光猫时克隆旧猫 SN、MAC、厂商 ID 与型号，或一键补全本机出厂空白项。' }
 			];
 
 			var cardEls = [];

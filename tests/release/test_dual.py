@@ -85,28 +85,86 @@ class ReleaseTests(unittest.TestCase):
                 VERIFY["check_layout"](nodes, board, False)
 
     def test_datapath_dt(self):
-        phandle = struct.pack(">I", 49)
-        nodes = {"/soc": {}, "/soc/spi": {},
-                 "/soc/spi/lan1": {"compatible": b"zte,zx279201\0"},
-                 "/soc/woe": {"compatible": b"zte,zx279133-woe\0", "memory-region": phandle},
-                 "/reserved-memory/woe": {"phandle": phandle, "no-map": b"",
-                                           "reg": struct.pack(">QQ", 0x93000000, 0x02000000)}}
-        VERIFY["check_datapath"](nodes)
-        for path, key, bad in (("/soc/spi", "status", b"disabled\0"),
-                               ("/soc/woe", "status", b"disabled\0"),
-                               ("/soc/woe", "memory-region", b""),
-                               ("/soc/spi/lan1", "compatible", b"wrong\0"),
-                               ("/reserved-memory/woe", "phandle", b"other"),
-                               ("/reserved-memory/woe", "reg", struct.pack(">QQ", 0x91000000, 1)),
-                               ("/reserved-memory/woe", "no-map", None)):
-            with self.subTest(path=path, key=key), self.assertRaises(ValueError):
-                VERIFY["check_datapath"]({**nodes, path: {**nodes[path], key: bad}})
+        ph_woe = struct.pack(">I", 49)
+        ph_tcf = struct.pack(">I", 50)
+        base = {
+            "/soc": {},
+            "/soc/spi": {},
+            "/soc/spi/lan1": {"compatible": b"zte,zx279201\0"},
+            "/soc/usb@15008000": {"compatible": b"snps,dwc3\0"},
+            "/soc/usb3@15010000": {"compatible": b"snps,dwc3\0"},
+            "/soc/pcie@15200000": {"dma-coherent": b""},
+            "/reserved-memory/buffer@93000000": {
+                "phandle": ph_woe,
+                "no-map": b"",
+                "reg": struct.pack(">QQ", 0x93000000, 0x02000000),
+            },
+        }
+        g100s = {
+            **base,
+            "": {"compatible": b"zte,g100s-17n3\0"},
+            "/soc/woe": {
+                "compatible": b"zte,zx279133-woe\0",
+                "zte,g100s-tcf": b"",
+                "memory-region": ph_woe + ph_tcf,
+            },
+            "/reserved-memory/buffer@95000000": {
+                "phandle": ph_tcf,
+                "no-map": b"",
+                "reg": struct.pack(">QQ", 0x95000000, 0x01200000),
+            },
+        }
+        g100p = {
+            **base,
+            "": {"compatible": b"zte,g100p-17n3-256m\0"},
+            "/soc/woe": {
+                "compatible": b"zte,zx279133-woe\0",
+                "memory-region": ph_woe,
+            },
+        }
+        VERIFY["check_datapath"](g100s)
+        VERIFY["check_datapath"](g100p)
+        for path, key, bad in (
+            ("/soc/spi", "status", b"disabled\0"),
+            ("/soc/woe", "status", b"disabled\0"),
+            ("/soc/woe", "memory-region", b""),
+            ("/soc/woe", "memory-region", ph_woe),
+            ("/soc/woe", "memory-region", ph_woe + ph_woe),
+            ("/soc/spi/lan1", "compatible", b"wrong\0"),
+            ("/soc/usb@15008000", "dma-coherent", b""),
+            ("/soc/usb3@15010000", "dma-coherent", b""),
+            ("/reserved-memory/buffer@93000000", "phandle", b"other"),
+            ("/reserved-memory/buffer@93000000", "reg", struct.pack(">QQ", 0x91000000, 1)),
+            ("/reserved-memory/buffer@93000000", "no-map", None),
+            ("/reserved-memory/buffer@95000000", "reusable", b""),
+            ("/reserved-memory/buffer@95000000", "reg", struct.pack(">QQ", 0x94000000, 0x01200000)),
+        ):
+            with self.subTest(board="g100s", path=path, key=key), self.assertRaises(ValueError):
+                VERIFY["check_datapath"]({**g100s, path: {**g100s[path], key: bad}})
+        with self.subTest(case="g100s_missing_tcf"), self.assertRaises(ValueError):
+            woe = {k: v for k, v in g100s["/soc/woe"].items() if k != "zte,g100s-tcf"}
+            VERIFY["check_datapath"]({**g100s, "/soc/woe": woe})
+        with self.subTest(case="g100s_missing_pcie_coherent"), self.assertRaises(ValueError):
+            VERIFY["check_datapath"]({**g100s, "/soc/pcie@15200000": {}})
+        with self.subTest(case="g100p_unexpected_tcf_prop"), self.assertRaises(ValueError):
+            VERIFY["check_datapath"]({**g100p, "/soc/woe": {**g100p["/soc/woe"], "zte,g100s-tcf": b""}})
+        with self.subTest(case="g100p_unexpected_tcf_pool"), self.assertRaises(ValueError):
+            VERIFY["check_datapath"]({**g100p, "/reserved-memory/buffer@95000000": g100s["/reserved-memory/buffer@95000000"]})
+        with self.subTest(case="g100s_pool_overlap"), self.assertRaises(ValueError):
+            VERIFY["check_datapath"]({**g100s, "/reserved-memory/overlap": {"reg": struct.pack(">QQ", 0x95100000, 0x1000)}})
 
     def test_debug_npu(self):
-        VERIFY["check_npu"](b"parmtype=woe_tx_desc_mode:int\0")
+        required = b"".join(
+            s + b"\0"
+            for s in (b"zte_wifi_mld5_add", b"zte_wifi_mld5_remove",
+                      b"zte_nppt_wifi_peer_port", b"zte_wifi_mld_add", b"zte_wifi_mld_ps_set")
+        )
+        VERIFY["check_npu"](required + b"parmtype=woe_tx_desc_mode:int\0")
         for name in (b"woe_txd_len", b"woe_desc_mode", b"woe_ring_regs"):
             with self.assertRaises(ValueError):
-                VERIFY["check_npu"](b"parmtype="+name+b":uint\0")
+                VERIFY["check_npu"](required + b"parmtype=" + name + b":uint\0")
+        with self.assertRaises(ValueError):
+            VERIFY["check_npu"](b"parmtype=woe_tx_desc_mode:int\0")
 
     def test_luci_runtime_dependencies(self):
         helpers = VERIFY["HELPERS"]
@@ -118,8 +176,15 @@ class ReleaseTests(unittest.TestCase):
         files[VERIFY["CORE"]] = b"\x7fELF"
         files["usr/sbin/zte-wifi7"] += b"zte-wifi7-v2 original_aps_ready"
         files["etc/init.d/cpufreq"] += b"scaling_max_freq"
-        files["etc/modules.d/mt7996e"] = b"mt7996e zte_woe_en=1\n"
+        files["etc/modules.d/mt7996e"] = b"mt7996e zte_woe_en=1 zte_mld5_direct=1 zte_mld5_all=1 zte_mld5_mlo=1 zte_mld2=1\n"
         files["etc/uci-defaults/96-g100s-wifi-mesh"] = b"factory_eht160"
+        files["etc/uci-defaults/97-g100-zx201-conduit"] = b"network.zx201_conduit"
+        files["usr/sbin/wpad"] = b"mld_link_id mld_sta"
+        files["sbin/usteerd"] = b"mld_band_steering link_usable"
+        files["etc/init.d/usteer"] = b"mld_band_steering"
+        files["www/luci-static/resources/view/network/wireless.js"] = (
+            b"Edit radio settings filterHTModesForBand has_active_mlo_on_radio"
+        )
         check = VERIFY["check_ui_helpers"]
         check(listing, files.__getitem__)
         for old, new in (("-rwxr-xr-x", "-rw-r--r--"), ("0/0", "1/0"),
@@ -130,6 +195,8 @@ class ReleaseTests(unittest.TestCase):
         for name in list(files):
             with self.subTest(missing=name), self.assertRaises(ValueError):
                 check(listing, {**files, name: b""}.__getitem__)
+        with self.subTest(case="old_woe_only_autoload"), self.assertRaises(ValueError):
+            check(listing, {**files, "etc/modules.d/mt7996e": b"mt7996e zte_woe_en=1\n"}.__getitem__)
         files["usr/sbin/zte-wifi7"] += b"\nssid=example-MLO"
         with self.assertRaises(ValueError):
             check(listing, files.__getitem__)
@@ -196,13 +263,39 @@ class ReleaseTests(unittest.TestCase):
 
     def test_lan1_manifest(self):
         _, packages = self.companion_fixture()
-        for name in ("kmod-mt7996e", "kmod-zte-npu", "kmod-zte-npu-pon", "kmod-npu-tun",
-                     "luci-app-zte-pon", "luci-app-zte-sqm", "zte-pon-tools"):
-            packages[name] = "1-r1"
+        packages["kernel"] = "7.3.8~" + "a" * 32 + "-r8"
+        packages["kmod-zte-zx279201"] = "7.3.8-r8"
+        for name, ver in (
+            ("kmod-mt7996e", "7.3.8.2026.03.19~39c960c3-r16"),
+            ("kmod-zte-npu", "7.3.8-r8"),
+            ("kmod-zte-npu-pon", "7.3.8-r8"),
+            ("kmod-mac80211", "7.3.8.6.18.55-r10"),
+            ("wpad-openssl", "2025.08.26-r9"),
+            ("usteer", "2025.10.04-r4"),
+            ("zte-core", "1.0.0-r13"),
+            ("zte-miniolt", "1.0.0-r3"),
+            ("kmod-npu-tun", "7.3.8-r8"),
+            ("luci-app-zte-pon", "4.0.0-r5"),
+            ("luci-app-zte-sqm", "2.1.0-r6"),
+            ("luci-app-zte-roam", "1.0.0-r3"),
+            ("zte-pon-tools", "1.0.0-r10"),
+            ("zte-iptv-msd", "1.0.0-r4"),
+        ):
+            packages[name] = ver
         path = self.directory / "mock.manifest"
         path.write_text("".join(f"{n} - {v}\n" for n, v in packages.items()))
         self.assertEqual(VERIFY["manifest"](path), packages)
-        path.write_text("\n".join(path.read_text().splitlines()[1:]))
+        with self.subTest(case="stale_pkg"):
+            stale = dict(packages, **{"zte-miniolt": "1.0.0-r2"})
+            path.write_text("".join(f"{n} - {v}\n" for n, v in stale.items()))
+            with self.assertRaisesRegex(ValueError, "Stale package zte-miniolt"):
+                VERIFY["manifest"](path)
+        with self.subTest(case="stale_mt7996e"):
+            stale = dict(packages, **{"kmod-mt7996e": "7.3.8.2026.03.19~39c960c3-r15"})
+            path.write_text("".join(f"{n} - {v}\n" for n, v in stale.items()))
+            with self.assertRaisesRegex(ValueError, "Stale package kmod-mt7996e"):
+                VERIFY["manifest"](path)
+        path.write_text("".join(f"{n} - {v}\n" for n, v in packages.items() if n != "kmod-zte-zx279201"))
         with self.assertRaisesRegex(ValueError, "Missing package kmod-zte-zx279201"):
             VERIFY["manifest"](path)
 
@@ -237,6 +330,28 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
             self.assertEqual(run.call_args.args[0][-1], str(package))
             self.assertNotIn("--allow-untrusted", run.call_args.args[0])
+
+    def test_rootfs_permissions(self):
+        rows = [f"drwxr-xr-x 0/0 0 2026-01-01 00:00 squashfs-root/{d}"
+                for d in VERIFY["WORLD_DIRS"]]
+        rows += [f"-rw-r--r-- 0/0 10 2026-01-01 00:00 squashfs-root/{f}"
+                 for f in VERIFY["WORLD_FILES"]]
+        rows.append("drwxr-xr-x 0/0 0 2026-01-01 00:00 squashfs-root/www/luci-static/resources/zte-pon")
+        rows.append("-rw-r--r-- 0/0 10 2026-01-01 00:00 squashfs-root/usr/share/rpcd/acl.d/extra.json")
+        listing = "\n".join(rows)
+        VERIFY["check_rootfs_permissions"](listing)
+        with self.subTest(case="usr_share_0700"), self.assertRaisesRegex(ValueError, "Unsafe rootfs directory mode: usr/share"):
+            VERIFY["check_rootfs_permissions"](listing.replace("drwxr-xr-x 0/0 0 2026-01-01 00:00 squashfs-root/usr/share\n",
+                                                               "drwx------ 0/0 0 2026-01-01 00:00 squashfs-root/usr/share\n"))
+        with self.subTest(case="subdir_0700"), self.assertRaisesRegex(ValueError, "Unsafe rootfs subdirectory mode"):
+            VERIFY["check_rootfs_permissions"](listing.replace("drwxr-xr-x 0/0 0 2026-01-01 00:00 squashfs-root/www/luci-static/resources/zte-pon",
+                                                               "drwx------ 0/0 0 2026-01-01 00:00 squashfs-root/www/luci-static/resources/zte-pon"))
+        with self.subTest(case="caldata_0600"), self.assertRaisesRegex(ValueError, "Unsafe rootfs file mode"):
+            VERIFY["check_rootfs_permissions"](listing.replace("-rw-r--r-- 0/0 10 2026-01-01 00:00 squashfs-root/etc/hotplug.d/firmware/11-mt76-caldata",
+                                                               "-rw------- 0/0 10 2026-01-01 00:00 squashfs-root/etc/hotplug.d/firmware/11-mt76-caldata"))
+        with self.subTest(case="extra_acl_0600"), self.assertRaisesRegex(ValueError, "Unsafe LuCI/RPCD metadata mode"):
+            VERIFY["check_rootfs_permissions"](listing.replace("-rw-r--r-- 0/0 10 2026-01-01 00:00 squashfs-root/usr/share/rpcd/acl.d/extra.json",
+                                                               "-rw------- 0/0 10 2026-01-01 00:00 squashfs-root/usr/share/rpcd/acl.d/extra.json"))
 
 
 if __name__ == "__main__":

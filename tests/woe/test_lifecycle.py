@@ -70,15 +70,122 @@ class WoeLifecycleTests(unittest.TestCase):
         self.assertIn("if (!woe)", ADDED)
 
     def test_station_retirement(self):
-        check_order(self, DRIVER, "void mt7996_zte_woe_sta_update(", "vport = link->woe_vport",
+        check_order(self, DRIVER, "void mt7996_zte_woe_sta_update(", "vport = READ_ONCE(link->woe_vport)",
                     "zte_wltbl_sta_update(wcid, vport, sta->addr, valid)", "ret == -ESTALE",
-                    "link->woe_vport = 0", "if (ret)", "return;",
-                    "link->woe_vport = valid ? vport : 0")
+                    "WRITE_ONCE(link->woe_vport, 0)", "mt7996_woe_ps_binding(dev, link, false)", "if (ret)", "return;",
+                    "WRITE_ONCE(link->woe_vport, valid ? vport : 0)",
+                    "mt7996_woe_ps_binding(dev, link, valid", "mt7996_woe_ps_owner(")
         check_order(self, ADDED, "msta_link->woe_vport && mt76_zte_woe_active",
                     "dev->recovery.restart = true", "queue_work(", "return;",
                     "msta->deflink.woe_vport", "new_state == IEEE80211_STA_NOTEXIST",
                     "mt7996_zte_woe_sta_update(dev, vif, sta, false)")
         self.assertEqual(ADDED.count("mt7996_zte_woe_sta_update("), 2)
+
+    def test_opt_in_mld5(self):
+        patch = next((WOE / 'patches').glob('212-*')).read_text()
+        self.assertNotIn('--- a/mt7996/zte_woe.', patch)
+        self.assertIn('static char zte_mld5_peer[18];', DRIVER)
+        self.assertIn('static bool zte_mld5_direct = MT7996_MLD_TRIAL_DEFAULT;', DRIVER)
+        check_order(self, DRIVER, 'static bool zte_mld5_all = MT7996_MLD_TRIAL_DEFAULT;',
+                    'static bool zte_mld5_mlo = MT7996_MLD_TRIAL_DEFAULT;',
+                    'static bool zte_mld2 = MT7996_MLD_TRIAL_DEFAULT;',
+                    'static bool mt7996_mld5_target(', 'sta->mlo && !zte_mld5_mlo',
+                    'if (zte_mld5_all)', 'return zte_mld5_direct && !zte_mld5_peer[0]',
+                    'mac_pton(', 'ether_addr_equal(addr, sta->addr)',
+                    'static bool mt7996_mld5_members(', '!msta->woe_mlo_pending',
+                    'msta->woe_setup_wcid != msta->deflink.wcid.idx',
+                    '!msta->deflink.woe_mld_secure', '!ls->woe_mld_secure',
+                    'static int mt7996_mld5_vport(', '!mt7996_mld5_target(sta)',
+                    'sta->mlo && !mt7996_mld5_members(dev, vif, sta)',
+                    'band = msta->deflink.wcid.phy_idx', '(!band && (sta->mlo || !zte_mld2))',
+                    'sta->valid_links != BIT(id)', '!ls->woe_ptk_ready',
+                    'rcu_access_pointer(dev->mt76.wcid[ls->wcid.idx])',
+                    'ls->wcid.link_id != id', 'vl->mt76.band_idx != band',
+                    'ether_addr_equal(peer->addr, sta->addr)',
+                    'ether_addr_equal(conf->addr, conf->bssid)',
+                    'NL80211_BAND_5GHZ', 'bss_idx = vl->mt76.idx',
+                    'mutex_unlock(&dev->mt76.mutex)', 'zte_wifi_mld5_add(', 'zte_wifi_mld_add(',
+                    'return zte_mld5_direct ? ret : -EAGAIN')
+        check_order(self, patch, 'woe_ptk_ready = !err && cmd == SET_KEY',
+                    'mt7996_zte_mld5_unpin(', 'IEEE80211_KEY_FLAG_PAIRWISE',
+                    'woe_ptk_ready = false', 'mt7996_zte_woe_sta_update(dev, vif, sta, false)',
+                    'if (cmd == SET_KEY && msta->deflink.woe_vport)',
+                    'return -EBUSY', 'MT76_STA_EVENT_AUTHORIZE')
+
+    def test_rekey_after_failed_withdrawal(self):
+        """Execute the driver's error path and the gate before normal key handling."""
+        patch = next((WOE / 'patches').glob('212-*')).read_text()
+        lines = patch.split('/* A changed or withdrawn pairwise key', 1)[1].split(
+            '/* The hardware does not support', 1)[0]
+        guard = '\n'.join(line[1:] for line in lines.splitlines() if line.startswith('+'))
+        guard = guard[guard.index('if (sta &&'):]
+        update = DRIVER.split('void mt7996_zte_woe_sta_update(', 1)[1]
+        on_error = update[update.index('if (!valid && ret == -ESTALE)'):update.index('accepted:')]
+        program = r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#define dev_warn_ratelimited(...) ((void)0)
+#define WRITE_ONCE(x,y) ((x)=(y))
+#define mt7996_woe_ps_binding(d,l,b) assert(!(b) && !(l)->woe_vport)
+#define mt76_zte_woe_active(m) ((m)->active)
+#define ieee80211_vif_is_mld(v) ((v)->mld)
+#define IEEE80211_KEY_FLAG_PAIRWISE 1
+#define SET_KEY 1
+#define DISABLE_KEY 0
+struct device { struct { bool active; int wq; } mt76;
+    struct { bool hw_init_done:1, hw_full_reset:1, restart:1; } recovery; int reset_work; };
+struct iface { bool mld; };
+struct keyconf { int flags; };
+struct sta_link { int woe_vport; bool woe_ptk_ready; };
+struct mt7996_sta { struct sta_link deflink; };
+struct peer { bool mlo; struct mt7996_sta *drv_priv; };
+static int ret, queued;
+static void queue_work(int wq, int *work) { (void)wq; (void)work; queued++; }
+static void mt7996_zte_woe_sta_update(struct device *dev, struct iface *vif,
+                                      struct peer *sta, bool valid) {
+    struct sta_link *link = &sta->drv_priv->deflink;
+    assert(!valid);
+    @ON_ERROR@
+    link->woe_vport = 0;
+}
+static int key_change(struct device *dev, struct iface *vif, struct peer *sta,
+                      struct keyconf *key, int cmd) {
+    @GUARD@
+    return 0; /* Control reaches the original key logic. */
+}
+int main(void) {
+    struct device dev = {.mt76.active=true, .recovery.hw_init_done=true};
+    struct iface vif = {.mld=true};
+    struct keyconf key = {IEEE80211_KEY_FLAG_PAIRWISE};
+    struct mt7996_sta entry = {{16, true}};
+    struct peer sta = {false, &entry};
+    ret = -EIO;
+    assert(key_change(&dev,&vif,&sta,&key,DISABLE_KEY)==0);
+    assert(!entry.deflink.woe_ptk_ready && entry.deflink.woe_vport==16);
+    assert(dev.recovery.restart && queued==1);
+    dev.recovery.hw_full_reset=true;
+    assert(key_change(&dev,&vif,&sta,&key,SET_KEY)==-EBUSY && queued==1);
+    dev.recovery.hw_full_reset=false;
+    ret = -ESTALE;
+    assert(key_change(&dev,&vif,&sta,&key,SET_KEY)==0);
+    assert(!entry.deflink.woe_vport && queued==1);
+    entry.deflink = (struct sta_link){16,true};
+    ret = -EIO;
+    sta.mlo=true;
+    assert(!key_change(&dev,&vif,&sta,&key,SET_KEY));
+    assert(entry.deflink.woe_ptk_ready && queued==1);
+    sta.mlo=false;
+    vif.mld=false;
+    assert(!key_change(&dev,&vif,&sta,&key,SET_KEY));
+    assert(entry.deflink.woe_ptk_ready && queued==1);
+}
+'''.replace('@ON_ERROR@', on_error).replace('@GUARD@', guard)
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / 'key'
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                            '-x', 'c', '-', '-o', binary], input=program, text=True, check=True)
+            subprocess.run([binary], check=True)
 
     @unittest.skipUnless(ARCHIVE, "set MT76_ARCHIVE to validate against the pinned mt76 source")
     def test_pinned_patch_stack(self):
@@ -101,6 +208,14 @@ class WoeLifecycleTests(unittest.TestCase):
             check_order(self, init, "mt7996_register_phy(dev, MT_BAND1)",
                         "mt7996_zte_woe_attach_queues(dev", "mt76_register_device(&dev->mt76")
             main = (base / "mt7996/main.c").read_text()
+            debug = (base / "mt7996/debugfs.c").read_text()
+            check_order(self, debug, 'sta_hw=%lld sta_host=%lld', 'peer_mlo=%u valid_links=%u',
+                        'link_valid=%u link_id=%u mld5_ptk_ready=%u woe_vport=%u',
+                        'READ_ONCE(link->woe_ptk_ready)', 'READ_ONCE(link->woe_vport)')
+            check_order(self, main, "mt7996_set_hw_key(", "err = mt7996_mcu_add_key(",
+                        "woe_ptk_ready = !err", "static int mt7996_set_key(",
+                        "woe_ptk_ready = false", "mt7996_zte_woe_sta_update(dev, vif, sta, false)",
+                        "switch (key->cipher)", "mt7996_set_hw_key(hw, cmd, vif")
             check_order(self, main, "void mt7996_mac_sta_deinit_link(", "msta_link->woe_vport &&",
                         "return;", "mt76_wcid_mask_clear(")
 

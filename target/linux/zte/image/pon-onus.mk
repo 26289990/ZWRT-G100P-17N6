@@ -116,7 +116,7 @@ define Device/zte_g100s-17n3
   DEVICE_COMPAT_VERSION := 2.0
   DEVICE_COMPAT_MESSAGE := 464 MiB single-system UBI layout (mtd7 16 MiB kernel + mtd8 464 MiB ubi)
   KERNEL_SIZE := 15360k
-  DEVICE_PACKAGES += kmod-zte-zx279201 kmod-mt7996e kmod-mt7990-firmware wpad-openssl iw iwinfo uboot-envtools
+  DEVICE_PACKAGES += kmod-zte-zx279201 zte-miniolt kmod-mt7996e kmod-mt7990-firmware wpad-openssl iw iwinfo uboot-envtools luci-app-zte-roam
   SUPPORTED_DEVICES += zte,g100s-17n3 zte,zxen-g100s-17n3
 endef
 TARGET_DEVICES += zte_g100s-17n3
@@ -154,7 +154,7 @@ define Device/zte_g100p-17n3-256m
   DEVICE_COMPAT_VERSION := 1.0
   DEVICE_COMPAT_MESSAGE := 256 MiB NAND single-system UBI layout (mtd7 16 MiB kernel @ 0x1700000 + mtd8 213 MiB ubi)
   KERNEL_SIZE := 15360k
-  DEVICE_PACKAGES += kmod-zte-zx279201 kmod-mt7996e kmod-mt7990-firmware wpad-openssl iw iwinfo uboot-envtools
+  DEVICE_PACKAGES += kmod-zte-zx279201 zte-miniolt kmod-mt7996e kmod-mt7990-firmware wpad-openssl iw iwinfo uboot-envtools luci-app-zte-roam
   SUPPORTED_DEVICES += zte,g100p-17n3-256m
 endef
 TARGET_DEVICES += zte_g100p-17n3-256m

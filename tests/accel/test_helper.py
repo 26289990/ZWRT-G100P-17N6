@@ -237,6 +237,66 @@ channel 44 (5220 MHz), width: 160 MHz, center1: 5250 MHz
         self.write('inventory', inventory + 'Interface ap5\ntype AP\nchannel 44 (5220 MHz), width: 80 MHz,\n')
         self.assertIsNone(self.status()['wifi']['bands'][1].get('channel'))
 
+    def test_woe_peer_evidence(self):
+        # The second snapshot follows the existing iw inventory, without a
+        # persistent cache or a second radio command.
+        tx = 'sys/kernel/debug/ieee80211/phy3/mt76/woe_tx'
+        self.write('iw', f'#!/bin/sh\ncp next {tx}\n', True)
+        self.write('sys/kernel/debug/zx279133_wifi',
+                   'soc=zx279133 mode=woe-hw-d16 woe_enabled=1 stas=3(zcam=0,mul=0)\n')
+
+        def row(mac, wcid, link, hw, host, mlo, links, port):
+            return (f'02:00:00:00:00:{mac:02x} wcid={wcid} band={link} sta_hw={hw} sta_host={host} '
+                    f'stat1=0 peer_mlo={mlo} valid_links={links} link_valid={int(links>0)} '
+                    f'link_id={link} mld5_ptk_ready=1 woe_vport={port}\n')
+
+        header = 'polls=120 deferred=0\n'
+        first = (header + row(1, 3, 0, 8, 10, 1, 3, 0) + row(1, 4, 1, 2, 20, 1, 3, 17)
+                 + row(2, 5, 1, 1, 8, 0, 2, 19) + row(3, 9, 0, 15, 50, 0, 0, 0))
+        second = (header + row(1, 4, 1, 5, 20, 1, 3, 17) + row(1, 3, 0, 9, 17, 1, 3, 0)
+                  + row(2, 5, 1, 1, 10, 0, 2, 19) + row(3, 9, 0, 15, 51, 0, 0, 0))
+        self.write(tx, first)
+        self.write('next', second)
+        result = self.invoke('status')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('02:00:', result.stdout + result.stderr)
+        self.assertNotIn('wcid', result.stdout)
+        self.assertNotIn('woe_vport', result.stdout)
+        wifi = json.loads(result.stdout)['wifi']
+        self.assertEqual((wifi['stas'], wifi['zcam']), (3, 0))
+        self.assertEqual(wifi['peers'], {
+            'mlo': dict(seen=1, requested=1, hw_free=14, hw_delta=4, host_delta=7),
+            'mld_single': dict(seen=1, requested=1, hw_free=1, hw_delta=0, host_delta=2),
+            'ordinary': dict(seen=1, requested=0, hw_free=15, hw_delta=0, host_delta=1)})
+        # A new WCID, reassigned MAC, changing port, counter reset or driver
+        # restart cannot establish a delta even with larger aggregate totals.
+        for replacement in [second.replace('wcid=4', 'wcid=14'),
+                            second.replace('00:01 ', '00:04 '),
+                            second.replace('woe_vport=17', 'woe_vport=20'),
+                            second.replace('sta_hw=5', 'sta_hw=1'),
+                            second.replace('polls=120', 'polls=1')]:
+            self.write(tx, first)
+            self.write('next', replacement)
+            mlo = self.status()['wifi']['peers']['mlo']
+            self.assertIsNone(mlo['hw_delta'])
+            self.assertIsNone(mlo['host_delta'])
+
+    def test_woe_peer_missing_or_legacy(self):
+        tx = 'sys/kernel/debug/ieee80211/phy0/mt76/woe_tx'
+        header = 'polls=5 deferred=1\n'
+        legacy = '02:00:00:00:00:01 wcid=2 band=1 sta_hw=42 sta_host=1'
+        peer = legacy + ' peer_mlo=0 valid_links=2 link_valid=1 link_id=1 woe_vport=20\n'
+        for sample in ['', header + legacy + '\n', header + peer + peer, header + peer.rstrip(),
+                       header + peer.replace('link_id=1', 'link_id=0'),
+                       header + peer.replace('sta_hw=42', 'sta_hw=bad'),
+                       header + peer.replace('woe_vport=20', 'woe_vport=70')]:
+            self.write(tx, sample)
+            self.assertNotIn('peers', self.status()['wifi'])
+        self.write(tx, header)
+        self.assertEqual(self.status()['wifi']['peers']['mlo']['seen'], 0)
+        self.write(tx.replace('phy0', 'phy1'), header)
+        self.assertNotIn('peers', self.status()['wifi'])
+
     def test_failed_reload_and_invalid_settings(self):
         for cmd in ('set-offload', 'set-fullcone'):
             self.assertEqual(self.invoke(cmd, '0').returncode, 7)

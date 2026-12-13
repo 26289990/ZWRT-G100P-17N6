@@ -61,6 +61,12 @@
 				"/usr/sbin/zte-npu-status status": [
 					"exec"
 				],
+				"/usr/sbin/zte-miniolt-ctl status --json": [
+					"exec"
+				],
+				"/usr/sbin/zte-miniolt-ctl counters": [
+					"exec"
+				],
 				"/var/run/zte-pon-calib.state": [
 					"read",
 					"stat"
@@ -109,6 +115,18 @@
 					"exec"
 				],
 				"/usr/sbin/zte-pon-mgr collect-debug": [
+					"exec"
+				],
+				"/usr/sbin/zte-miniolt-ctl calibrate": [
+					"exec"
+				],
+				"/usr/sbin/zte-miniolt-ctl enable": [
+					"exec"
+				],
+				"/usr/sbin/zte-miniolt-ctl disable": [
+					"exec"
+				],
+				"/usr/sbin/zte-miniolt-ctl laser-off": [
 					"exec"
 				],
 				"/tmp/zte-pon-debug.tar.gz": [

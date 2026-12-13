@@ -168,18 +168,91 @@ radio_rows() {
 	done
 }
 
-# Export only mode and aggregate per-radio counters. Never return station rows.
+# woe_tx is one device-wide, read-only seq_file. Bracket the existing radio
+# reads without sleeping or writing client identifiers to a cache.
+woe_snapshot() {
+	[ -n "$1" ] || return 0
+	printf '__woe_begin__\n'
+	if cat "$1" 2>/dev/null; then
+		printf '__woe_done__\n'
+	fi
+	printf '\n__woe_end__\n'
+}
+
 wifi_json() {
 	local wifi=/sys/kernel/debug/zx279133_wifi woe=/sys/kernel/debug/zx279133_woe
-	local qidx=/sys/module/mt7996e/parameters/zte_qidx
+	local qidx=/sys/module/mt7996e/parameters/zte_qidx tx=""
+	set -- /sys/kernel/debug/ieee80211/phy*/mt76/woe_tx
+	if [ "$#" = 1 ] && [ -r "$1" ]; then tx="$1"; fi
 	{
+		woe_snapshot "$tx"
 		radio_rows
 		head -n 1 "$wifi" 2>/dev/null || :
 		grep -E '^woe[01]:' "$woe" 2>/dev/null || :
 		grep -E '^woe[01]:' "$qidx" 2>/dev/null || :
+		woe_snapshot "$tx"
 	} | awk '
 		function counter(v) { return v ~ /^(0|[1-9][0-9]*)$/ ? v : "null" }
 		function flag(v) { return v == "1" ? "true" : (v == "0" ? "false" : "null") }
+		function number(v) { return v ~ /^(0|[1-9][0-9]*)$/ && v+0 <= 9007199254740991 }
+		function peer(   j,mac,v,k,g,key,port,id,links,f) {
+			if (!header[pass] || ++rows[pass]>4096 || NF>48 || length($1)!=17) return 0
+			mac=tolower($1)
+			if (split(mac,v,":")!=6) return 0
+			for (j=1;j<=6;j++) if (v[j] !~ /^[0-9a-f][0-9a-f]$/) return 0
+			for (j=2;j<=NF;j++) {
+				if (split($j,v,"=")!=2 || (v[1] in f)) return 0
+				f[v[1]]=v[2]
+			}
+			if (!number(f["wcid"]) || f["wcid"]>65535 || f["band"] !~ /^[01]$/ ||
+			    !number(f["sta_hw"]) || !number(f["sta_host"]) ||
+			    f["peer_mlo"] !~ /^[01]$/ || f["link_valid"] !~ /^[01]$/ ||
+			    !number(f["link_id"]) || !number(f["valid_links"]) ||
+			    !number(f["woe_vport"]) || seen[pass,f["wcid"]]++) return 0
+			port=f["woe_vport"]+0; id=f["link_id"]+0; links=f["valid_links"]+0
+			if ((port && (port<16 || port>46)) || id>15 || links>65535) return 0
+			if (f["link_valid"]=="1") {
+				if (int(links/(2^id))%2!=1 || (f["peer_mlo"]=="0" && links!=2^id)) return 0
+				g=(f["peer_mlo"]=="1" ? "mlo" : "mld_single")
+			} else {
+				if (links || f["peer_mlo"]!="0") return 0
+				g="ordinary"
+			}
+			k=pass SUBSEP mac
+			if ((k in kind) && kind[k]!=g) return 0
+			kind[k]=g
+			key=mac SUBSEP f["wcid"] SUBSEP f["band"] SUBSEP id SUBSEP links SUBSEP port SUBSEP g
+			records[pass,g]++
+			if (pass==1) {
+				hw[key]=f["sta_hw"]+0
+				host[key]=f["sta_host"]+0
+				return 1
+			}
+			if (!clients[mac]++) count[g]++
+			if (port && !binding[mac]++) requested[g]++
+			total[g]+=f["sta_hw"]+0
+			if (!(key in hw) || f["sta_hw"]+0<hw[key] || f["sta_host"]+0<host[key]) changed[g]=1
+			else {
+				delta[g]+=f["sta_hw"]-hw[key]
+				software[g]+=f["sta_host"]-host[key]
+			}
+			return 1
+		}
+		function group(g,   valid) {
+			valid=!changed[g] && records[1,g]==records[2,g] && polls[2]>=polls[1]
+			printf "\"%s\":{\"seen\":%d,\"requested\":%d,\"hw_free\":%.0f,", g,count[g],requested[g],total[g]
+			if (valid) printf "\"hw_delta\":%.0f,\"host_delta\":%.0f}",delta[g],software[g]
+			else printf "\"hw_delta\":null,\"host_delta\":null}"
+		}
+		/^__woe_begin__$/ { pass++; inside=1; next }
+		/^__woe_end__$/ { inside=0; next }
+		inside {
+			if ($0=="__woe_done__") complete[pass]=1
+			else if ($0 ~ /^polls=[0-9]+ deferred=[0-9]+$/ && !header[pass]++)
+				polls[pass]=substr($1,7)+0
+			else if (NF && (!peer() || complete[pass])) invalid=1
+			next
+		}
 		$1=="radio" && NF==9 {
 			radio[$2]=sprintf(",\"channel\":%s,\"width_mhz\":%s,\"ap_state\":%s,\"mld\":%s,\"authorized\":%s,\"up_mbps\":%s,\"down_mbps\":%s", $3,$4,($5=="null" ? "null" : "\"" $5 "\""),$6,$7,$8,$9)
 			next
@@ -206,7 +279,13 @@ wifi_json() {
 			printf "{\"mode\":%s,\"woe_enabled\":%s,\"stas\":%s,\"zcam\":%s,\"bands\":[", mode ? "\"" mode "\"" : "null", flag(enabled), counter(stas), counter(zcam)
 			for (b=0; b<2; b++)
 				printf "%s{\"en\":%s,\"batches\":%s,\"hw_free\":%s%s}", b ? "," : "", flag(en[b]), counter(batches[b]), counter(free_count[b]), radio[b]
-			print "]}"
+			printf "]"
+			if (pass==2 && !invalid && header[1] && header[2] && complete[1] && complete[2]) {
+				printf ",\"peers\":{"
+				group("mlo"); printf ","; group("mld_single"); printf ","; group("ordinary")
+				printf "}"
+			}
+			print "}"
 		}'
 }
 

@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require dom';
 'require poll';
 'require zte-pon.api as api';
 
@@ -23,34 +24,6 @@ function fmtPortRate(p) {
 	if (spd > 0)
 		return spd + ' Mbps';
 	return '已连接';
-}
-
-function runtimeSummary(live, shm) {
-	var label = '卸载状态未知', tone = 'muted';
-	if (live.flow_offloading === false) {
-		label = '流卸载配置关闭';
-	} else if (live.flow_offloading === true && live.flow_offloading_hw === false) {
-		label = '已配置软件流卸载';
-		tone = 'info';
-	} else if (live.flow_offloading === true && live.flow_offloading_hw === true) {
-		var ready = live.ready === true && live.flowtable_hw === true;
-		label = ready ? 'NPU 就绪 · 硬件流表已加载'
-			: '已配置硬件卸载 · ' + (live.ready === false ? 'NPU 未就绪' :
-				live.flowtable_hw === false ? '硬件流表未加载' : '运行状态未知');
-		tone = ready ? 'ok' : 'warn';
-	}
-	// Never mix counters from different scans. A bounded SHM scan may be incomplete.
-	function complete(data) {
-		return Number.isInteger(data.conntrack_total) && data.conntrack_total >= 0 &&
-			data.conntrack_total < 4294967295 && Number.isInteger(data.conntrack_offload) &&
-			data.conntrack_offload >= 0 && data.conntrack_offload <= data.conntrack_total;
-	}
-	var counts = complete(shm) ? shm : live;
-	return {
-		label: label, tone: tone,
-		nat: live.fullcone_active === true ? '已加载' : live.fullcone_active === false ? '未检测到' : '未知',
-		flows: complete(counts) ? api.fmtNum(counts.conntrack_offload) + ' / ' + api.fmtNum(counts.conntrack_total) : '未知'
-	};
 }
 
 function setText(el, txt) {
@@ -107,30 +80,138 @@ function patchMeter(ref, valText, pct, tone, leftHint, rightHint) {
 	setText(ref.right, rightHint || '');
 }
 
+function vlanActionLabel(act) {
+	var map = { pass: '透传 (Pass)', translate: '转换 (Translate)', push_ani: '加标签 (Push)' };
+	return map[act] || String(act || '-');
+}
+
+function renderFlowsTable(dp) {
+	var list = (dp && Array.isArray(dp.candidates)) ? dp.candidates : [];
+	if (!list.length)
+		return E('div', { 'class': 'zont-empty' }, '当前尚未下发 OMCI 业务流 / GEM 映射（等待 OLT 下发或处于 EPON 模式）。');
+	return E('div', { 'class': 'zont-table-wrap' }, [
+		E('table', { 'class': 'zont-table' }, [
+			E('thead', {}, [
+				E('tr', {}, [
+					E('th', {}, 'Alloc-ID'),
+					E('th', {}, 'GEM-ID'),
+					E('th', {}, 'UNI VLAN'),
+					E('th', {}, 'ANI VLAN'),
+					E('th', {}, 'VLAN 动作'),
+					E('th', {}, 'P-bit 掩码'),
+					E('th', {}, '通道类型'),
+					E('th', {}, 'AES 加密')
+				])
+			]),
+			E('tbody', {}, list.map(function(f) {
+				return E('tr', {}, [
+					E('td', { 'class': 'zont-mono' }, String(f.alloc_id != null ? f.alloc_id : '-')),
+					E('td', { 'class': 'zont-mono' }, String(f.gem_id != null ? f.gem_id : '-')),
+					E('td', { 'class': 'zont-mono' }, String(f.uni_vid != null ? f.uni_vid : '-')),
+					E('td', { 'class': 'zont-mono' }, String(f.ani_vid != null ? f.ani_vid : '-')),
+					E('td', {}, vlanActionLabel(f.vlan_act_str)),
+					E('td', { 'class': 'zont-mono' }, f.pbit_mask != null ? ('0x' + Number(f.pbit_mask).toString(16)) : '-'),
+					E('td', {}, api.badge(api.flagOn(f.multicast) ? 'info' : 'muted', api.flagOn(f.multicast) ? '组播' : '单播', false)),
+					E('td', {}, api.badge(api.flagOn(f.aes_enable) ? 'ok' : 'muted', api.flagOn(f.aes_enable) ? '加密' : '明文', false))
+				]);
+			}))
+		])
+	]);
+}
+
+function renderVlansTable(netdevs) {
+	var vlans = (netdevs && Array.isArray(netdevs.vlans)) ? netdevs.vlans : [];
+	if (!vlans.length)
+		return E('div', { 'class': 'zont-empty' }, '暂无光口 VLAN 子接口（当前直接使用基础接口 ' + ((netdevs && netdevs.pon && netdevs.pon.name) || 'pon') + '）。');
+	return E('div', { 'class': 'zont-table-wrap' }, [
+		E('table', { 'class': 'zont-table' }, [
+			E('thead', {}, [
+				E('tr', {}, [
+					E('th', {}, 'VLAN 子接口'),
+					E('th', {}, '载波与状态'),
+					E('th', {}, '接收包数 (RX)'),
+					E('th', {}, '接收流量'),
+					E('th', {}, '发送包数 (TX)'),
+					E('th', {}, '发送流量')
+				])
+			]),
+			E('tbody', {}, vlans.map(function(v) {
+				var up = api.flagOn(v.carrier);
+				return E('tr', {}, [
+					E('td', { 'class': 'zont-mono' }, v.name || '-'),
+					E('td', {}, api.badge(up ? 'ok' : 'muted', (up ? 'UP' : 'DOWN') + (v.operstate ? (' · ' + v.operstate) : ''))),
+					E('td', { 'class': 'zont-mono' }, api.fmtNum(v.rx_packets)),
+					E('td', { 'class': 'zont-mono' }, api.fmtBytes(v.rx_bytes)),
+					E('td', { 'class': 'zont-mono' }, api.fmtNum(v.tx_packets)),
+					E('td', { 'class': 'zont-mono' }, api.fmtBytes(v.tx_bytes))
+				]);
+			}))
+		])
+	]);
+}
+
+function renderL2brTable(l2br) {
+	var slots = (l2br && Array.isArray(l2br.slots)) ? l2br.slots : [];
+	if (!slots.length)
+		return E('div', { 'class': 'zont-empty' }, 'D-13 二层硬件桥接当前未激活（路由器拨号模式下无需二层桥接槽位）。');
+	return E('div', { 'class': 'zont-table-wrap' }, [
+		E('table', { 'class': 'zont-table' }, [
+			E('thead', {}, [
+				E('tr', {}, [
+					E('th', {}, '网桥'),
+					E('th', {}, 'PON 接口'),
+					E('th', {}, '绑定 LAN 口'),
+					E('th', {}, 'UNI / Wire VLAN'),
+					E('th', {}, 'GEM / 队列'),
+					E('th', {}, '硬件 FDB'),
+					E('th', {}, '收 / 发包')
+				])
+			]),
+			E('tbody', {}, slots.map(function(s) {
+				return E('tr', {}, [
+					E('td', { 'class': 'zont-mono' }, s.bridge || '-'),
+					E('td', { 'class': 'zont-mono' }, s.pon_ifname || '-'),
+					E('td', { 'class': 'zont-mono' }, s.lan_ports || '-'),
+					E('td', { 'class': 'zont-mono' }, (s.uni_vid != null ? s.uni_vid : '-') + ' / ' + (s.wire_vid != null ? s.wire_vid : '-')),
+					E('td', { 'class': 'zont-mono' }, (s.gem_id != null ? s.gem_id : '-') + ' / Q' + (s.usch_qid != null ? s.usch_qid : '-')),
+					E('td', { 'class': 'zont-mono' }, api.fmtNum(s.fdb_hw_active) + ' / ' + api.fmtNum(s.fdb_learned)),
+					E('td', { 'class': 'zont-mono' }, api.fmtNum(s.rx_pkts) + ' / ' + api.fmtNum(s.tx_pkts))
+				]);
+			}))
+		])
+	]);
+}
+
 return view.extend({
 	state: null,
 	refs: null,
 	selectedPort: 'pon',
+	drawerTab: 'summary',
 	hoverIdx: null,
 	inFlight: false,
 	visHandler: null,
-	runtimeOffload: null,
+	minioltInfo: null,
 	nextRuntimeRead: 0,
+	lastTableSig: '',
 
-	// Read nft rules only while the overview is visible. Compatibility mode
-	// already carries the very same helper output, so never start a second copy.
+	// Read optional Mini-OLT CLI metadata (15s-throttled) only while overview is visible.
 	refreshRuntime: function(snapshot, force) {
 		var self = this;
-		if (snapshot.engine === 'compat-cli') {
-			this.nextRuntimeRead = 0;
-			this.runtimeOffload = (snapshot.npu && snapshot.npu.offload) || null;
+		if (!snapshot || !snapshot.fttr || !api.flagOn(snapshot.fttr.present)) {
+			this.minioltInfo = null;
+			return Promise.resolve();
+		}
+		if (typeof api.execMiniOltStatus !== 'function') {
+			this.minioltInfo = null;
 			return Promise.resolve();
 		}
 		if (!force && Date.now() < this.nextRuntimeRead) return Promise.resolve();
 		this.nextRuntimeRead = Date.now() + 15000;
-		return api.execNpuStatus().then(function(data) {
-			self.runtimeOffload = data && data.offload || null;
-		}).catch(function() { self.runtimeOffload = null; });
+		return api.execMiniOltStatus().then(function(info) {
+			self.minioltInfo = info || null;
+		}).catch(function() {
+			self.minioltInfo = null;
+		});
 	},
 
 	load: function() {
@@ -155,7 +236,7 @@ return view.extend({
 			self.patchDom();
 		}).catch(function(err) {
 			self.state = {};
-			self.runtimeOffload = null;
+			self.minioltInfo = null;
 			self.nextRuntimeRead = 0;
 			self.patchDom();
 			if (self.refs && self.refs.errBanner) {
@@ -184,11 +265,8 @@ return view.extend({
 		var ponP = byName[ponName] || {};
 		var ponUp = api.linkUp(drv, st.pond);
 		var fttrPresent = api.flagOn(fttr.present);
-		var fttrZx = fttr.zx279201 || {};
-		var txKnown = api.flagOn(fttrZx.ready) && fttrZx.tx_disable != null;
-		var fttrTxOff = txKnown && api.flagOn(fttrZx.tx_disable);
-		var fttrUp = fttrPresent && txKnown && !fttrTxOff && Number(fttr.onu_online) > 0;
-		var fttrStatus = api.fttrState(fttr).title;
+		var fttrState = api.fttrState(fttr);
+		var bosa = fttr.bosa || {};
 
 		var slots = [
 			{
@@ -214,15 +292,13 @@ return view.extend({
 				role: '下行从光口 (Mini-OLT)',
 				isOpt: true,
 				is2g5: false,
-				up: fttrUp,
-				standby: fttrPresent && fttrTxOff,
-				rateText: fttrStatus,
-				rx_bps: 0,
-				tx_bps: 0,
-				rx_bytes: 0,
-				tx_bytes: 0,
+				up: fttrState.tone === 'ok',
+				standby: !!fttrState.standby,
+				rateText: fttrState.title,
 				detail: fttrPresent
-					? ('ZX279201 Mini-OLT + ' + ((fttr.bosa && fttr.bosa.chip) || '模块型号未上报') + ' · 1490nm ' + fttrStatus + ' · 从光猫 ' + (fttr.onu_online || 0) + ' 台')
+					? ('FTTR' + (api.flagOn(bosa.present) && bosa.chip ? ' · ' + bosa.chip : '') +
+						' · ' + fttrState.title + ' · ' +
+						(fttrState.online == null ? '在线数量未采集' : '在线 ' + fttrState.online + ' 台'))
 					: '未收到 FTTR 模块状态'
 			}
 		];
@@ -313,6 +389,114 @@ return view.extend({
 		}
 	},
 
+	patchMiniOltBoard: function() {
+		var r = this.refs;
+		if (!r || !r.miniOltCard) return;
+		var st = this.state || {};
+		var fttr = st.fttr || {};
+		if (!api.flagOn(fttr.present)) {
+			r.miniOltCard.style.display = 'none';
+			return;
+		}
+		r.miniOltCard.style.display = '';
+
+		var zx = fttr.zx279201 || {};
+		var bosa = fttr.bosa || {};
+		var fs = api.fttrState(fttr);
+		var cli = this.minioltInfo || null;
+
+		/* Laser interlock badge strictly from SHM st.fttr.zx279201.tx_disable */
+		if (zx.tx_disable === true || zx.tx_disable === 1) {
+			setBadge(r.moLaserBadge, 'info', '1490nm 激光锁定关闭 (tx_disable=1)');
+		} else if (zx.tx_disable === false || zx.tx_disable === 0) {
+			setBadge(r.moLaserBadge, 'ok', '1490nm 激光发射中 (tx_disable=0)');
+		} else {
+			setBadge(r.moLaserBadge, 'muted', '1490nm 激光状态未上报');
+		}
+
+		var phase = String(fttr.miniolt_phase || '');
+		var phaseTone = phase === 'active' ? 'ok' : (phase === 'calibrated' ? 'info' : 'muted');
+		var phaseLabel = phase === 'active' ? 'Mini-OLT 运行中' : (phase === 'calibrated' ? '已校准待机' : '仅遥测待机');
+		setBadge(r.moPhaseBadge, phaseTone, phaseLabel);
+
+		/* 5 KPI tiles */
+		var onuText = fs.online == null ? '未采集' : (fs.online + (fttr.onu_total != null ? (' / ' + fttr.onu_total) : ' 台'));
+		setText(r.moOnuVal, onuText);
+		r.moOnuVal.className = 'zont-kpi-val ' + (fs.online > 0 ? 'zont-ok' : 'zont-muted');
+		setText(r.moOnuSub, fs.title + ' · ' + api.fttrModeLabel(fttr.mode));
+
+		var ddmOk = api.flagOn(bosa.valid_ddm);
+		var dTx = api.evalDdm('tx', ddmOk ? bosa.tx_power_dbm : null);
+		var dRx = api.evalDdm('rx', ddmOk ? bosa.rx_power_dbm : null);
+		var dTemp = api.evalDdm('temp', ddmOk ? bosa.temp_c : null);
+		var dVcc = api.evalDdm('vcc', ddmOk ? bosa.vcc_v : null);
+		var dBias = api.evalDdm('bias', ddmOk ? bosa.tx_bias_ma : null);
+
+		setText(r.moTxVal, dTx.valueText);
+		r.moTxVal.className = 'zont-kpi-val ' + (ddmOk ? ('zont-' + dTx.tone) : 'zont-muted');
+		setText(r.moTxSub, ddmOk ? dTx.assessment : '需完成校准后读数');
+
+		setText(r.moRxVal, dRx.valueText);
+		r.moRxVal.className = 'zont-kpi-val ' + (ddmOk ? ('zont-' + dRx.tone) : 'zont-muted');
+		setText(r.moRxSub, zx.pon_abs === true ? '下联无光插纤 (ABS=1)' : (zx.pon_abs === false ? '下联插纤在位' : '突发接收光功率'));
+
+		var calOn = api.flagOn(bosa.calibrated);
+		setText(r.moCalVal, calOn ? '已校准' : '未校准');
+		r.moCalVal.className = 'zont-kpi-val is-md ' + (calOn ? 'zont-ok' : 'zont-warn');
+		setText(r.moCalSub, (bosa.chip || 'UX3326S') + ' · ' + (bosa.calib_partition || 'mtd3'));
+
+		var gemsStr = (cli && cli.fttr0 && typeof cli.fttr0.gems === 'string') ? cli.fttr0.gems.trim() : '';
+		var gemList = gemsStr ? gemsStr.split(/\s+/).filter(Boolean) : [];
+		if (cli) {
+			setText(r.moOemVal, cli.oem_imported ? ('已就绪 · ' + gemList.length + ' GEM') : '未导入 OEM 库');
+			r.moOemVal.className = 'zont-kpi-val is-md ' + (cli.oem_imported ? 'zont-ok' : 'zont-warn');
+			var ftRx = cli.fttr0 && cli.fttr0.rx_packets != null ? api.fmtNum(cli.fttr0.rx_packets) : '0';
+			var ftTx = cli.fttr0 && cli.fttr0.tx_packets != null ? api.fmtNum(cli.fttr0.tx_packets) : '0';
+			setText(r.moOemSub, 'fttr0 ↓ ' + ftRx + ' / ↑ ' + ftTx + ' 包');
+		} else {
+			setText(r.moOemVal, 'SHM 遥测模式');
+			r.moOemVal.className = 'zont-kpi-val is-md zont-muted';
+			setText(r.moOemSub, '芯片 ' + (zx.chip_id || '-'));
+		}
+
+		/* Hardware interlock chips */
+		setBadge(r.moChipSerdes, zx.serdes_enabled === true ? 'ok' : (zx.serdes_enabled === false ? 'muted' : 'muted'),
+			'SerDes ' + (zx.serdes_enabled === true ? '启用' : (zx.serdes_enabled === false ? '关闭' : '未知')));
+		setBadge(r.moChipPll, zx.pll_locked === true ? 'ok' : (zx.pll_locked === false ? 'warn' : 'muted'),
+			'PLL ' + (zx.pll_locked === true ? '已锁' : (zx.pll_locked === false ? '未锁' : '未知')));
+		setBadge(r.moChipCdr, zx.cdr_locked === true ? 'ok' : (zx.cdr_locked === false ? 'warn' : 'muted'),
+			'CDR ' + (zx.cdr_locked === true ? '已锁' : (zx.cdr_locked === false ? '未锁' : '未知')));
+		setBadge(r.moChipUrxr, zx.urxr_init_done === true ? 'ok' : 'muted',
+			'URXR ' + (zx.urxr_init_done === true ? '就绪' : (zx.urxr_init_done === false ? '未就绪' : '未知')));
+		setBadge(r.moChipUdbr, zx.udbr_init_done === true ? 'ok' : 'muted',
+			'UDBR ' + (zx.udbr_init_done === true ? '就绪' : (zx.udbr_init_done === false ? '未就绪' : '未知')));
+		setBadge(r.moChipAbs, zx.pon_abs === false ? 'ok' : (zx.pon_abs === true ? 'warn' : 'muted'),
+			zx.pon_abs === false ? '尾纤在位' : (zx.pon_abs === true ? '无光/未插纤' : 'ABS 未知'));
+
+		patchMeter(r.mFttrTemp, dTemp.valueText + ' · ' + dVcc.valueText, dTemp.pct,
+			dTemp.tone === 'muted' ? 'blue' : dTemp.tone,
+			'下联 UX3326S 温度与供电 (I2C-' + (bosa.i2c_bus != null ? bosa.i2c_bus : '1') + ' ' + (bosa.i2c_addr || '0x60') + ')',
+			'偏置电流 ' + dBias.valueText);
+
+		setText(r.moFootLeft, 'ZX279201 芯片：' + (zx.chip_id || '-') + ' · 硬件控制使能 ' + (zx.fttr_ctrl_en === true ? 'ON' : (zx.fttr_ctrl_en === false ? 'OFF' : '-')) +
+			(gemList.length ? (' · 活跃 GEM: ' + gemList.join(', ')) : ''));
+	},
+
+	patchDrawerTables: function() {
+		var r = this.refs;
+		if (!r || !r.panelFlows || typeof dom === 'undefined' || !dom.content) return;
+		var st = this.state || {};
+		var dp = st.datapath || {};
+		var netdevs = st.netdevs || {};
+		var l2br = st.l2br || {};
+		var sig = JSON.stringify({ f: dp.candidates || [], v: netdevs.vlans || [], l: l2br.slots || [] });
+		if (sig === this.lastTableSig) return;
+		this.lastTableSig = sig;
+		dom.content(r.panelFlows, renderFlowsTable(dp));
+		dom.content(r.panelVlans, renderVlansTable(netdevs));
+		dom.content(r.panelL2br, renderL2brTable(l2br));
+	},
+
 	patchDom: function() {
 		var r = this.refs;
 		if (!r) return;
@@ -333,7 +517,7 @@ return view.extend({
 			r.errBanner.style.display = 'none';
 
 		var hs = api.humanState(drv, pond);
-		setText(r.kicker, (fac.model ? String(fac.model).toUpperCase() : 'ZTE ZXEN G100S-17N3') + ' · PRECISION TELEMETRY');
+		setText(r.kicker, (fac.model ? String(fac.model).toUpperCase() : 'ZTE ZXEN G100S-17N3') + ' · ONT CONTROL CENTER');
 		setBadge(r.hdrStateBadge, hs.tone, hs.title);
 
 		var engLabel = st.engine === 'shm-seqlock-v4'
@@ -344,6 +528,8 @@ return view.extend({
 		/* 1. Patch 7-Port Chassis Matrix in-place */
 		var slots = this.getPortSlots();
 		var selectedObj = slots[0];
+		var zx = (st.fttr && st.fttr.zx279201) || {};
+		var bosa = (st.fttr && st.fttr.bosa) || {};
 		for (var i = 0; i < slots.length; i++) {
 			var sl = slots[i];
 			var pr = r.ports[i];
@@ -361,8 +547,8 @@ return view.extend({
 			setText(pr.name, sl.name);
 			setText(pr.rate, sl.rateText);
 			if (sl.key === 'fttr') {
-				setText(pr.rxBps, '1490nm 下行监测');
-				setText(pr.txBps, sl.rateText);
+				setText(pr.rxBps, zx.pll_locked == null ? 'PLL 未上报' : (api.flagOn(zx.pll_locked) ? 'PLL 已锁定' : 'PLL 未锁定'));
+				setText(pr.txBps, zx.cdr_locked == null ? 'CDR 未上报' : (api.flagOn(zx.cdr_locked) ? 'CDR 已锁定' : 'CDR 未锁定'));
 			} else {
 				setText(pr.rxBps, '↓ ' + (sl.rx_bps != null ? api.fmtBps(sl.rx_bps) : api.fmtBytes(sl.rx_bytes)));
 				setText(pr.txBps, '↑ ' + (sl.tx_bps != null ? api.fmtBps(sl.tx_bps) : api.fmtBytes(sl.tx_bytes)));
@@ -371,7 +557,10 @@ return view.extend({
 
 		setText(r.inspTitle, selectedObj.detail);
 		setText(r.inspStats, selectedObj.key === 'fttr'
-			? ('校准分区：' + (((st.fttr && st.fttr.bosa && st.fttr.bosa.calib_partition) || '-')) + ' · Phase 1 安全只读遥测')
+			? ((api.flagOn(bosa.present) && bosa.calib_partition ? '校准分区 ' + bosa.calib_partition + ' · ' : '') +
+				(zx.urxr_init_done == null || zx.udbr_init_done == null ? 'GPON 初始化状态未上报'
+				: ('GPON 接收初始化' + (api.flagOn(zx.urxr_init_done) ? '完成' : '未完成') +
+				   ' · UDBR 初始化' + (api.flagOn(zx.udbr_init_done) ? '完成' : '未完成'))))
 			: ('实时吞吐 ↓ ' + api.fmtBps(selectedObj.rx_bps) + ' / ↑ ' + api.fmtBps(selectedObj.tx_bps) +
 			   ' · 累计 ↓ ' + api.fmtBytes(selectedObj.rx_bytes) + ' / ↑ ' + api.fmtBytes(selectedObj.tx_bytes)));
 
@@ -425,34 +614,46 @@ return view.extend({
 		setText(r.optFootLeft, 'BOSA 芯片：' + (opt.chip || '-') + ' (I2C-' + (opt.i2c_bus !== undefined ? opt.i2c_bus : '-') + ')');
 		setText(r.optFootRight, '校准：' + (opt.calib_status || '-') + ' (' + (opt.calib_partition || '-') + ')');
 
-		/* 3. Patch NPU & System Telemetry Card */
-		var summary = runtimeSummary(this.runtimeOffload || {}, off);
-		setBadge(r.npuBadge, summary.tone, summary.label);
-		setText(r.statFc, summary.nat);
-		r.statFc.className = 'zont-stat-v ' + (summary.nat === '已加载' ? 'zont-ok' : 'zont-muted');
-		setText(r.statCc, String(off.tcp_cc || '-').toUpperCase() + (api.flagOn(off.qos_enabled) ? ' · QoS' : ''));
-		setText(r.statFlows, summary.flows);
-		setText(r.statUptime, api.fmtUptime(sys.uptime_sec));
-
+		/* 3. Patch SoC & Device Health Card (NPU offload/FullCone/SQM lives solely in admin/ont/npu) */
 		var curMhz = sys.cpu_cur_khz ? Math.round(sys.cpu_cur_khz / 1000) : 0;
 		var maxMhz = sys.cpu_max_khz ? Math.round(sys.cpu_max_khz / 1000) : 0;
 		var cpuPct = maxMhz > 0 ? Math.round((curMhz / maxMhz) * 100) : 0;
-		patchMeter(r.mCpu, curMhz ? (curMhz + ' / ' + (maxMhz || '—') + ' MHz') : '-', cpuPct, 'blue',
-			'调频器：' + (sys.cpu_gov || '-') + (sys.load1 ? (' · 负载 ' + sys.load1) : ''),
-			'NPU API v' + (off.api || '-') + ' · SE-DDR ' + (off.seddr_mb || '—') + ' MB');
-
 		var memTotMb = sys.mem_total_kb ? Math.round(sys.mem_total_kb / 1024) : 0;
 		var memUsedMb = sys.mem_used_kb ? Math.round(sys.mem_used_kb / 1024) : 0;
 		var memAvailMb = sys.mem_avail_kb ? Math.round(sys.mem_avail_kb / 1024) : 0;
 		var memPct = memTotMb > 0 ? Math.round((memUsedMb / memTotMb) * 100) : 0;
 		var zUsedMb = sys.zram_used_kb ? Math.round(sys.zram_used_kb / 1024) : 0;
 		var zTotMb = sys.zram_total_kb ? Math.round(sys.zram_total_kb / 1024) : 0;
+		var cpuTemp = (sys.temp_cpu_c != null && isFinite(Number(sys.temp_cpu_c))) ? Number(sys.temp_cpu_c) : null;
+
+		var socTone = 'ok', socLabel = '运行健康';
+		if ((cpuTemp !== null && cpuTemp >= 75) || memPct >= 88) {
+			socTone = 'err';
+			socLabel = (cpuTemp !== null && cpuTemp >= 75) ? '温度偏高告警' : '内存吃紧';
+		} else if ((cpuTemp !== null && cpuTemp >= 65) || memPct >= 75) {
+			socTone = 'warn';
+			socLabel = (cpuTemp !== null && cpuTemp >= 65) ? '核心温升注意' : '内存占用偏高';
+		} else if (cpuTemp === null && !memTotMb && !sys.uptime_sec) {
+			socTone = 'muted';
+			socLabel = '等待遥测';
+		}
+		setBadge(r.socHealthBadge, socTone, socLabel);
+
+		setText(r.statUptime, api.fmtUptime(sys.uptime_sec));
+		setText(r.statCpuTemp, cpuTemp !== null ? (cpuTemp.toFixed(1) + ' °C') : '-');
+		r.statCpuTemp.className = 'zont-stat-v ' + (cpuTemp === null ? 'zont-muted' : (cpuTemp >= 75 ? 'zont-err' : (cpuTemp >= 65 ? 'zont-warn' : 'zont-ok')));
+		setText(r.statLoad, sys.load1 != null && sys.load1 !== '' ? String(sys.load1) : '-');
+		setText(r.statMemAvail, memTotMb ? (memAvailMb + ' MB') : '-');
+
+		patchMeter(r.mCpu, curMhz ? (curMhz + ' / ' + (maxMhz || '—') + ' MHz') : '-', cpuPct, 'blue',
+			'调频器：' + (sys.cpu_gov || '-') + (sys.load1 ? (' · 负载 ' + sys.load1) : ''),
+			'ZX279133 双核 Cortex-A53');
+
 		patchMeter(r.mMem, memTotMb ? (memUsedMb + ' / ' + memTotMb + ' MB (' + memPct + '%)') : '-',
 			memPct, memPct >= 85 ? 'err' : (memPct >= 70 ? 'warn' : 'ok'),
 			'可用内存 ' + memAvailMb + ' MB',
 			'ZRAM ' + zUsedMb + ' / ' + zTotMb + ' MB');
 
-		var cpuTemp = (sys.temp_cpu_c != null && isFinite(Number(sys.temp_cpu_c))) ? Number(sys.temp_cpu_c) : null;
 		var wTemps = [];
 		if (sys.temp_wifi24_c != null && isFinite(Number(sys.temp_wifi24_c)))
 			wTemps.push('2.4G ' + Number(sys.temp_wifi24_c).toFixed(1) + '°C');
@@ -463,8 +664,12 @@ return view.extend({
 			cpuTemp === null ? 'blue' : (cpuTemp >= 75 ? 'err' : (cpuTemp >= 62 ? 'warn' : 'ok')),
 			wTemps.length ? ('射频温度：' + wTemps.join(' · ')) : '射频温度未上报',
 			'阈值 85 °C');
+		setText(r.socFootLeft, '设备型号：' + (fac.model || 'ZXEN G100S-17N3') + (fac.hw_ver ? (' · 硬件 ' + fac.hw_ver) : ''));
 
-		/* 4. Patch Collapsible Protocol & D-13 L2 Bridge Drawer */
+		/* 4. Patch Downstream FTTR Mini-OLT Board */
+		this.patchMiniOltBoard();
+
+		/* 5. Patch Collapsible Protocol & Structured Lists Drawer */
 		var epon = api.isEpon(drv);
 		[r.kvOmci, r.kvPloam, r.kvGem].forEach(function(el) {
 			el.parentNode.style.display = epon ? 'none' : '';
@@ -500,35 +705,36 @@ return view.extend({
 			   l2Slots.map(function(s) { return (s.bridge || 'br') + '(' + (s.pon_ifname || '-') + ' GEM ' + (s.gem_id || '-') + ')'; }).join(', '))
 			: '未激活（当前为三层路由 WAN 或等待网桥绑定）');
 		setText(r.kvDaemon, pond.version ? ('zte-pond v' + pond.version + ' (' + String(pond.protocol || 'omci').toUpperCase() + ' · ' + (pond.backend_state || '-') + ')') : '-');
+
+		this.patchDrawerTables();
 	},
 
 	render: function(initialData) {
 		var self = this;
 		this.state = initialData || {};
+		this.lastTableSig = '';
 
 		var r = { ports: [] };
 		this.refs = r;
 
-		r.kicker = E('div', { 'class': 'zont-kicker' }, 'ZTE ZXEN G100S-17N3 · PRECISION TELEMETRY');
+		r.kicker = E('div', { 'class': 'zont-kicker' }, 'ZTE ZXEN G100S-17N3 · ONT CONTROL CENTER');
 		r.engineTag = E('span', { 'class': 'zont-pill zont-mono' }, 'SHM 零拷贝 · 2s');
 		r.hdrStateBadge = makeBadgeRef('muted', '读取中...');
 		r.errBanner = E('div', { 'class': 'alert-message error', 'style': 'display:none;' }, '');
 
 		var headerEl = E('div', { 'class': 'zont-header' }, [
 			E('div', { 'class': 'zont-header-left' }, [
-				E('div', { 'class': 'zont-header-icon' }, [ api.svgIcon('fiber', 19) ]),
+				E('div', { 'class': 'zont-header-icon' }, [ api.svgIcon('fiber', 20) ]),
 				E('div', {}, [
 					r.kicker,
-					E('h2', { 'class': 'zont-header-title' }, '光猫概览'),
+					E('h2', { 'class': 'zont-header-title' }, '光猫概览与双光路看板'),
 					E('div', { 'class': 'zont-header-sub' },
-						'双光口与 2.5G 端口矩阵 · 光功率参考标尺 · NPU 硬件流卸载实时遥测')
+						'7 口物理矩阵 · 上联光功率标尺 · 下联 FTTR Mini-OLT 看板 · SoC 与设备健康度')
 				])
 			]),
 			E('div', { 'class': 'zont-header-right' }, [
 				r.engineTag,
-				r.hdrStateBadge,
-				api.pillCta('光猫配置', L.url('admin', 'ont', 'config')),
-				api.pillCta('硬件加速', L.url('admin', 'ont', 'npu'), 'dark')
+				r.hdrStateBadge
 			])
 		]);
 
@@ -589,7 +795,7 @@ return view.extend({
 			E('div', { 'class': 'zont-port-inspector' }, [ r.inspTitle, r.inspStats ])
 		]);
 
-		/* Optical Horizon & 60s Sparkline Card */
+		/* Upstream Optical Horizon & 60s Sparkline Card */
 		r.authBadge = makeBadgeRef('muted', '等待认证');
 		r.statRx = E('div', { 'class': 'zont-stat-v' }, '-- dBm');
 		r.statTx = E('div', { 'class': 'zont-stat-v' }, '-- dBm');
@@ -608,16 +814,16 @@ return view.extend({
 		svg.setAttribute('class', 'zont-spark-svg');
 
 		r.sparkArea = document.createElementNS(SVG_NS, 'path');
-		r.sparkArea.setAttribute('fill', 'rgba(16, 185, 129, 0.10)');
+		r.sparkArea.setAttribute('fill', 'rgba(16, 185, 129, 0.12)');
 		r.sparkLine = document.createElementNS(SVG_NS, 'polyline');
 		r.sparkLine.setAttribute('fill', 'none');
 		r.sparkLine.setAttribute('stroke', '#10b981');
-		r.sparkLine.setAttribute('stroke-width', '1.8');
+		r.sparkLine.setAttribute('stroke-width', '1.9');
 		r.sparkLine.setAttribute('stroke-linejoin', 'round');
 		r.sparkLine.setAttribute('stroke-linecap', 'round');
 		r.sparkDot = document.createElementNS(SVG_NS, 'circle');
-		r.sparkDot.setAttribute('r', '3.2');
-		r.sparkDot.setAttribute('fill', '#111827');
+		r.sparkDot.setAttribute('r', '3.4');
+		r.sparkDot.setAttribute('fill', '#10b981');
 		r.sparkDot.style.display = 'none';
 
 		svg.appendChild(r.sparkArea);
@@ -645,10 +851,10 @@ return view.extend({
 		var opticalCard = E('div', { 'class': 'zont-card' }, [
 			E('div', { 'class': 'zont-card-head' }, [
 				E('div', { 'class': 'zont-card-head-left' }, [
-					E('div', { 'class': 'zont-kicker' }, 'OPTICAL POWER'),
+					E('div', { 'class': 'zont-kicker' }, 'UPSTREAM PON OPTICAL POWER'),
 					E('h3', { 'class': 'zont-card-title' }, [
 						api.svgIcon('laser', 16),
-						E('span', {}, '光路物理标尺与 60 点收光趋势')
+						E('span', {}, '上联光路物理标尺与 60 点收光趋势')
 					])
 				]),
 				r.authBadge
@@ -681,32 +887,33 @@ return view.extend({
 			E('div', { 'class': 'zont-card-foot' }, [ r.optFootLeft, r.optFootRight ])
 		]);
 
-		/* NPU & System Telemetry Card */
-		r.npuBadge = makeBadgeRef('muted', '读取中');
-		r.statFc = E('div', { 'class': 'zont-stat-v' }, '-');
-		r.statCc = E('div', { 'class': 'zont-stat-v' }, '-');
-		r.statFlows = E('div', { 'class': 'zont-stat-v' }, '-');
+		/* SoC & System Health Card (NPU offload & SQM lives exclusively on admin/ont/npu) */
+		r.socHealthBadge = makeBadgeRef('muted', '读取中');
 		r.statUptime = E('div', { 'class': 'zont-stat-v' }, '-');
+		r.statCpuTemp = E('div', { 'class': 'zont-stat-v' }, '-');
+		r.statLoad = E('div', { 'class': 'zont-stat-v' }, '-');
+		r.statMemAvail = E('div', { 'class': 'zont-stat-v' }, '-');
 		r.mCpu = makeMeterRefs('CPU 主频与调频策略');
 		r.mMem = makeMeterRefs('系统内存与 ZRAM 压缩交换');
 		r.mTemp = makeMeterRefs('SoC 核心与 Wi-Fi 射频温度');
+		r.socFootLeft = E('span', { 'class': 'zont-mono' }, 'ZX279133 双核 Cortex-A53');
 
-		var npuCard = E('div', { 'class': 'zont-card' }, [
+		var socCard = E('div', { 'class': 'zont-card' }, [
 			E('div', { 'class': 'zont-card-head' }, [
 				E('div', { 'class': 'zont-card-head-left' }, [
-					E('div', { 'class': 'zont-kicker' }, 'NPU FLOW ENGINE & SOC HEALTH'),
+					E('div', { 'class': 'zont-kicker' }, 'SYSTEM & SOC HEALTH · ZX279133'),
 					E('h3', { 'class': 'zont-card-title' }, [
 						api.svgIcon('cpu', 16),
-						E('span', {}, 'NPU 硬件卸载与系统健康度')
+						E('span', {}, '设备运行与 SoC 健康度')
 					])
 				]),
-				r.npuBadge
+				r.socHealthBadge
 			]),
 			E('div', { 'class': 'zont-opt-hero' }, [
-				E('div', { 'class': 'zont-stat-box' }, [ E('div', { 'class': 'zont-stat-k' }, '全锥型 NAT 规则'), r.statFc ]),
-				E('div', { 'class': 'zont-stat-box' }, [ E('div', { 'class': 'zont-stat-k' }, '拥塞算法 / QoS'), r.statCc ]),
-				E('div', { 'class': 'zont-stat-box' }, [ E('div', { 'class': 'zont-stat-k' }, '软硬卸载合计 / 总连接'), r.statFlows ]),
-				E('div', { 'class': 'zont-stat-box' }, [ E('div', { 'class': 'zont-stat-k' }, '运行时间'), r.statUptime ])
+				E('div', { 'class': 'zont-stat-box' }, [ E('div', { 'class': 'zont-stat-k' }, '连续运行时间'), r.statUptime ]),
+				E('div', { 'class': 'zont-stat-box' }, [ E('div', { 'class': 'zont-stat-k' }, 'SoC 核心温度'), r.statCpuTemp ]),
+				E('div', { 'class': 'zont-stat-box' }, [ E('div', { 'class': 'zont-stat-k' }, '系统负载 (1m)'), r.statLoad ]),
+				E('div', { 'class': 'zont-stat-box' }, [ E('div', { 'class': 'zont-stat-k' }, '可用内存'), r.statMemAvail ])
 			]),
 			E('div', { 'class': 'zont-meters', 'style': 'margin-top: 8px;' }, [
 				r.mCpu.root,
@@ -714,12 +921,65 @@ return view.extend({
 				r.mTemp.root
 			]),
 			E('div', { 'class': 'zont-card-foot' }, [
-				E('span', { 'class': 'zont-mono' }, 'ZX279133 双核 Cortex-A53 + 硬件 PPU/ZCAM 流表引擎'),
-				E('a', { 'href': L.url('admin', 'ont', 'diagnostics'), 'class': 'zont-mono', 'style': 'text-decoration:none;' }, '前往 OMCI 抓包与诊断 →')
+				r.socFootLeft,
+				E('a', { 'href': L.url('admin', 'ont', 'npu'), 'class': 'zont-mono', 'style': 'text-decoration:none;' }, '前往硬件加速与流控 →')
 			])
 		]);
 
-		/* Default-Collapsed Protocol & D-13 L2 Bridge Drawer */
+		/* Downstream FTTR Mini-OLT Dedicated Board (shown when fttr.present is true) */
+		r.moLaserBadge = makeBadgeRef('muted', '1490nm 激光检测中');
+		r.moPhaseBadge = makeBadgeRef('muted', '仅遥测待机');
+		r.moOnuVal = E('div', { 'class': 'zont-kpi-val' }, '-');
+		r.moOnuSub = E('div', { 'class': 'zont-kpi-sub' }, '-');
+		r.moTxVal = E('div', { 'class': 'zont-kpi-val' }, '-- dBm');
+		r.moTxSub = E('div', { 'class': 'zont-kpi-sub' }, '-');
+		r.moRxVal = E('div', { 'class': 'zont-kpi-val' }, '-- dBm');
+		r.moRxSub = E('div', { 'class': 'zont-kpi-sub' }, '-');
+		r.moCalVal = E('div', { 'class': 'zont-kpi-val is-md' }, '-');
+		r.moCalSub = E('div', { 'class': 'zont-kpi-sub' }, '-');
+		r.moOemVal = E('div', { 'class': 'zont-kpi-val is-md' }, '-');
+		r.moOemSub = E('div', { 'class': 'zont-kpi-sub' }, '-');
+		r.moChipSerdes = makeBadgeRef('muted', 'SerDes 未知');
+		r.moChipPll = makeBadgeRef('muted', 'PLL 未知');
+		r.moChipCdr = makeBadgeRef('muted', 'CDR 未知');
+		r.moChipUrxr = makeBadgeRef('muted', 'URXR 未知');
+		r.moChipUdbr = makeBadgeRef('muted', 'UDBR 未知');
+		r.moChipAbs = makeBadgeRef('muted', 'ABS 未知');
+		r.mFttrTemp = makeMeterRefs('下联 UX3326S 光模块温度与供电');
+		r.moFootLeft = E('span', { 'class': 'zont-mono' }, '-');
+
+		r.miniOltCard = E('div', { 'class': 'zont-card', 'style': 'display:none;' }, [
+			E('div', { 'class': 'zont-card-head' }, [
+				E('div', { 'class': 'zont-card-head-left' }, [
+					E('div', { 'class': 'zont-kicker' }, 'DOWNSTREAM FTTR MINI-OLT · ZX279201 + UX3326S'),
+					E('h3', { 'class': 'zont-card-title' }, [
+						api.svgIcon('layers', 16),
+						E('span', {}, '下联全光 FTTR (Mini-OLT) 光路与激光安全看板')
+					])
+				]),
+				E('div', { 'class': 'zont-card-head-right' }, [
+					r.moLaserBadge,
+					r.moPhaseBadge
+				])
+			]),
+			E('div', { 'class': 'zont-kpi-grid cols-5' }, [
+				E('div', { 'class': 'zont-kpi' }, [ E('div', { 'class': 'zont-kpi-label' }, '在线从光猫 (ONU)'), r.moOnuVal, r.moOnuSub ]),
+				E('div', { 'class': 'zont-kpi' }, [ E('div', { 'class': 'zont-kpi-label' }, '下联 TX 发射光功率'), r.moTxVal, r.moTxSub ]),
+				E('div', { 'class': 'zont-kpi' }, [ E('div', { 'class': 'zont-kpi-label' }, '下联 RX 突发收光'), r.moRxVal, r.moRxSub ]),
+				E('div', { 'class': 'zont-kpi' }, [ E('div', { 'class': 'zont-kpi-label' }, 'UX3326S 校准表'), r.moCalVal, r.moCalSub ]),
+				E('div', { 'class': 'zont-kpi' }, [ E('div', { 'class': 'zont-kpi-label' }, 'OEM 运行库 / fttr0'), r.moOemVal, r.moOemSub ])
+			]),
+			E('div', { 'class': 'zont-chip-row' }, [
+				r.moChipSerdes, r.moChipPll, r.moChipCdr, r.moChipUrxr, r.moChipUdbr, r.moChipAbs
+			]),
+			r.mFttrTemp.root,
+			E('div', { 'class': 'zont-card-foot' }, [
+				r.moFootLeft,
+				E('a', { 'href': L.url('admin', 'ont', 'diagnostics'), 'class': 'zont-mono', 'style': 'text-decoration:none;' }, '前往 Mini-OLT 校准与安全控制 →')
+			])
+		]);
+
+		/* Default-Collapsed Tabbed Protocol, GEM Flows, VLAN Subifs & D-13 L2BR Drawer */
 		r.drawerSummaryMeta = E('span', { 'class': 'zont-mono zont-muted', 'style': 'font-size:12px; font-weight:500;' }, '-');
 		var mkKv = function(k) {
 			var vEl = E('span', { 'class': 'zont-kv-v zont-mono' }, '-');
@@ -735,22 +995,55 @@ return view.extend({
 		    kv8 = mkKv('控制面守护进程'),
 		    fec = mkKv('前向纠错 (FEC) · 驱动状态');
 		r.kvFec = fec.val;
-
 		r.kvLocks = kv1.val; r.kvSn = kv2.val; r.kvOmci = kv3.val; r.kvPloam = kv4.val;
 		r.kvGem = kv5.val; r.kvSubifs = kv6.val; r.kvL2br = kv7.val; r.kvDaemon = kv8.val;
+
+		r.panelSummary = E('div', { 'class': 'zont-kv-grid' }, [
+			E('div', { 'class': 'zont-kv-list' }, [ kv1.row, fec.row, kv2.row, kv3.row, kv4.row ]),
+			E('div', { 'class': 'zont-kv-list' }, [ kv5.row, kv6.row, kv7.row, kv8.row ])
+		]);
+		r.panelFlows = E('div', { 'style': 'display:none;' }, []);
+		r.panelVlans = E('div', { 'style': 'display:none;' }, []);
+		r.panelL2br = E('div', { 'style': 'display:none;' }, []);
+
+		var drawerTabs = [
+			{ key: 'summary', label: '协议栈摘要', panel: r.panelSummary },
+			{ key: 'flows', label: '业务流 / GEM 映射列表', panel: r.panelFlows },
+			{ key: 'vlans', label: 'VLAN 子接口列表', panel: r.panelVlans },
+			{ key: 'l2br', label: 'D-13 硬件桥接列表', panel: r.panelL2br }
+		];
+		var tabBtnEls = [];
+		var drawerTabBar = E('div', { 'class': 'zont-inner-tabs' }, drawerTabs.map(function(t) {
+			var btn = E('button', {
+				'type': 'button',
+				'class': 'zont-inner-tab' + (self.drawerTab === t.key ? ' is-active' : ''),
+				'click': function() {
+					self.drawerTab = t.key;
+					drawerTabs.forEach(function(item, idx) {
+						var active = item.key === t.key;
+						tabBtnEls[idx].className = 'zont-inner-tab' + (active ? ' is-active' : '');
+						item.panel.style.display = active ? '' : 'none';
+					});
+				}
+			}, t.label);
+			tabBtnEls.push(btn);
+			return btn;
+		}));
 
 		var protoDrawer = E('details', { 'class': 'zont-drawer' }, [
 			E('summary', {}, [
 				E('span', { 'style': 'display:inline-flex; align-items:center; gap:7px;' }, [
 					api.svgIcon('activity', 16),
-					E('span', {}, '底层协议栈、OMCI/PLOAM 计数与 D-13 硬件桥接详情（点击展开）')
+					E('span', {}, '底层协议栈、业务流 / GEM 列表与 D-13 硬件桥接详情（点击展开）')
 				]),
 				r.drawerSummaryMeta
 			]),
 			E('div', { 'class': 'zont-drawer-body' }, [
-				E('div', { 'class': 'zont-kv-list' }, [
-					kv1.row, fec.row, kv2.row, kv3.row, kv4.row, kv5.row, kv6.row, kv7.row, kv8.row
-				])
+				drawerTabBar,
+				r.panelSummary,
+				r.panelFlows,
+				r.panelVlans,
+				r.panelL2br
 			])
 		]);
 
@@ -758,7 +1051,8 @@ return view.extend({
 			headerEl,
 			r.errBanner,
 			chassisCard,
-			E('div', { 'class': 'zont-grid-2' }, [ opticalCard, npuCard ]),
+			E('div', { 'class': 'zont-grid-2' }, [ opticalCard, socCard ]),
+			r.miniOltCard,
 			protoDrawer
 		]);
 

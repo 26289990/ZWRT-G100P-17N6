@@ -104,16 +104,33 @@ const text = node => JSON.stringify(node);
 		bands: [{ mld: true, channel: 1, width_mhz: 20, ap_state: 'ENABLED', authorized: 3, up_mbps: 111 },
 			{ channel: 44, width_mhz: 160, ap_state: 'DFS', mld: false, authorized: 1, down_mbps: 222 }] } };
 	const mld = text(page.buildWifiStatus());
-	assert.match(mld, /当前没有单链路 WOE 站点/);
-	assert.match(mld, /MLO \/ MLD 走软件转发/);
+	assert.match(mld, /WOE 引擎已启用 · 站点记录 0 · ZCAM 标记 0/);
+	assert.match(mld, /终端绑定与 TX_FREE 增量未上报/);
+	assert.doesNotMatch(mld, /MLO \/ MLD 走软件转发/);
 	assert.match(mld, /主信道 44 · 带宽 160 MHz · AP DFS 信道检查中/);
 	assert.doesNotMatch(mld, /111 Mbps|222 Mbps|硬件转发已启用/);
+	page.npuData.wifi.peers = {
+		mlo: {seen:1, requested:0, hw_free:0, hw_delta:0, host_delta:30},
+		mld_single: {seen:3, requested:1, hw_free:19, hw_delta:4, host_delta:0},
+		ordinary: {seen:0, requested:0, hw_free:0, hw_delta:0, host_delta:0}
+	};
+	const peers = text(page.buildWifiStatus());
+	assert.match(peers, /MLO 终端 · 1 台 · 未见绑定 · 硬件 TX_FREE 累计 0 · 本次采样新增 0，主机回收新增 30/);
+	assert.match(peers, /MLO 接入点下的普通终端 · 3 台 · 有绑定记录 1 台，映射未确认 · 硬件 TX_FREE 累计 19 · 本次采样新增 4/);
+	assert.match(peers, /普通接入点终端 · 无站点记录/);
+	assert.match(peers, /终端实收需在接收端验证/);
+	assert.doesNotMatch(peers, /硬件加速已生效|终端已收包|ZCAM 标记 1/);
+	page.npuData.wifi.peers.mlo.hw_delta = null;
+	assert.match(text(page.buildWifiStatus()), /增量不可比/);
+	page.npuData.wifi.peers.mlo.requested = 2;
+	assert.match(text(page.buildWifiStatus()), /MLO 终端 · 绑定状态未知/);
+	delete page.npuData.wifi.peers;
 	Object.assign(page.npuData.wifi, { stas: 7, zcam: 7, bands: [
 		{ channel: 6, width_mhz: 20, ap_state: 'ENABLED', mld: false, authorized: 2, up_mbps: 72.2 },
 		{ channel: 44, width_mhz: 160, ap_state: 'ENABLED', mld: false, authorized: 5, up_mbps: 2593.5, down_mbps: 6 }
 	] });
 	const ap = text(page.buildWifiStatus());
-	assert.match(ap, /单链路 WOE 站点 7 · ZCAM 7/);
+	assert.match(ap, /站点记录 7 · ZCAM 标记 7/);
 	assert.match(ap, /已授权 2 台 · 上行最高 72.2 Mbps · 下行最高 未知/);
 	assert.match(ap, /已授权 5 台 · 上行最高 2593.5 Mbps · 下行最高 6 Mbps/);
 	assert.match(ap, /可能来自不同终端，不代表实收吞吐/);

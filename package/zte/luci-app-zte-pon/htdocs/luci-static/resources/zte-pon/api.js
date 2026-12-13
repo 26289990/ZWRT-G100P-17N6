@@ -4,8 +4,8 @@
 'require rpc';
 'require ui';
 
-var CSS_ID = 'zont-stylesheet-v40';
-var CSS_HREF = L.resource('zte-pon/zte-pon.css') + '?v=40';
+var CSS_ID = 'zont-stylesheet-v50';
+var CSS_HREF = L.resource('zte-pon/zte-pon.css') + '?v=50';
 
 
 var callPonTick = rpc.declare({
@@ -81,6 +81,47 @@ function execNpuStatus() {
 	return L.resolveDefault(fs.exec_direct('/usr/sbin/zte-npu-status', ['status'], 'json'), null)
 		.then(function(res) { return parseJsonSafe(res, null); })
 		.catch(function() { return null; });
+}
+
+function execMiniOltStatus() {
+	return L.resolveDefault(fs.exec_direct('/usr/sbin/zte-miniolt-ctl', ['status', '--json'], 'json'), null)
+		.then(function(res) {
+			var d = parseJsonSafe(res, null);
+			if (!d || typeof d !== 'object')
+				return null;
+			return {
+				sysfs: typeof d.sysfs === 'string' ? d.sysfs : '',
+				oem_imported: d.oem_imported === true,
+				netdev: (d.netdev && typeof d.netdev === 'object') ? d.netdev : null,
+				fttr0: (d.fttr0 && typeof d.fttr0 === 'object') ? d.fttr0 : null,
+				runtime: (d.runtime && typeof d.runtime === 'object') ? d.runtime : null
+			};
+		})
+		.catch(function() { return null; });
+}
+
+function execMiniOltCounters() {
+	return fs.exec('/usr/sbin/zte-miniolt-ctl', ['counters']).then(function(res) {
+		var code = (res && typeof res.code === 'number') ? res.code : -1;
+		var stdout = (res && typeof res.stdout === 'string') ? res.stdout : '';
+		var stderr = (res && typeof res.stderr === 'string') ? res.stderr.trim() : '';
+		if (code !== 0)
+			throw new Error(stderr || stdout.trim() || ('zte-miniolt-ctl counters exited with code ' + code));
+		return stdout;
+	});
+}
+
+function runMiniOltAction(subcmd) {
+	if (['calibrate', 'enable', 'disable', 'laser-off'].indexOf(subcmd) === -1)
+		return Promise.reject(new Error('不支持的 Mini-OLT 操作'));
+	return fs.exec('/usr/sbin/zte-miniolt-ctl', [subcmd]).then(function(res) {
+		var code = (res && typeof res.code === 'number') ? res.code : -1;
+		var stdout = (res && typeof res.stdout === 'string') ? res.stdout.trim() : '';
+		var stderr = (res && typeof res.stderr === 'string') ? res.stderr.trim() : '';
+		if (code !== 0)
+			throw new Error(stderr || stdout || ('zte-miniolt-ctl ' + subcmd + ' 失败 (exit ' + code + ')'));
+		return { ok: true, output: stdout };
+	});
 }
 
 function mergeTelemetryState(prev, incoming) {
@@ -378,14 +419,30 @@ function fttrModeLabel(mode) {
 
 function fttrState(fttr) {
 	if (!fttr || !flagOn(fttr.present))
-		return { tone: 'muted', title: '未检测到' };
+		return { tone: 'muted', title: '未检测到', online: null };
 	var optic = fttr.zx279201 || {};
-	if (!flagOn(optic.ready) || optic.tx_disable == null)
-		return { tone: 'muted', title: '光口状态未知' };
-	if (flagOn(optic.tx_disable))
-		return { tone: 'info', title: 'TX 禁用' };
-	return Number(fttr.onu_online) > 0 ? { tone: 'ok', title: '从光猫在线' }
-		: { tone: 'muted', title: '未确认在线' };
+	/* Older telemetry-only daemons sent zero for both unmeasured counters. */
+	var measured = fttr.onu_counts_valid == null ? fttr.miniolt_phase !== 'telemetry_only'
+		: flagOn(fttr.onu_counts_valid);
+	var online = fttr.onu_online;
+	if (!measured || !Number.isInteger(online) || online < 0 ||
+	    (fttr.onu_total != null && (!Number.isInteger(fttr.onu_total) || online > fttr.onu_total)))
+		online = null;
+	var state = { tone: 'muted', title: '光口状态未知', online: online };
+	if (flagOn(optic.ready) && flagOn(optic.tx_disable))
+		return { tone: 'info', title: 'TX 禁用', online: null, standby: true };
+	if (optic.serdes_enabled === false || optic.serdes_enabled === 0) {
+		state.title = 'SerDes 未启用';
+		state.online = null;
+	} else if (flagOn(optic.serdes_enabled) && flagOn(optic.rx_los)) {
+		state.title = '接收信号丢失';
+		state.online = null;
+	} else if (flagOn(optic.ready) && [false, 0, '0', 'false'].indexOf(optic.tx_disable) !== -1) {
+		state.title = online == null ? '未采集从光猫状态' : online > 0 ? '从光猫在线' : '无在线从光猫';
+		if (online > 0)
+			state.tone = 'ok';
+	}
+	return state;
 }
 
 function badge(tone, text, showDot) {
@@ -460,6 +517,15 @@ function svgIcon(name, size) {
 	} else if (name === 'arrow-right') {
 		add('line', { x1: 5, y1: 12, x2: 19, y2: 12 });
 		add('polyline', { points: '13 6 19 12 13 18' });
+	} else if (name === 'wifi') {
+		add('path', { d: 'M5 12.55a11 11 0 0 1 14.08 0' });
+		add('path', { d: 'M1.42 9a16 16 0 0 1 21.16 0' });
+		add('path', { d: 'M8.53 16.11a6 6 0 0 1 6.95 0' });
+		add('circle', { cx: 12, cy: 20, r: 0.8 });
+	} else if (name === 'layers') {
+		add('polygon', { points: '12 2 2 7 12 12 22 7 12 2' });
+		add('polyline', { points: '2 17 12 22 22 17' });
+		add('polyline', { points: '2 12 12 17 22 12' });
 	}
 
 	return svg;
@@ -481,6 +547,9 @@ return baseclass.extend({
 	runAction: runAction,
 	execMgrJson: execMgrJson,
 	execNpuStatus: execNpuStatus,
+	execMiniOltStatus: execMiniOltStatus,
+	execMiniOltCounters: execMiniOltCounters,
+	runMiniOltAction: runMiniOltAction,
 	downloadTmpFile: downloadTmpFile,
 	notify: notify,
 	flagOn: flagOn,

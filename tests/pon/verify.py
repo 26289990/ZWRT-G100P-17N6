@@ -44,7 +44,19 @@ def verify_driver_fields(work):
     run("cc", "-std=c11", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE", "-ffunction-sections",
         "-I", work, "-I", TOOLS / "src", ROOT / "tests/pon/links.c",
         TOOLS / "src/ux3326s_fttr.c", linker, "-lm", "-o", binary)
-    run(binary, cwd=work)
+    samples = subprocess.check_output([binary], cwd=work, text=True)
+    disabled, locked, legacy, zero, invalid = [json.loads(line) for line in samples.splitlines()]
+    for sample in (disabled, locked, legacy, invalid):
+        assert not sample["onu_counts_valid"] and sample["onu_online"] is None and sample["onu_total"] is None
+    for sample in (disabled, locked):
+        assert sample["zx279201"]["ready"] is None and sample["zx279201"]["tx_disable"] is None
+    assert disabled["zx279201"]["serdes_enabled"] is False and disabled["zx279201"]["rx_los"] is True
+    assert all(locked["zx279201"][key] is True for key in
+               ("serdes_enabled", "pll_locked", "cdr_locked", "urxr_init_done", "udbr_init_done"))
+    assert legacy["zx279201"]["ready"] is True and legacy["zx279201"]["tx_disable"] is None
+    assert zero["onu_counts_valid"] and zero["onu_online"] == 0 and zero["onu_total"] == 2
+    assert zero["zx279201"]["tx_disable"] is False
+    print("PASS: FTTR SPI status, independent TX and ONU validity, missing or malformed snapshots")
     print("PASS: ZX279201 SPI compatibility, backbone, 2500BASE-X, RJ45 and legacy fallback")
 
 

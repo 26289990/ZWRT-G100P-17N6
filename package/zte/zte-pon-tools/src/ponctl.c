@@ -2774,17 +2774,22 @@ static int cmd_fttr_status(void)
 	return 0;
 }
 
-static int cmd_fttr_calibrate(const char *blob_path, int bus, bool force)
+static int cmd_fttr_calibrate(const char *blob_path, int bus, bool force,
+			      bool auto_mtd3)
 {
 	struct zte_fttr_calib_result res;
 	int rc;
 
-	if (!blob_path || !*blob_path) {
-		fprintf(stderr, "zte-ponctl: fttr-calibrate requires <bob_ux3326s.bin> [bus]\n");
-		return 1;
-	}
 	memset(&res, 0, sizeof(res));
-	rc = zte_fttr_calibrate_from_file(blob_path, bus, force, true, &res);
+	if (auto_mtd3 || (blob_path && !strcmp(blob_path, "auto"))) {
+		rc = zte_fttr_calibrate_auto_mtd3(bus, force, true, &res);
+	} else {
+		if (!blob_path || !*blob_path) {
+			fprintf(stderr, "zte-ponctl: fttr-calibrate requires --auto-mtd3 or <bob_ux3326s.bin> [bus]\n");
+			return 1;
+		}
+		rc = zte_fttr_calibrate_from_file(blob_path, bus, force, true, &res);
+	}
 	if (rc < 0) {
 		fprintf(stderr, "zte-ponctl: fttr-calibrate failed (%d: %s)\n",
 			rc, strerror(-rc));
@@ -2808,7 +2813,7 @@ static void print_usage(void)
 		"  status [--json|-j]       Show full PON status (human or JSON)\n"
 		"  status-json              Emit <2ms structured telemetry JSON\n"
 		"  fttr-status              Emit FTTR downstream Mini-OLT / UX3326S JSON\n"
-		"  fttr-calibrate [--force] <blob> [bus]  Load 5744B UX3326S calib (laser stays OFF)\n"
+		"  fttr-calibrate [--force] [--auto-mtd3 | <blob>] [bus]  Load 5744B UX3326S calib (laser stays OFF)\n"
 		"  apply [--reinit]         Apply UCI / factory PON config to kernel & daemon\n"
 		"  reregister               Trigger PLOAM / LOID re-registration\n"
 		"  init | reinit [mode]     Initialize or force-reinit PON MAC/SerDes\n"
@@ -2841,6 +2846,7 @@ int main(int argc, char **argv)
 	bool json_flag = false;
 	bool reinit_flag = false;
 	bool refresh_flag = false;
+	bool auto_mtd3_flag = false;
 	int i, pos = 0;
 
 	for (i = 1; i < argc; i++) {
@@ -2850,6 +2856,8 @@ int main(int argc, char **argv)
 			reinit_flag = true;
 		} else if (!strcmp(argv[i], "--refresh")) {
 			refresh_flag = true;
+		} else if (!strcmp(argv[i], "--auto-mtd3")) {
+			auto_mtd3_flag = true;
 		} else if (!strcmp(argv[i], "--raw")) {
 			/* Binary raw output is default for diag-snap */
 		} else if ((!strcmp(argv[i], "-d") || !strcmp(argv[i], "--dev")) && i + 1 < argc) {
@@ -2878,7 +2886,8 @@ int main(int argc, char **argv)
 	if (!strcmp(sub, "fttr-status") || !strcmp(sub, "fttr-status-json"))
 		return cmd_fttr_status();
 	if (!strcmp(sub, "fttr-calibrate"))
-		return cmd_fttr_calibrate(arg1, arg2 ? atoi(arg2) : -1, reinit_flag);
+		return cmd_fttr_calibrate(arg1, arg2 ? atoi(arg2) : -1,
+					  reinit_flag, auto_mtd3_flag);
 	if (!strcmp(sub, "l2br-json"))
 		return cmd_l2br(dev_path, true);
 	if (!strcmp(sub, "l2br"))

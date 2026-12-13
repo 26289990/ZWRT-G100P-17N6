@@ -28,6 +28,23 @@ HELPERS = ("usr/sbin/zte-npu-status", "usr/sbin/zte-wifi7", "usr/sbin/zte-mru",
            "etc/init.d/cpufreq")
 CORE = "usr/sbin/zte-core"
 CORE_LINKS = ("usr/sbin/sqm-npu-ctl", "usr/sbin/zte-ponctl")
+WORLD_DIRS = (
+    "usr/share", "usr/share/hostap", "usr/share/acl.d", "usr/share/luci", "usr/share/rpcd",
+    "etc/hotplug.d", "etc/hotplug.d/firmware", "etc/board.d", "etc/rc.d", "etc/sysctl.d",
+    "etc/uci-defaults", "lib/preinit", "www", "www/luci-static",
+    "www/luci-static/resources/view/zte-pon",
+)
+WORLD_FILES = (
+    "etc/hotplug.d/firmware/11-mt76-caldata", "lib/upgrade/platform.sh",
+    "usr/sbin/zwrt-boot-main", "usr/sbin/zwrt-boot-rescue",
+    "usr/sbin/zwrt-boot-stock", "usr/sbin/zwrt-env-init-cfg",
+    "usr/share/luci/menu.d/luci-app-zte-pon.json",
+    "usr/share/luci/menu.d/luci-app-zte-sqm.json",
+    "usr/share/luci/menu.d/luci-app-zte-roam.json",
+    "usr/share/rpcd/acl.d/luci-app-zte-pon.json",
+    "usr/share/rpcd/acl.d/luci-app-zte-roam.json",
+)
+WORLD_DIR_PREFIXES = ("usr/share/", "www/", "etc/hotplug.d/", "lib/preinit/")
 # Device, fwtool compatibility, env offset, kernel offset, UBI size, transit suffix
 BOARDS = {
     "zte_g100s-17n3": ("2.0", 0x300000, 0x1c00000, 0x1d000000, "transit-464m"),
@@ -122,14 +139,39 @@ def check_datapath(nodes):
         return v
 
     enabled(b"zte,zx279201")
-    region = enabled(b"zte,zx279133-woe").get("memory-region", b"")
-    require(len(region) == 4 and int.from_bytes(region, "big") not in (0, 0xffffffff),
-            "Missing WOE memory reference")
-    pools = [v for p, v in nodes.items()
-             if p.startswith("/reserved-memory/") and v.get("phandle") == region]
-    require(len(pools) == 1 and pools[0].get("no-map") == b"" and
-            pools[0].get("reg") == struct.pack(">QQ", 0x93000000, 0x02000000),
-            "Invalid WOE reserved memory")
+    for path in ("/soc/usb@15008000", "/soc/usb3@15010000"):
+        node = nodes.get(path)
+        require(node and "dma-coherent" not in node,
+                f"USB controller must use noncoherent DMA on G100: {path}")
+    require("dma-coherent" in nodes.get("/soc/pcie@15200000", {}),
+            "Wi-Fi PCIe DMA coherency changed")
+    woe = enabled(b"zte,zx279133-woe")
+    board = nodes[""]["compatible"].split(b"\0")[0]
+    expected = [(0x93000000, 0x2000000)]
+    if board == b"zte,g100s-17n3":
+        expected.append((0x95000000, 0x1200000))
+        require(woe.get("zte,g100s-tcf") == b"", "G100S TCF not selected")
+    else:
+        require(board==b"zte,g100p-17n3-256m" and "zte,g100s-tcf" not in woe and
+                "/reserved-memory/buffer@95000000" not in nodes, "TCF outside G100S")
+    region = woe.get("memory-region", b"")
+    require(len(region) == 4*len(expected), "Wrong WOE pool count")
+    seen = set()
+    for i, span in enumerate(expected):
+        ref = region[4*i:4*i+4]
+        require(ref not in seen and int.from_bytes(ref, "big") not in (0, 0xffffffff),
+                "Invalid WOE memory reference")
+        seen.add(ref)
+        pools = [(p,v) for p,v in nodes.items() if v.get("phandle")==ref]
+        require(len(pools) == 1 and pools[0][0].startswith("/reserved-memory/") and
+                pools[0][1].get("no-map") == b"" and "reusable" not in pools[0][1] and
+                pools[0][1].get("reg") == struct.pack(">QQ", *span), "Invalid WOE pool")
+        for other, prop in nodes.items():
+            if other == pools[0][0] or not other.startswith("/reserved-memory/") or "reg" not in prop:
+                continue
+            require(len(prop["reg"]) % 16 == 0, "Malformed reserved memory")
+            for start, length in struct.iter_unpack(">QQ", prop["reg"]):
+                require(start+length <= span[0] or start >= sum(span), "WOE memory overlap")
 
 
 def fit(data, board, transit):
@@ -198,11 +240,21 @@ def manifest(path):
         require(sep and name and version and name not in packages, f"Bad manifest line: {line}")
         packages[name] = version
     for name in ("kernel", COMPANION, "kmod-mt7996e", "kmod-zte-npu", "kmod-zte-npu-pon",
-                 "kmod-npu-tun", "luci-app-zte-pon", "luci-app-zte-sqm", "zte-pon-tools"):
+                 "kmod-mac80211", "wpad-openssl", "usteer", "zte-core", "zte-miniolt",
+                 "kmod-npu-tun", "luci-app-zte-pon", "luci-app-zte-sqm", "luci-app-zte-roam",
+                 "zte-pon-tools"):
         require(name in packages, f"Missing package {name}")
     require(re.fullmatch(r"[0-9.]+~[0-9a-f]{32}-r[0-9]+", packages["kernel"]),
             "Bad kernel ABI version in manifest")
     require("kmod-tun" not in packages, "kmod-tun conflicts with kmod-npu-tun")
+    for name, minimum in (("kernel", 8), ("kmod-zte-npu", 8), ("kmod-zte-zx279201", 8),
+                          ("kmod-mt7996e", 16), ("kmod-mac80211", 10), ("wpad-openssl", 9),
+                          ("usteer", 4), ("zte-core", 13), ("zte-miniolt", 3),
+                          ("zte-pon-tools", 10), ("luci-app-zte-pon", 5),
+                          ("luci-app-zte-sqm", 6), ("luci-app-zte-roam", 3),
+                          ("zte-iptv-msd", 4)):
+        suffix = re.search(r"-r(\d+)$", packages[name])
+        require(suffix and int(suffix[1]) >= minimum, f"Stale package {name}: {packages[name]}")
     return packages
 
 
@@ -224,11 +276,53 @@ def check_ui_helpers(listing, read):
     helper = read("usr/sbin/zte-wifi7")
     require(b"zte-wifi7-v2" in helper and b"original_aps_ready" in helper and
             b"-MLO" not in helper, "Legacy or incomplete MLO helper")
-    require(read("etc/modules.d/mt7996e").split() == [b"mt7996e", b"zte_woe_en=1"],
+    expected = [b"mt7996e", b"zte_woe_en=1", b"zte_mld5_direct=1",
+                b"zte_mld5_all=1", b"zte_mld5_mlo=1", b"zte_mld2=1"]
+    require(read("etc/modules.d/mt7996e").split() == expected,
             "Missing WOE module parameter or unexpected options")
     require(b"factory_eht160" in read("etc/uci-defaults/96-g100s-wifi-mesh"),
             "Missing initial 5 GHz channel width guard")
+    require(b"network.zx201_conduit" in read("etc/uci-defaults/97-g100-zx201-conduit"),
+            "Missing LAN1 transport migration")
+    for path, markers in (("usr/sbin/wpad", (b"mld_link_id", b"mld_sta")),
+                          ("sbin/usteerd", (b"mld_band_steering", b"link_usable")),
+                          ("etc/init.d/usteer", (b"mld_band_steering",))):
+        content = read(path)
+        require(all(s in content for s in markers), f"Missing per-link support in {path}")
     require(b"scaling_max_freq" in read("etc/init.d/cpufreq"), "CPU limit ignored at boot")
+    wireless_ui = read("www/luci-static/resources/view/network/wireless.js")
+    require(b"Edit radio settings" in wireless_ui and b"filterHTModesForBand" in wireless_ui and
+            b"has_active_mlo_on_radio" in wireless_ui,
+            "Missing radio-only edit or 2.4 GHz / MLO guard in LuCI wireless view")
+
+
+def check_rootfs_permissions(listing):
+    """Non-root daemons (ubusd, jailed hostapd/wpa_supplicant) need traversable system dirs."""
+    entries = {}
+    for row in listing.splitlines():
+        if " squashfs-root/" not in row:
+            continue
+        head, rel = row.split(" squashfs-root/", 1)
+        parts = head.split()
+        if len(parts) < 2:
+            continue
+        path = rel.split(" -> ", 1)[0]
+        entries[path] = (parts[0], parts[1])
+    for path in WORLD_DIRS:
+        mode, owner = entries.get(path, ("", ""))
+        require(owner == "0/0" and re.fullmatch(r"dr[w-]xr[w-]xr-x", mode),
+                f"Unsafe rootfs directory mode: {path} ({mode} {owner})")
+    for path in WORLD_FILES:
+        mode, owner = entries.get(path, ("", ""))
+        require(owner == "0/0" and re.fullmatch(r"-r[w-][x-]r[w-][x-]r-[x-]", mode),
+                f"Unsafe rootfs file mode: {path} ({mode} {owner})")
+    for path, (mode, owner) in entries.items():
+        if mode.startswith("d") and path.startswith(WORLD_DIR_PREFIXES):
+            require(owner == "0/0" and re.fullmatch(r"dr[w-]xr[w-]xr-x", mode),
+                    f"Unsafe rootfs subdirectory mode: {path} ({mode} {owner})")
+        elif mode.startswith("-") and path.startswith(("usr/share/luci/menu.d/", "usr/share/rpcd/acl.d/")) and path.endswith(".json"):
+            require(owner == "0/0" and re.fullmatch(r"-r[w-][x-]r[w-][x-]r-[x-]", mode),
+                    f"Unsafe LuCI/RPCD metadata mode: {path} ({mode} {owner})")
 
 
 def sysupgrade(path, board):
@@ -256,13 +350,16 @@ def sysupgrade(path, board):
         return subprocess.check_output(["unsquashfs", "-processors", "1", "-offset",
                                         str(root.offset_data), "-cat", str(path), name])
     listing = subprocess.check_output(["unsquashfs", "-processors", "1", "-offset",
-                                       str(root.offset_data), "-lln", str(path), *HELPERS,
-                                       CORE, *CORE_LINKS], text=True)
+                                       str(root.offset_data), "-lln", str(path)], text=True)
     check_ui_helpers(listing, read)
+    check_rootfs_permissions(listing)
     return version["revision"], read(KEY), read, parts["kernel_digest"]
 
 
 def check_npu(module):
+    for export in (b"zte_wifi_mld5_add", b"zte_wifi_mld5_remove", b"zte_nppt_wifi_peer_port",
+                   b"zte_wifi_mld_add", b"zte_wifi_mld_ps_set"):
+        require(export + b"\0" in module, f"Missing NPU export: {export!r}")
     for param in (b"woe_txd_len", b"woe_desc_mode", b"woe_ring_regs"):
         require(b"parmtype=" + param + b":" not in module, f"Debug npu.ko: {param.decode()}")
 
@@ -354,15 +451,34 @@ def check_board(directory, board):
         require(b"name=" + name.replace("-", "_").encode() + b"\0" in data and
                 b"vermagic=" + release.encode() + b" " in data, "Wrong Wi-Fi module: " + name)
         if name == "mt7996e":
+            require(b"g100_mld_woe=direct\0" in data and b"g100_mld_woe=trial\0" not in data,
+                    "Mismatched MLD direct profile in mt7996e.ko and preserved-config defaults")
             for diagnostic in (b"zte_woe_inject", b"zte_woe_dbg", b"zte_woe_rx_off", b"zte_prof"):
                 require(diagnostic not in data, "Experimental RX or profiling control in driver")
             for marker in (b"zte_woe_en:", b"zte_mru:", b"zte,g100s-17n3", b"zte,g100p-17n3-256m",
-                           b"WOE disabled after reset, using native TX"):
+                           b"mld5_ptk_ready=%u woe_vport=%u", b"zte_mld5_mlo:",
+                           b"zte_mld5_direct:", b"zte_mld5_all:", b"zte_mld2:",
+                           b"ps_sync_sleep=%u ps_sync_wake=%u ps_active=%u",
+                           b"ps_gate: rx=", b"ps_drain: capped=", b"ps_timing: queue_max_us=", b"zte_wifi_mld_ps_set\0",
+                           b"ieee80211_sta_ps_aql_limit\0", b"ieee80211_sta_ps_backlog\0",
+                           b"zte_wifi_mld_add\0",
+                           b"WOE disabled after reset, using native TX",
+                           b"zte_wifi_mld5_add\0", b"zte_wifi_mld5_remove\0"):
                 require(marker in data, f"Missing G100 driver feature: {marker!r}")
     module = module_path(files, packages["kernel"].split("~")[0], "npu")
     npu = module_data(module, read(module))
     require(npu == module_data(module, files[module]), "Transit NPU mismatch")
     check_npu(npu)
+    require(b"ps_changes=" in npu, "No per-port WOE sleep gate counters")
+    for file, name in (("mac80211", "mac80211"), ("mt76-core", "mt76")):
+        paths = {row.lstrip("/") for row in read(f"lib/apk/packages/kmod-{file}.list").decode().splitlines()}
+        path = module_path(paths, release, name)
+        require(b"ieee80211_txq_aql_pending\0" in module_data(path, read(path)),
+                f"Missing PS airtime interface: {name}")
+        if name == "mac80211":
+            data = module_data(path, read(path))
+            for symbol in (b"ieee80211_sta_ps_aql_limit\0", b"ieee80211_sta_ps_backlog\0"):
+                require(symbol in data, f"Missing PS drain interface: {symbol!r}")
     return revision, key, packages, system_kernel
 
 

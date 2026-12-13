@@ -16,9 +16,11 @@
 
 #define ZTE_FTTR_I2C_BUS_DEFAULT	1
 #define ZTE_FTTR_UX3326S_ADDR		0x60U /* 7-bit I2C addr (8-bit 0xC0) */
+#define ZTE_ZX201_SPI_ROOT		"/sys/bus/spi/devices"
 #define ZTE_FTTR_SYSFS_PATH		"/sys/devices/platform/soc/19000000.ethernet/zx279201_fttr"
 #define ZTE_FTTR_CTRL_PATH		"/sys/devices/platform/soc/19000000.ethernet/zx279201_fttr_ctrl"
 #define ZTE_FTTR_CALIB_STATE		"/var/run/zte-fttr-calib.state"
+#define ZTE_FTTR_MINIOLT_STATE		"/var/run/zte-miniolt/state.json"
 
 /* Factory calibration blob: mtd3 ("parameter tags") /bob_ux3326s.bin */
 #define ZTE_FTTR_CALIB_FILE_SIZE	5744U /* 0x1670 */
@@ -58,6 +60,7 @@
 struct zte_fttr_zx201_state {
 	bool present;
 	bool ready;
+	uint16_t flags;
 	uint32_t chip_id;
 	char uid[32];
 	uint32_t miniolt_status;
@@ -97,7 +100,8 @@ struct zte_fttr_ux3326s_state {
 struct zte_fttr_status {
 	bool present;
 	char mode[32];          /* "gpon_sym_2g5" (hardware capability) */
-	char miniolt_phase[24]; /* "telemetry_only" in v1.1.0 */
+	char miniolt_phase[24];
+	bool onu_counts_valid;
 	uint32_t onu_online;
 	uint32_t onu_total;
 	struct zte_fttr_zx201_state zx201;
@@ -126,6 +130,10 @@ bool ux3326s_decode_ddm(const uint8_t raw_6d[UX3326S_REG_DDM_LEN],
 /* Live telemetry & JSON serialization */
 bool zte_fttr_parse_sysfs_file(const char *path,
 			       struct zte_fttr_zx201_state *out);
+bool zte_zx201_read_links(const char *root, char *buf, size_t size);
+bool zte_fttr_find_spi_attr(const char *root, const char *attr_name,
+			    char *path_out, size_t path_sz);
+bool zte_fttr_read_spi(const char *root, struct zte_fttr_zx201_state *out);
 bool zte_fttr_probe_ux3326s(int bus, uint8_t addr,
 			    struct zte_fttr_ux3326s_state *out);
 void zte_fttr_collect_status(int bus_override, const char *sysfs_override,
@@ -136,6 +144,8 @@ int zte_fttr_format_json(const struct zte_fttr_status *st,
 /* Safe opt-in calibration (always asserts tx_disable=1, never enables laser) */
 int zte_fttr_calibrate_from_file(const char *blob_path, int bus,
 				 bool force, bool verify_readback,
+				 struct zte_fttr_calib_result *res_out);
+int zte_fttr_calibrate_auto_mtd3(int bus, bool force, bool verify_readback,
 				 struct zte_fttr_calib_result *res_out);
 
 #endif /* ZTE_UX3326S_FTTR_H */

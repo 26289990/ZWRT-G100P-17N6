@@ -6,12 +6,19 @@ struct mt76_wcid;
 struct mt7996_dev;
 struct mt7996_phy;
 struct mt7996_sta;
+struct mt7996_sta_link;
 struct ieee80211_vif;
 struct ieee80211_sta;
 struct rate_info;
 
 #ifdef CONFIG_MT7996_ZTE_WOE
 
+bool mt7996_zte_tcf_active(struct mt7996_dev *dev);
+void mt7996_zte_woe_ps_event(struct mt7996_dev *dev,
+			     struct mt7996_sta_link *link, bool asleep, bool from_mcu);
+
+void mt7996_zte_woe_reconcile(struct mt7996_dev *dev,
+			      struct ieee80211_vif *vif, struct ieee80211_sta *sta);
 void mt7996_zte_woe_init(struct mt7996_dev *dev);
 void mt7996_zte_woe_attach_queues(struct mt7996_dev *dev,
 				  struct mt7996_phy *phy2);
@@ -25,6 +32,8 @@ bool mt7996_zte_woe_should_poll_sta(struct mt7996_dev *dev, u16 wcid);
 bool mt7996_zte_woe_rx_rate_cached(struct mt7996_dev *dev, u16 wcid,
 				   struct rate_info *rate, bool store);
 
+void mt7996_zte_mld5_unpin(struct ieee80211_vif *vif, const u8 *bssid,
+			    u8 bss_idx);
 void mt7996_zte_woe_vif_update(struct mt7996_dev *dev,
 			       struct ieee80211_vif *vif,
 			       u8 bss_idx, u8 band_idx,
@@ -48,6 +57,16 @@ void mt7996_zte_woe_ser_enter(struct mt7996_dev *dev);
 
 #else
 
+static inline void mt7996_zte_woe_ps_event(struct mt7996_dev *dev,
+					   struct mt7996_sta_link *link,
+					   bool asleep, bool from_mcu)
+{
+}
+
+static inline void mt7996_zte_woe_reconcile(struct mt7996_dev *dev,
+			      struct ieee80211_vif *vif, struct ieee80211_sta *sta)
+{
+}
 static inline void mt7996_zte_woe_init(struct mt7996_dev *dev) { (void)dev; }
 static inline void mt7996_zte_woe_attach_queues(struct mt7996_dev *dev,
 						struct mt7996_phy *phy2)
@@ -88,6 +107,10 @@ mt7996_zte_woe_rx_rate_cached(struct mt7996_dev *dev, u16 wcid,
 	(void)rate;
 	(void)store;
 	return false;
+}
+static inline void mt7996_zte_mld5_unpin(struct ieee80211_vif *vif,
+					  const u8 *bssid, u8 bss_idx)
+{
 }
 static inline void mt7996_zte_woe_vif_update(struct mt7996_dev *dev,
 					     struct ieee80211_vif *vif,

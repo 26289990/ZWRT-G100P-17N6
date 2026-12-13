@@ -39,6 +39,15 @@
 		};
 
 		/* Wi-Fi WOE 直写 DDR 区（32 MiB，no-map） */
+#ifndef G100_FLASH_256M
+		/* TCF descriptors are not TX payloads or the BA reorder pool.
+		 * Keep every existing DMA carveout and the 256M NAND DTB intact.
+		 */
+		woe_tcf_reserved: buffer@95000000 {
+			reg = <0x0 0x95000000 0x0 0x01200000>;
+			no-map;
+		};
+#endif
 		woe_ddr_reserved: buffer@93000000 {
 			reg = <0x0 0x93000000 0x0 0x02000000>;
 			no-map;
@@ -542,6 +551,11 @@
 #endif /* G100_FLASH_256M */
 
 &woe {
+#ifdef G100_FLASH_256M
 	memory-region = <&woe_ddr_reserved>;
+#else
+	memory-region = <&woe_ddr_reserved>, <&woe_tcf_reserved>;
+	zte,g100s-tcf;
+#endif
 	status = "okay";
 };

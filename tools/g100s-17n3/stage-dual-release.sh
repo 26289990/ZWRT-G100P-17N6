@@ -15,6 +15,7 @@ if (( $# == 2 )); then
     echo "LOCAL TEST BUILD: do not publish this feed or firmware." >&2
 fi
 
+extra_checks=()
 out=$(realpath -m -- "$1")
 tools=$(cd "$(dirname "$0")" && pwd)
 cd "$tools/../.."
@@ -36,7 +37,8 @@ grep -qx 'CONFIG_RD_XZ=y' "$ldir/.config"
 grep -qx 'CONFIG_BLK_DEV_INITRD=y' "$ldir/.config"
 grep -qx 'CONFIG_INITRAMFS_SOURCE=""' "$ldir/.config"
 for option in SIGNED_PACKAGES USE_APK SIGNATURE_CHECK TARGET_MULTI_PROFILE \
-              PACKAGE_kmod-zte-zx279201 PACKAGE_kmod-npu-tun PACKAGE_kmod-mt7996e; do
+              PACKAGE_kmod-zte-zx279201 PACKAGE_kmod-npu-tun PACKAGE_kmod-mt7996e \
+              PACKAGE_zte-miniolt PACKAGE_luci-app-zte-roam; do
     grep -Fxq "CONFIG_$option=y" .config || die "Missing CONFIG_$option"
 done
 if grep -Eq '^CONFIG_(BUILDBOT|ALL_KMODS|TARGET_PER_DEVICE_ROOTFS|PACKAGE_kmod-tun)=[ym]$' .config; then
@@ -69,6 +71,7 @@ import sys
 import tarfile
 
 target, dest, work = map(Path, sys.argv[1:4])
+expected_module = ["mt7996e", "zte_woe_en=1", "zte_mld5_direct=1", "zte_mld5_all=1", "zte_mld5_mlo=1", "zte_mld2=1"]
 manifests = [sorted(p.read_text().splitlines()) for p in target.glob("istoreos-zte-zx279133*.manifest")]
 for name, compat in zip(sys.argv[4:], ("2.0", "1.0")):
     board = name.split("zx279133-")[1]
@@ -82,7 +85,7 @@ for name, compat in zip(sys.argv[4:], ("2.0", "1.0")):
         return subprocess.check_output(["unsquashfs", "-processors", "1", "-offset", str(offset),
                                         "-cat", path, filename]).decode()
     module = read("etc/modules.d/mt7996e").strip().split()
-    if module != ["mt7996e", "zte_woe_en=1"]:
+    if module != expected_module:
         sys.exit(f"Missing WOE autoload setting in {board}")
     for helper in ("zte-mru", "zte-wifi7", "zte-npu-status", "zte-pon-mgr"):
         if not read("usr/sbin/" + helper).startswith("#!"):
@@ -96,8 +99,8 @@ for name, compat in zip(sys.argv[4:], ("2.0", "1.0")):
         sys.exit(f"No build manifest matches {board}")
     (dest / (name + ".manifest")).write_text("\n".join(sorted(lines)) + "\n")
     defaults = read("etc/uci-defaults/95-g100s-17n3-defaults")
-    if "https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.3.0/packages.adb" not in defaults:
-        sys.exit(f"Missing v1.3.0 feed in {board}")
+    if "https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v1.4.0/packages.adb" not in defaults:
+        sys.exit(f"Missing v1.4.0 feed in {board}")
 PY
 G100_VARIANT=464m "$tools/build-rescue-itb.sh" "$release/$s-transit-464m-initramfs.itb"
 G100_VARIANT=256m "$tools/build-rescue-itb.sh" "$release/$p-transit-initramfs.itb"
@@ -232,7 +235,7 @@ else
     [[ $? == 1 ]] || die "Artifact scan failed"
 fi
 [[ -z $(find "$release" "$feed" -mindepth 1 ! -type f -print -quit) ]] || die "Unexpected artifact type"
-python3 -B "$tools/verify-dual-images.py" "$release" --kmods "$feed" --apk "$apk" --key-sha256 "$expected"
+python3 -B "$tools/verify-dual-images.py" "$release" --kmods "$feed" --apk "$apk" --key-sha256 "$expected" "${extra_checks[@]}"
 "$release/g100s-migrate-464m.sh" --check --dir "$release"
 "$release/g100p-migrate-256m.sh" --check --dir "$release"
 echo "Verified dual release: $out"

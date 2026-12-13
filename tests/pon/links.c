@@ -14,6 +14,74 @@ static void fixture(const char *path, const char *value)
 #define LOCKED "cpu_10g_pll_locked=1 cpu_10g_cdr_locked=1 rj45_2500basex_pll_locked=1\n" \
 	"innerport_status=0x3 innerport_xmac0_link=1 rj45_xmac3_link=1\n"
 
+static void verify_fttr(void)
+{
+	const char *serdes = "spi4.2/miniolt_serdes";
+	const char *gpon = "spi4.2/miniolt_gpon";
+	struct zte_pon_shm st = { 0 };
+	struct zte_fttr_status ft = { 0 };
+	char json[2048];
+
+	/* The Ethernet status must never be used as an optical status. */
+	assert(!zte_fttr_read_spi(".", &ft.zx201));
+	fixture(serdes, "enabled=0 pll_locked=0 rx_los=1 cdr_locked=0\n");
+	fixture(gpon, "urxr_init_done=0 udbr_init_done=1\n");
+	assert(zte_fttr_read_spi(".", &ft.zx201));
+	ft.present = ft.zx201.present;
+	shm_store_fttr(&st, &ft);
+	assert(st.fttr_present && !st.fttr_zx201_ready);
+	assert(st.fttr_flags == (ZTE_FTTR_SERDES_VALID | ZTE_FTTR_RX_LOS |
+				 ZTE_FTTR_GPON_VALID | ZTE_FTTR_UDBR_DONE));
+	assert(zte_fttr_format_json(&ft, json, sizeof(json)) > 0);
+	puts(json);
+	fixture(serdes, "enabled=1 pll_locked=1 rx_los=0 cdr_locked=1\n");
+	fixture(gpon, "urxr_init_done=1 udbr_init_done=1\n");
+	assert(zte_fttr_read_spi(".", &ft.zx201));
+	shm_store_fttr(&st, &ft);
+	assert(st.fttr_flags == (ZTE_FTTR_SERDES_VALID | ZTE_FTTR_ENABLED |
+				 ZTE_FTTR_PLL_LOCKED | ZTE_FTTR_CDR_LOCKED |
+				 ZTE_FTTR_GPON_VALID | ZTE_FTTR_URXR_DONE | ZTE_FTTR_UDBR_DONE));
+	assert(zte_fttr_format_json(&ft, json, sizeof(json)) > 0);
+	puts(json);
+	fixture(serdes, "enabled=1 pll_locked=2 rx_los=0 cdr_locked=1\n");
+	assert(zte_fttr_read_spi(".", &ft.zx201));
+	assert(ft.zx201.flags == (ZTE_FTTR_GPON_VALID | ZTE_FTTR_URXR_DONE | ZTE_FTTR_UDBR_DONE));
+	fixture(gpon, "urxr_init_done=1 udbr_init_done=10\n");
+	assert(!zte_fttr_read_spi(".", &ft.zx201));
+	assert(!ft.zx201.present && !ft.zx201.flags);
+	fixture(serdes, "enabled=1 pll_locked=1 rx_los=0\n");
+	assert(!zte_fttr_read_spi(".", &ft.zx201));
+
+	/* Missing TX on a legacy snapshot is not evidence of TX disable. */
+	fixture("fttr_status", "ready=1 tx_disable=2\n");
+	assert(zte_fttr_parse_sysfs_file("fttr_status", &ft.zx201));
+	assert(!(ft.zx201.flags & ZTE_FTTR_TX_VALID));
+	fixture("fttr_status", "ready=1 chip_id=0x201d0000\n");
+	assert(zte_fttr_parse_sysfs_file("fttr_status", &ft.zx201));
+	assert(zte_fttr_format_json(&ft, json, sizeof(json)) > 0);
+	puts(json);
+	fixture("fttr_status", "ready=1 tx_disable=0\n");
+	assert(zte_fttr_parse_sysfs_file("fttr_status", &ft.zx201));
+	ft.onu_counts_valid = true;
+	ft.onu_total = 2;
+	shm_store_fttr(&st, &ft);
+	assert((st.fttr_flags & ZTE_FTTR_TX_VALID) && !st.fttr_tx_disable);
+	assert((st.fttr_flags & ZTE_FTTR_COUNTS_VALID) && st.fttr_onu_online == 0 && st.fttr_onu_total == 2);
+	assert(zte_fttr_format_json(&ft, json, sizeof(json)) > 0);
+	puts(json);
+	ft.onu_online = 1;
+	shm_store_fttr(&st, &ft);
+	assert(st.fttr_onu_online == 1);
+	ft.onu_online = 3;
+	shm_store_fttr(&st, &ft);
+	assert(!(st.fttr_flags & ZTE_FTTR_COUNTS_VALID) && st.fttr_onu_online == 0);
+	assert(zte_fttr_format_json(&ft, json, sizeof(json)) > 0);
+	puts(json);
+	ft.present = false;
+	shm_store_fttr(&st, &ft);
+	assert(!st.fttr_present && st.fttr_flags == 0);
+}
+
 int main(void)
 {
 	struct zte_pon_shm st = { 0 };
@@ -38,6 +106,7 @@ int main(void)
 	const char values[] = "vendor,unrelated\0zte,zx279201";
 	assert(fp && fwrite(values, 1, sizeof(values), fp) == sizeof(values));
 	assert(!fclose(fp));
+	verify_fttr();
 	lan->speed_mbps = 2500;
 	lan->rx_bytes = 42;
 	shm_sample_zx201(&st, ".", legacy);

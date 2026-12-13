@@ -360,6 +360,8 @@ static int rpc_emit_shm_payload(struct ubus_context *ctx,
 
 	/* 5. FTTR Downstream Mini-OLT */
 	if (snap.fttr_present) {
+		uint16_t flags = snap.fttr_flags;
+		bool counts = (flags & ZTE_FTTR_COUNTS_VALID) && snap.fttr_onu_online <= snap.fttr_onu_total;
 		char hex_buf[24];
 		char chip_hex[16], die_hex[16], addr_hex[12];
 
@@ -373,30 +375,44 @@ static int rpc_emit_shm_payload(struct ubus_context *ctx,
 		blobmsg_add_u8(&g_rbuf, "present", 1);
 		blobmsg_add_string(&g_rbuf, "mode", snap.fttr_mode);
 		blobmsg_add_string(&g_rbuf, "miniolt_phase", snap.fttr_phase);
-		blobmsg_add_u32(&g_rbuf, "onu_online", snap.fttr_onu_online);
-		blobmsg_add_u32(&g_rbuf, "onu_total", snap.fttr_onu_total);
+		blobmsg_add_u8(&g_rbuf, "onu_counts_valid", counts);
+		if (counts) {
+			blobmsg_add_u32(&g_rbuf, "onu_online", snap.fttr_onu_online);
+			blobmsg_add_u32(&g_rbuf, "onu_total", snap.fttr_onu_total);
+		} else {
+			rpc_add_null(&g_rbuf, "onu_online");
+			rpc_add_null(&g_rbuf, "onu_total");
+		}
 
 		sub = blobmsg_open_table(&g_rbuf, "zx279201");
-		blobmsg_add_u8(&g_rbuf, "ready", snap.fttr_zx201_ready != 0U);
+		rpc_link_flag("ready", flags & ZTE_FTTR_READY_VALID, snap.fttr_zx201_ready);
+		rpc_link_flag("tx_disable", flags & ZTE_FTTR_TX_VALID, snap.fttr_tx_disable);
+		rpc_link_flag("serdes_enabled", flags & ZTE_FTTR_SERDES_VALID, flags & ZTE_FTTR_ENABLED);
+		rpc_link_flag("pll_locked", flags & ZTE_FTTR_SERDES_VALID, flags & ZTE_FTTR_PLL_LOCKED);
+		rpc_link_flag("rx_los", flags & ZTE_FTTR_SERDES_VALID, flags & ZTE_FTTR_RX_LOS);
+		rpc_link_flag("cdr_locked", flags & ZTE_FTTR_SERDES_VALID, flags & ZTE_FTTR_CDR_LOCKED);
+		rpc_link_flag("urxr_init_done", flags & ZTE_FTTR_GPON_VALID, flags & ZTE_FTTR_URXR_DONE);
+		rpc_link_flag("udbr_init_done", flags & ZTE_FTTR_GPON_VALID, flags & ZTE_FTTR_UDBR_DONE);
 		if (snap.fttr_zx201_chip_id)
 			blobmsg_add_string(&g_rbuf, "chip_id", chip_hex);
 		else
 			rpc_add_null(&g_rbuf, "chip_id");
-		blobmsg_add_u8(&g_rbuf, "pon_abs", snap.fttr_pon_abs != 0U);
-		blobmsg_add_u8(&g_rbuf, "bob_reset_n", snap.fttr_bob_rst_n != 0U);
-		blobmsg_add_u8(&g_rbuf, "tx_disable", snap.fttr_tx_disable != 0U);
-		blobmsg_add_u8(&g_rbuf, "fttr_ctrl_en", snap.fttr_ctrl_en != 0U);
-		blobmsg_add_string(&g_rbuf, "die_temp_raw", die_hex);
+		if (flags & ZTE_FTTR_READY_VALID) {
+			blobmsg_add_u8(&g_rbuf, "pon_abs", snap.fttr_pon_abs != 0U);
+			blobmsg_add_u8(&g_rbuf, "bob_reset_n", snap.fttr_bob_rst_n != 0U);
+			blobmsg_add_u8(&g_rbuf, "fttr_ctrl_en", snap.fttr_ctrl_en != 0U);
+			blobmsg_add_string(&g_rbuf, "die_temp_raw", die_hex);
+		}
 		blobmsg_close_table(&g_rbuf, sub);
 
 		sub = blobmsg_open_table(&g_rbuf, "bosa");
 		blobmsg_add_u8(&g_rbuf, "present", snap.fttr_bosa_present != 0U);
 		blobmsg_add_u32(&g_rbuf, "i2c_bus", snap.fttr_bosa_bus);
 		blobmsg_add_string(&g_rbuf, "i2c_addr", addr_hex);
-		blobmsg_add_string(&g_rbuf, "chip", snap.fttr_bosa_chip);
+		blobmsg_add_string(&g_rbuf, "chip", snap.fttr_bosa_present ? snap.fttr_bosa_chip : "");
 		blobmsg_add_u8(&g_rbuf, "calibrated", snap.fttr_bosa_calibrated != 0U);
 		blobmsg_add_string(&g_rbuf, "calib_partition", snap.fttr_calib_part);
-		blobmsg_add_string(&g_rbuf, "raw_ddm_hex", hex_buf);
+		blobmsg_add_string(&g_rbuf, "raw_ddm_hex", snap.fttr_bosa_present ? hex_buf : "");
 		blobmsg_add_u8(&g_rbuf, "valid_ddm", snap.fttr_bosa_valid_ddm != 0U);
 		if (snap.fttr_bosa_valid_ddm) {
 			blobmsg_add_double(&g_rbuf, "temp_c", (double)snap.fttr_temp_x100 / 100.0);

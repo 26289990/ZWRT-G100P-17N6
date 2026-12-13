@@ -501,51 +501,6 @@ static int zx201_bit(const char *buf, const char *key)
 	return token[0] - '0';
 }
 
-static bool zx201_read_links(const char *root, char *buf, size_t size)
-{
-	DIR *dir = opendir(root);
-	struct dirent *entry;
-	bool found = false;
-
-	if (!dir)
-		return false;
-	while (!found && (entry = readdir(dir)) != NULL) {
-		char path[512], compat[256];
-		FILE *fp;
-		size_t n;
-		bool match = false;
-
-		if (strncmp(entry->d_name, "spi", 3) != 0 ||
-		    snprintf(path, sizeof(path), "%s/%s/of_node/compatible",
-			     root, entry->d_name) >= (int)sizeof(path))
-			continue;
-		fp = fopen(path, "r");
-		if (!fp)
-			continue;
-		n = fread(compat, 1, sizeof(compat) - 1, fp);
-		fclose(fp);
-		compat[n] = 0;
-		for (size_t pos = 0; pos < n; pos += strlen(compat + pos) + 1) {
-			if (!strcmp(compat + pos, "zte,zx279201")) {
-				match = true;
-				break;
-			}
-		}
-		if (!match)
-			continue;
-		snprintf(path, sizeof(path), "%s/%s/ethernet_links", root, entry->d_name);
-		fp = fopen(path, "r");
-		if (!fp)
-			continue;
-		n = fread(buf, 1, size - 1, fp);
-		found = n > 0 && n < size - 1 && !ferror(fp);
-		buf[n] = 0;
-		fclose(fp);
-	}
-	closedir(dir);
-	return found;
-}
-
 static void shm_sample_zx201(struct zte_pon_shm *st, const char *root, const char *legacy)
 {
 	char buf[512], token[32];
@@ -554,7 +509,7 @@ static void shm_sample_zx201(struct zte_pon_shm *st, const char *root, const cha
 	uint16_t flags = 0;
 
 	st->npu_zx201_id[0] = 0;
-	if (zx201_read_links(root, buf, sizeof(buf))) {
+	if (zte_zx201_read_links(root, buf, sizeof(buf))) {
 		int pll = zx201_bit(buf, "cpu_10g_pll_locked");
 		int cdr = zx201_bit(buf, "cpu_10g_cdr_locked");
 		int inner = zx201_bit(buf, "innerport_xmac0_link");
@@ -744,44 +699,56 @@ static void shm_sample_optical(struct zte_pond_ctx *ctx, struct zte_pon_shm *st,
 	}
 }
 
+static void shm_store_fttr(struct zte_pon_shm *st, const struct zte_fttr_status *ft)
+{
+	st->fttr_present = ft->present ? 1U : 0U;
+	st->fttr_flags = 0;
+	st->fttr_onu_online = 0;
+	st->fttr_onu_total = 0;
+	if (!ft->present)
+		return;
+
+	snprintf(st->fttr_mode, sizeof(st->fttr_mode), "%s", ft->mode);
+	snprintf(st->fttr_phase, sizeof(st->fttr_phase), "%s", ft->miniolt_phase);
+	st->fttr_flags = ft->zx201.flags;
+	if (ft->onu_counts_valid && ft->onu_online <= ft->onu_total) {
+		st->fttr_flags |= ZTE_FTTR_COUNTS_VALID;
+		st->fttr_onu_online = ft->onu_online;
+		st->fttr_onu_total = ft->onu_total;
+	}
+	st->fttr_zx201_ready = ft->zx201.ready ? 1U : 0U;
+	st->fttr_zx201_chip_id = ft->zx201.chip_id;
+	st->fttr_pon_abs = ft->zx201.pon_abs ? 1U : 0U;
+	st->fttr_bob_rst_n = ft->zx201.bob_reset_n ? 1U : 0U;
+	st->fttr_tx_disable = ft->zx201.tx_disable ? 1U : 0U;
+	st->fttr_ctrl_en = ft->zx201.fttr_ctrl_en ? 1U : 0U;
+	st->fttr_die_temp_raw = ft->zx201.die_temp_raw;
+
+	st->fttr_bosa_present = ft->bosa.present ? 1U : 0U;
+	st->fttr_bosa_calibrated = ft->bosa.calibrated ? 1U : 0U;
+	st->fttr_bosa_valid_ddm = ft->bosa.valid_ddm ? 1U : 0U;
+	st->fttr_bosa_bus = (uint8_t)(ft->bosa.i2c_bus >= 0 ? ft->bosa.i2c_bus : 1);
+	st->fttr_bosa_addr = ft->bosa.i2c_addr;
+	snprintf(st->fttr_bosa_chip, sizeof(st->fttr_bosa_chip), "%s",
+		 ft->bosa.chip[0] ? ft->bosa.chip : "UX3326S");
+	snprintf(st->fttr_calib_part, sizeof(st->fttr_calib_part), "%s",
+		 ft->bosa.calib_part);
+	memcpy(st->fttr_raw_ddm, ft->bosa.raw_ddm, sizeof(st->fttr_raw_ddm));
+	if (ft->bosa.valid_ddm) {
+		st->fttr_temp_x100 = (int32_t)lround(ft->bosa.temp_c * 100.0);
+		st->fttr_vcc_mv = (int32_t)lround(ft->bosa.vcc_v * 1000.0);
+		st->fttr_bias_ua10 = (int32_t)lround(ft->bosa.tx_bias_ma * 100.0);
+		st->fttr_tx_dbm_x100 = (int32_t)lround(ft->bosa.tx_power_dbm * 100.0);
+		st->fttr_rx_dbm_x100 = (int32_t)lround(ft->bosa.rx_power_dbm * 100.0);
+	}
+}
+
 static void shm_sample_fttr(struct zte_pon_shm *st)
 {
 	struct zte_fttr_status ft;
 
 	zte_fttr_collect_status(-1, NULL, &ft);
-	st->fttr_present = ft.present ? 1U : 0U;
-	if (!ft.present)
-		return;
-
-	snprintf(st->fttr_mode, sizeof(st->fttr_mode), "%s", ft.mode);
-	snprintf(st->fttr_phase, sizeof(st->fttr_phase), "%s", ft.miniolt_phase);
-	st->fttr_onu_online = ft.onu_online;
-	st->fttr_onu_total = ft.onu_total;
-	st->fttr_zx201_ready = ft.zx201.ready ? 1U : 0U;
-	st->fttr_zx201_chip_id = ft.zx201.chip_id;
-	st->fttr_pon_abs = ft.zx201.pon_abs ? 1U : 0U;
-	st->fttr_bob_rst_n = ft.zx201.bob_reset_n ? 1U : 0U;
-	st->fttr_tx_disable = ft.zx201.tx_disable ? 1U : 0U;
-	st->fttr_ctrl_en = ft.zx201.fttr_ctrl_en ? 1U : 0U;
-	st->fttr_die_temp_raw = ft.zx201.die_temp_raw;
-
-	st->fttr_bosa_present = ft.bosa.present ? 1U : 0U;
-	st->fttr_bosa_calibrated = ft.bosa.calibrated ? 1U : 0U;
-	st->fttr_bosa_valid_ddm = ft.bosa.valid_ddm ? 1U : 0U;
-	st->fttr_bosa_bus = (uint8_t)(ft.bosa.i2c_bus >= 0 ? ft.bosa.i2c_bus : 1);
-	st->fttr_bosa_addr = ft.bosa.i2c_addr;
-	snprintf(st->fttr_bosa_chip, sizeof(st->fttr_bosa_chip), "%s",
-		 ft.bosa.chip[0] ? ft.bosa.chip : "UX3326S");
-	snprintf(st->fttr_calib_part, sizeof(st->fttr_calib_part), "%s",
-		 ft.bosa.calib_part);
-	memcpy(st->fttr_raw_ddm, ft.bosa.raw_ddm, sizeof(st->fttr_raw_ddm));
-	if (ft.bosa.valid_ddm) {
-		st->fttr_temp_x100 = (int32_t)lround(ft.bosa.temp_c * 100.0);
-		st->fttr_vcc_mv = (int32_t)lround(ft.bosa.vcc_v * 1000.0);
-		st->fttr_bias_ua10 = (int32_t)lround(ft.bosa.tx_bias_ma * 100.0);
-		st->fttr_tx_dbm_x100 = (int32_t)lround(ft.bosa.tx_power_dbm * 100.0);
-		st->fttr_rx_dbm_x100 = (int32_t)lround(ft.bosa.rx_power_dbm * 100.0);
-	}
+	shm_store_fttr(st, &ft);
 }
 
 static uint32_t fnv1a_step(uint32_t h, const void *data, size_t len)
@@ -1109,7 +1076,7 @@ void zte_pond_shm_refresh(struct zte_pond_ctx *ctx, uint64_t now_ms, bool force)
 		shm_sample_fttr(st);
 	shm_sample_npu_and_system(&g_shm_eng, st, do_slow);
 	shm_sample_ports(&g_shm_eng, ctx->cfg.netdev, now_ms, st);
-	shm_sample_zx201(st, "/sys/bus/spi/devices", ETH_SYS_DIR "/zx279201_status");
+	shm_sample_zx201(st, ZTE_ZX201_SPI_ROOT, ETH_SYS_DIR "/zx279201_status");
 	if (do_slow)
 		shm_sample_pon_vlans(ctx->cfg.netdev, st);
 

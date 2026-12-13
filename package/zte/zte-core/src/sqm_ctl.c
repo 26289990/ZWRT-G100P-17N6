@@ -3840,7 +3840,8 @@ static bool sqm_is_direct_eth_port(const char *ifname)
 	ssize_t n;
 
 	if (!ifname || !*ifname || strlen(ifname) >= 16U ||
-	    ifname[0] == '.' || strchr(ifname, '.') != NULL)
+	    ifname[0] == '.' || strchr(ifname, '.') != NULL ||
+	    zc_is_companion_internal_port(ifname))
 		return false;
 	snprintf(pbuf, sizeof(pbuf), "/sys/class/net/%.15s/device/driver", ifname);
 	n = readlink(zc_rel_path(pbuf, rel, sizeof(rel)), lbuf, sizeof(lbuf) - 1);
@@ -4052,7 +4053,7 @@ static int cmd_apply_policy(bool notify_procd)
 	const char *cfg_wan = zc_uci_get(wan, "wan_ifname", "");
 	char wan_l3[16] = "", wan_phys[16] = "";
 	if (cfg_wan && *cfg_wan && strcmp(cfg_wan, "auto") != 0) {
-		if (!zc_valid_ifname(cfg_wan)) {
+		if (!zc_valid_ifname(cfg_wan) || zc_is_companion_internal_port(cfg_wan)) {
 			fprintf(stderr, "sqm-npu-ctl: invalid wan_ifname '%s', falling back to auto\n",
 				cfg_wan);
 			cfg_wan = "auto";

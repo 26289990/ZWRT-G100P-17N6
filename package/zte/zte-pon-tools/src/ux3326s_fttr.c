@@ -14,8 +14,10 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "ux3326s_fttr.h"
+#include "zte_pon_shm.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -28,6 +30,8 @@
 #include <linux/i2c-dev.h>
 #include <linux/i2c.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -232,49 +236,154 @@ bool ux3326s_decode_ddm(const uint8_t raw_6d[UX3326S_REG_DDM_LEN],
  * Sysfs & State File Parsers
  * ------------------------------------------------------------------------- */
 
-static bool parse_u32_auto(const char *s, uint32_t *out_val)
+struct zx201_attr {
+	const char *name;
+	char *value;
+	size_t size;
+};
+
+/* Select the same compatible companion for every field in a snapshot. */
+static bool zx201_read_attrs(const char *root, struct zx201_attr *attrs, size_t count)
 {
-	unsigned long v;
-	char *endp = NULL;
+	DIR *dir = opendir(root);
+	struct dirent *entry;
+	bool found = false;
 
-	if (!s || !*s || !out_val)
+	if (!dir)
 		return false;
+	while (!found && (entry = readdir(dir)) != NULL) {
+		char path[512], compat[256];
+		FILE *fp;
+		size_t n;
+		bool match = false;
 
-	errno = 0;
-	v = strtoul(s, &endp, 0);
-	if (errno != 0 || endp == s || *endp != '\0')
-		return false;
+		if (strncmp(entry->d_name, "spi", 3) != 0 ||
+		    snprintf(path, sizeof(path), "%s/%s/of_node/compatible",
+			     root, entry->d_name) >= (int)sizeof(path))
+			continue;
+		fp = fopen(path, "r");
+		if (!fp)
+			continue;
+		n = fread(compat, 1, sizeof(compat) - 1, fp);
+		bool complete = !ferror(fp) && n < sizeof(compat) - 1;
+		fclose(fp);
+		if (!complete)
+			continue;
+		compat[n] = 0;
+		for (size_t pos = 0; pos < n; pos += strlen(compat + pos) + 1) {
+			if (!strcmp(compat + pos, "zte,zx279201")) {
+				match = true;
+				break;
+			}
+		}
+		if (!match)
+			continue;
+		for (size_t i = 0; i < count; i++) {
+			struct zx201_attr *attr = &attrs[i];
 
-	*out_val = (uint32_t)v;
-	return true;
+			attr->value[0] = 0;
+			if (snprintf(path, sizeof(path), "%s/%s/%s", root, entry->d_name,
+				     attr->name) >= (int)sizeof(path))
+				continue;
+			fp = fopen(path, "r");
+			if (!fp)
+				continue;
+			n = fread(attr->value, 1, attr->size - 1, fp);
+			if (n && n < attr->size - 1 && !ferror(fp) && !memchr(attr->value, 0, n)) {
+				attr->value[n] = 0;
+				found = true;
+			} else {
+				attr->value[0] = 0;
+			}
+			fclose(fp);
+		}
+	}
+	closedir(dir);
+	return found;
 }
 
-bool zte_fttr_parse_sysfs_file(const char *path,
-			       struct zte_fttr_zx201_state *out)
+bool zte_zx201_read_links(const char *root, char *buf, size_t size)
 {
-	FILE *fp;
-	char line[512];
+	struct zx201_attr attr = { "ethernet_links", buf, size };
+
+	return root && buf && size > 1 && zx201_read_attrs(root, &attr, 1);
+}
+
+bool zte_fttr_find_spi_attr(const char *root, const char *attr_name,
+			    char *path_out, size_t path_sz)
+{
+	DIR *dir;
+	struct dirent *entry;
+
+	if (!root || !attr_name || !*attr_name || !path_out || path_sz == 0U)
+		return false;
+	path_out[0] = '\0';
+
+	dir = opendir(root);
+	if (!dir)
+		return false;
+	while ((entry = readdir(dir)) != NULL) {
+		char path[512], compat[256];
+		FILE *fp;
+		size_t n;
+		bool match = false;
+
+		if (strncmp(entry->d_name, "spi", 3) != 0 ||
+		    snprintf(path, sizeof(path), "%s/%s/of_node/compatible",
+			     root, entry->d_name) >= (int)sizeof(path))
+			continue;
+		fp = fopen(path, "r");
+		if (!fp)
+			continue;
+		n = fread(compat, 1, sizeof(compat) - 1, fp);
+		bool complete = !ferror(fp) && n < sizeof(compat) - 1;
+		fclose(fp);
+		if (!complete)
+			continue;
+		compat[n] = '\0';
+		for (size_t pos = 0; pos < n; pos += strlen(compat + pos) + 1) {
+			if (!strcmp(compat + pos, "zte,zx279201")) {
+				match = true;
+				break;
+			}
+		}
+		if (!match)
+			continue;
+		if (snprintf(path, sizeof(path), "%s/%s/%s",
+			     root, entry->d_name, attr_name) >= (int)sizeof(path))
+			continue;
+		fp = fopen(path, "r");
+		if (fp) {
+			fclose(fp);
+			copy_str(path_out, path_sz, path);
+			closedir(dir);
+			return true;
+		}
+	}
+	closedir(dir);
+	return false;
+}
+
+static bool parse_u32_auto(const char *s, uint32_t *out_val);
+
+static bool parse_fttr_kv_text(char *text, struct zte_fttr_zx201_state *out)
+{
+	char *line_save = NULL;
+	char *line;
 	bool parsed_any = false;
 
-	if (!out)
+	if (!text || !out)
 		return false;
 
-	memset(out, 0, sizeof(*out));
-	out->tx_disable = true; /* fail-safe default: laser OFF */
-
-	if (!path || !*path)
-		return false;
-
-	fp = fopen(path, "r");
-	if (!fp)
-		return false;
-
-	while (fgets(line, sizeof(line), fp)) {
-		char *saveptr = NULL;
-		char *tok = strtok_r(line, " \t\r\n", &saveptr);
+	for (line = strtok_r(text, "\r\n", &line_save);
+	     line != NULL;
+	     line = strtok_r(NULL, "\r\n", &line_save)) {
+		char *tok_save = NULL;
+		char *tok = strtok_r(line, " \t", &tok_save);
 
 		while (tok) {
 			char *eq = strchr(tok, '=');
+
 			if (eq) {
 				uint32_t uval = 0U;
 				const char *k = tok;
@@ -285,7 +394,8 @@ bool zte_fttr_parse_sysfs_file(const char *path,
 					copy_str(out->uid, sizeof(out->uid), v);
 					parsed_any = true;
 				} else if (parse_u32_auto(v, &uval)) {
-					if (!strcmp(k, "ready")) {
+					if (!strcmp(k, "ready") && uval <= 1U) {
+						out->flags |= ZTE_FTTR_READY_VALID;
 						out->ready = (uval != 0U);
 						parsed_any = true;
 					} else if (!strcmp(k, "chip_id")) {
@@ -303,7 +413,8 @@ bool zte_fttr_parse_sysfs_file(const char *path,
 						out->pon_abs = (uval != 0U);
 					} else if (!strcmp(k, "bob_reset_n")) {
 						out->bob_reset_n = (uval != 0U);
-					} else if (!strcmp(k, "tx_disable")) {
+					} else if (!strcmp(k, "tx_disable") && uval <= 1U) {
+						out->flags |= ZTE_FTTR_TX_VALID;
 						out->tx_disable = (uval != 0U);
 					} else if (!strcmp(k, "fttr_ctrl_en")) {
 						out->fttr_ctrl_en = (uval != 0U);
@@ -320,11 +431,92 @@ bool zte_fttr_parse_sysfs_file(const char *path,
 					}
 				}
 			}
-			tok = strtok_r(NULL, " \t\r\n", &saveptr);
+			tok = strtok_r(NULL, " \t", &tok_save);
 		}
 	}
 
+	return parsed_any;
+}
+
+bool zte_fttr_read_spi(const char *root, struct zte_fttr_zx201_state *out)
+{
+	char serdes[128], gpon[96], fstatus[768];
+	char enabled[2], pll[2], los[2], cdr[2], urxr[2], udbr[2], extra;
+	struct zx201_attr attrs[] = {
+		{ "miniolt_serdes", serdes, sizeof(serdes) },
+		{ "miniolt_gpon", gpon, sizeof(gpon) },
+		{ "fttr_status", fstatus, sizeof(fstatus) },
+	};
+
+	if (!out)
+		return false;
+	memset(out, 0, sizeof(*out));
+	if (!root || !zx201_read_attrs(root, attrs, sizeof(attrs) / sizeof(attrs[0])))
+		return false;
+
+	/* Match the driver's complete read-only snapshots. Do not derive
+	 * laser state, peer counts or link readiness from these bits. */
+	if (sscanf(serdes, "enabled=%1[01] pll_locked=%1[01] rx_los=%1[01] cdr_locked=%1[01] %c",
+		   enabled, pll, los, cdr, &extra) == 4)
+		out->flags = ZTE_FTTR_SERDES_VALID |
+			(*enabled == '1' ? ZTE_FTTR_ENABLED : 0) |
+			(*pll == '1' ? ZTE_FTTR_PLL_LOCKED : 0) |
+			(*los == '1' ? ZTE_FTTR_RX_LOS : 0) |
+			(*cdr == '1' ? ZTE_FTTR_CDR_LOCKED : 0);
+	if (sscanf(gpon, "urxr_init_done=%1[01] udbr_init_done=%1[01] %c", urxr, udbr, &extra) == 2)
+		out->flags |= ZTE_FTTR_GPON_VALID |
+			(*urxr == '1' ? ZTE_FTTR_URXR_DONE : 0) |
+			(*udbr == '1' ? ZTE_FTTR_UDBR_DONE : 0);
+	if (fstatus[0] != '\0') {
+		out->tx_disable = true;
+		(void)parse_fttr_kv_text(fstatus, out);
+	}
+	out->present = out->flags != 0 || out->chip_id != 0U;
+	return out->present;
+}
+
+static bool parse_u32_auto(const char *s, uint32_t *out_val)
+{
+	unsigned long v;
+	char *endp = NULL;
+
+	if (!s || !*s || !out_val)
+		return false;
+
+	errno = 0;
+	v = strtoul(s, &endp, 0);
+	if (errno != 0 || endp == s || *endp != '\0' || *s == '-' || v > UINT32_MAX)
+		return false;
+
+	*out_val = (uint32_t)v;
+	return true;
+}
+
+bool zte_fttr_parse_sysfs_file(const char *path,
+			       struct zte_fttr_zx201_state *out)
+{
+	FILE *fp;
+	char buf[2048];
+	size_t n;
+	bool parsed_any;
+
+	if (!out)
+		return false;
+
+	memset(out, 0, sizeof(*out));
+	out->tx_disable = true; /* fail-safe default: laser OFF */
+
+	if (!path || !*path)
+		return false;
+
+	fp = fopen(path, "r");
+	if (!fp)
+		return false;
+	n = fread(buf, 1U, sizeof(buf) - 1U, fp);
 	fclose(fp);
+	buf[n] = '\0';
+
+	parsed_any = parse_fttr_kv_text(buf, out);
 	out->present = parsed_any && (out->ready || out->chip_id != 0U);
 	return out->present;
 }
@@ -483,10 +675,32 @@ static int ux3326s_verify_region(int fd, uint8_t addr, uint8_t start_reg,
 	return (memcmp(rb, expected, len) == 0) ? 0 : -EIO;
 }
 
-static int assert_laser_tx_disable(const char *ctrl_path)
+static int resolve_fttr_paths(char *ctrl_out, size_t ctrl_sz,
+			      char *status_out, size_t status_sz)
 {
+	if (zte_fttr_find_spi_attr(ZTE_ZX201_SPI_ROOT, "fttr_ctrl", ctrl_out, ctrl_sz) &&
+	    zte_fttr_find_spi_attr(ZTE_ZX201_SPI_ROOT, "fttr_status", status_out, status_sz))
+		return 0;
+	copy_str(ctrl_out, ctrl_sz, ZTE_FTTR_CTRL_PATH);
+	copy_str(status_out, status_sz, ZTE_FTTR_SYSFS_PATH);
+	return 0;
+}
+
+static int assert_laser_tx_disable(const char *ctrl_override)
+{
+	char ctrl_path[512], status_path[512];
 	FILE *fp;
 	struct zte_fttr_zx201_state verify_st;
+
+	if (ctrl_override && *ctrl_override) {
+		copy_str(ctrl_path, sizeof(ctrl_path), ctrl_override);
+		if (!zte_fttr_find_spi_attr(ZTE_ZX201_SPI_ROOT, "fttr_status",
+					    status_path, sizeof(status_path)))
+			copy_str(status_path, sizeof(status_path), ZTE_FTTR_SYSFS_PATH);
+	} else {
+		resolve_fttr_paths(ctrl_path, sizeof(ctrl_path),
+				   status_path, sizeof(status_path));
+	}
 
 	fp = fopen(ctrl_path, "w");
 	if (!fp)
@@ -494,11 +708,25 @@ static int assert_laser_tx_disable(const char *ctrl_path)
 	if (fputs("tx_disable=1\n", fp) == EOF || fclose(fp) != 0)
 		return -EIO;
 
-	if (!zte_fttr_parse_sysfs_file(ZTE_FTTR_SYSFS_PATH, &verify_st) ||
-	    !verify_st.tx_disable)
+	if (!zte_fttr_parse_sysfs_file(status_path, &verify_st) ||
+	    !(verify_st.flags & ZTE_FTTR_TX_VALID) || !verify_st.tx_disable)
 		return -EACCES;
 
 	return 0;
+}
+
+static void try_bob_reset_if_enabled(void)
+{
+	char ctrl_path[512], status_path[512];
+	FILE *fp;
+
+	resolve_fttr_paths(ctrl_path, sizeof(ctrl_path),
+			   status_path, sizeof(status_path));
+	fp = fopen(ctrl_path, "w");
+	if (!fp)
+		return;
+	(void)fputs("bob_reset=1\n", fp);
+	(void)fclose(fp);
 }
 
 static void write_calib_state_file(const char *path,
@@ -598,6 +826,51 @@ bool zte_fttr_probe_ux3326s(int bus, uint8_t addr,
 #endif
 }
 
+static void read_miniolt_runtime_state(const char *path,
+				       struct zte_fttr_status *out)
+{
+	FILE *fp;
+	char buf[512];
+	size_t n;
+	const char *p;
+	unsigned long online = 0, total = 0;
+	bool has_online = false, has_total = false, active = false;
+
+	if (!path || !out)
+		return;
+	fp = fopen(path, "r");
+	if (!fp)
+		return;
+	n = fread(buf, 1U, sizeof(buf) - 1U, fp);
+	fclose(fp);
+	buf[n] = '\0';
+
+	p = strstr(buf, "\"onu_online\":");
+	if (p) {
+		char *endp = NULL;
+		online = strtoul(p + 13, &endp, 10);
+		if (endp && endp != p + 13 && online <= 256UL)
+			has_online = true;
+	}
+	p = strstr(buf, "\"onu_total\":");
+	if (p) {
+		char *endp = NULL;
+		total = strtoul(p + 12, &endp, 10);
+		if (endp && endp != p + 12 && total <= 256UL)
+			has_total = true;
+	}
+	if (strstr(buf, "\"active\":true"))
+		active = true;
+
+	if (has_online && has_total && online <= total) {
+		out->onu_counts_valid = true;
+		out->onu_online = (uint32_t)online;
+		out->onu_total = (uint32_t)total;
+	}
+	if (active)
+		copy_str(out->miniolt_phase, sizeof(out->miniolt_phase), "active");
+}
+
 void zte_fttr_collect_status(int bus_override, const char *sysfs_override,
 			     struct zte_fttr_status *out)
 {
@@ -612,8 +885,13 @@ void zte_fttr_collect_status(int bus_override, const char *sysfs_override,
 	copy_str(out->mode, sizeof(out->mode), "gpon_sym_2g5");
 	copy_str(out->miniolt_phase, sizeof(out->miniolt_phase), "telemetry_only");
 
-	zte_fttr_parse_sysfs_file(sysfs_path, &out->zx201);
+	if ((sysfs_override && *sysfs_override) ||
+	    !zte_fttr_read_spi(ZTE_ZX201_SPI_ROOT, &out->zx201))
+		zte_fttr_parse_sysfs_file(sysfs_path, &out->zx201);
 	zte_fttr_probe_ux3326s(bus, ZTE_FTTR_UX3326S_ADDR, &out->bosa);
+	if (out->bosa.calibrated)
+		copy_str(out->miniolt_phase, sizeof(out->miniolt_phase), "calibrated");
+	read_miniolt_runtime_state(ZTE_FTTR_MINIOLT_STATE, out);
 	out->present = out->zx201.present || out->bosa.present;
 }
 
@@ -685,10 +963,18 @@ static void format_ddm_double_or_null(bool valid, double val, int precision,
 		snprintf(buf, buf_sz, "%.2f", val);
 }
 
+static const char *fttr_json_flag(bool valid, bool value)
+{
+	return !valid ? "null" : value ? "true" : "false";
+}
+
 int zte_fttr_format_json(const struct zte_fttr_status *st,
 			 char *out, size_t out_sz)
 {
 	char num_buf[1024], chip_id[16] = "null";
+	char online[12] = "null", total[12] = "null";
+	uint16_t flags;
+	bool counts_valid;
 	char hex_ddm[UX3326S_REG_DDM_LEN * 2U + 1U];
 	char s_temp[32], s_vcc[32], s_bias[32], s_tx[32], s_rx[32];
 	size_t pos = 0U;
@@ -725,42 +1011,62 @@ int zte_fttr_format_json(const struct zte_fttr_status *st,
 	    append_json_escaped(out, out_sz, &pos, st->miniolt_phase) < 0)
 		return -ENOSPC;
 
+	flags = st->zx201.flags;
+	counts_valid = st->present && st->onu_counts_valid && st->onu_online <= st->onu_total;
+	if (counts_valid) {
+		snprintf(online, sizeof(online), "%u", st->onu_online);
+		snprintf(total, sizeof(total), "%u", st->onu_total);
+	}
 	if (st->zx201.chip_id)
 		snprintf(chip_id, sizeof(chip_id), "\"0x%08x\"", st->zx201.chip_id);
 	w = snprintf(num_buf, sizeof(num_buf),
-		     "\",\"onu_online\":%u,\"onu_total\":%u,\"zx279201\":{"
-		     "\"present\":%s,\"ready\":%s,\"chip_id\":%s,\"uid\":\"",
-		     st->onu_online, st->onu_total,
+		     "\",\"onu_counts_valid\":%s,\"onu_online\":%s,\"onu_total\":%s,\"zx279201\":{"
+		     "\"present\":%s,\"ready\":%s,\"chip_id\":%s,\"tx_disable\":%s,"
+		     "\"serdes_enabled\":%s,\"pll_locked\":%s,\"rx_los\":%s,\"cdr_locked\":%s,"
+		     "\"urxr_init_done\":%s,\"udbr_init_done\":%s",
+		     counts_valid ? "true" : "false", online, total,
 		     st->zx201.present ? "true" : "false",
-		     st->zx201.ready ? "true" : "false",
-		     chip_id);
-	if (w < 0 || (size_t)w >= sizeof(num_buf) ||
-	    append_raw(out, out_sz, &pos, num_buf) < 0 ||
-	    append_json_escaped(out, out_sz, &pos, st->zx201.uid) < 0)
+		     fttr_json_flag(flags & ZTE_FTTR_READY_VALID, st->zx201.ready), chip_id,
+		     fttr_json_flag(flags & ZTE_FTTR_TX_VALID, st->zx201.tx_disable),
+		     fttr_json_flag(flags & ZTE_FTTR_SERDES_VALID, flags & ZTE_FTTR_ENABLED),
+		     fttr_json_flag(flags & ZTE_FTTR_SERDES_VALID, flags & ZTE_FTTR_PLL_LOCKED),
+		     fttr_json_flag(flags & ZTE_FTTR_SERDES_VALID, flags & ZTE_FTTR_RX_LOS),
+		     fttr_json_flag(flags & ZTE_FTTR_SERDES_VALID, flags & ZTE_FTTR_CDR_LOCKED),
+		     fttr_json_flag(flags & ZTE_FTTR_GPON_VALID, flags & ZTE_FTTR_URXR_DONE),
+		     fttr_json_flag(flags & ZTE_FTTR_GPON_VALID, flags & ZTE_FTTR_UDBR_DONE));
+	if (w < 0 || (size_t)w >= sizeof(num_buf) || append_raw(out, out_sz, &pos, num_buf) < 0)
 		return -ENOSPC;
 
+	if (flags & ZTE_FTTR_READY_VALID) {
+		if (append_raw(out, out_sz, &pos, ",\"uid\":\"") < 0 ||
+		    append_json_escaped(out, out_sz, &pos, st->zx201.uid) < 0)
+			return -ENOSPC;
+		w = snprintf(num_buf, sizeof(num_buf),
+			     "\",\"miniolt_status\":\"0x%08x\",\"init_sta\":\"0x%08x\","
+			     "\"optical_state\":\"0x%08x\",\"serdes_rst\":\"0x%08x\","
+			     "\"pon_abs\":%s,\"bob_reset_n\":%s,"
+			     "\"fttr_ctrl_en\":%s,\"pon_serdes_mode\":\"0x%08x\","
+			     "\"serdes_pll\":\"0x%08x\",\"serdes_rxlos\":\"0x%08x\","
+			     "\"die_temp_efuse\":\"0x%08x\",\"die_temp_raw\":\"0x%08x\"",
+			     st->zx201.miniolt_status, st->zx201.init_sta,
+			     st->zx201.optical_state, st->zx201.serdes_rst,
+			     st->zx201.pon_abs ? "true" : "false",
+			     st->zx201.bob_reset_n ? "true" : "false",
+			     st->zx201.fttr_ctrl_en ? "true" : "false",
+			     st->zx201.pon_serdes_mode, st->zx201.serdes_pll,
+			     st->zx201.serdes_rxlos, st->zx201.die_temp_efuse,
+			     st->zx201.die_temp_raw);
+		if (w < 0 || (size_t)w >= sizeof(num_buf) || append_raw(out, out_sz, &pos, num_buf) < 0)
+			return -ENOSPC;
+	}
+
 	w = snprintf(num_buf, sizeof(num_buf),
-		     "\",\"miniolt_status\":\"0x%08x\",\"init_sta\":\"0x%08x\","
-		     "\"optical_state\":\"0x%08x\",\"serdes_rst\":\"0x%08x\","
-		     "\"pon_abs\":%s,\"bob_reset_n\":%s,\"tx_disable\":%s,"
-		     "\"fttr_ctrl_en\":%s,\"pon_serdes_mode\":\"0x%08x\","
-		     "\"serdes_pll\":\"0x%08x\",\"serdes_rxlos\":\"0x%08x\","
-		     "\"die_temp_efuse\":\"0x%08x\",\"die_temp_raw\":\"0x%08x\"},"
-		     "\"bosa\":{\"present\":%s,\"i2c_bus\":%d,\"i2c_addr\":\"0x%02x\",\"chip\":\"",
-		     st->zx201.miniolt_status, st->zx201.init_sta,
-		     st->zx201.optical_state, st->zx201.serdes_rst,
-		     st->zx201.pon_abs ? "true" : "false",
-		     st->zx201.bob_reset_n ? "true" : "false",
-		     st->zx201.tx_disable ? "true" : "false",
-		     st->zx201.fttr_ctrl_en ? "true" : "false",
-		     st->zx201.pon_serdes_mode, st->zx201.serdes_pll,
-		     st->zx201.serdes_rxlos, st->zx201.die_temp_efuse,
-		     st->zx201.die_temp_raw,
+		     "},\"bosa\":{\"present\":%s,\"i2c_bus\":%d,\"i2c_addr\":\"0x%02x\",\"chip\":\"",
 		     st->bosa.present ? "true" : "false",
 		     st->bosa.i2c_bus, (unsigned int)st->bosa.i2c_addr);
 	if (w < 0 || (size_t)w >= sizeof(num_buf) ||
 	    append_raw(out, out_sz, &pos, num_buf) < 0 ||
-	    append_json_escaped(out, out_sz, &pos, st->bosa.chip) < 0 ||
+	    append_json_escaped(out, out_sz, &pos, st->bosa.present ? st->bosa.chip : "") < 0 ||
 	    append_raw(out, out_sz, &pos, "\",\"calibrated\":") < 0 ||
 	    append_raw(out, out_sz, &pos, st->bosa.calibrated ? "true" : "false") < 0 ||
 	    append_raw(out, out_sz, &pos, ",\"calib_status\":\"") < 0 ||
@@ -835,7 +1141,7 @@ int zte_fttr_calibrate_from_file(const char *blob_path, int bus,
 		return rc;
 
 	/* 2. LASER SAFETY GUARD: force ZX279201 tx_disable=1 before I2C writes */
-	rc = assert_laser_tx_disable(ZTE_FTTR_CTRL_PATH);
+	rc = assert_laser_tx_disable(NULL);
 	if (rc < 0)
 		return rc;
 
@@ -866,6 +1172,12 @@ int zte_fttr_calibrate_from_file(const char *blob_path, int bus,
 			goto out_close;
 		}
 	}
+
+	/* Optional clean POR pulse if fttr_ctrl_en is active; keep laser OFF. */
+	try_bob_reset_if_enabled();
+	rc = assert_laser_tx_disable(NULL);
+	if (rc < 0)
+		goto out_close;
 
 	/* 5. Unlock UX3326S (0x7B..0x7E) & verify "UX3326S" @ Page 0x80 0xC4..0xCA */
 	rc = ux3326s_i2c_write_seq(fd, ZTE_FTTR_UX3326S_ADDR, UX3326S_REG_PASSWD0,
@@ -983,8 +1295,8 @@ int zte_fttr_calibrate_from_file(const char *blob_path, int bus,
 					 (uint8_t)(reg90 & (uint8_t)~0x08U), 5U)) < 0)
 		goto out_close;
 
-	/* Re-assert tx_disable=1 post-calibration (laser stays OFF in v1.1.0) */
-	(void)assert_laser_tx_disable(ZTE_FTTR_CTRL_PATH);
+	/* Re-assert tx_disable=1 post-calibration (laser stays OFF until OLT start) */
+	(void)assert_laser_tx_disable(NULL);
 	write_calib_state_file(ZTE_FTTR_CALIB_STATE, &res);
 	rc = 0;
 
@@ -993,6 +1305,88 @@ out_close:
 	if (res_out)
 		*res_out = res;
 	return rc;
+#endif
+}
+
+int zte_fttr_calibrate_auto_mtd3(int bus, bool force, bool verify_readback,
+				 struct zte_fttr_calib_result *res_out)
+{
+#ifndef __linux__
+	(void)bus;
+	(void)force;
+	(void)verify_readback;
+	(void)res_out;
+	return -ENOSYS;
+#else
+	static const char * const part_names[] = {
+		"parameter tags", "parameter_tags", "tagparam", "usercfg"
+	};
+	static const char * const rel_names[] = {
+		"bob_ux3326s.bin", "BOB_UX3326S.bin",
+		"bob/bob_ux3326s.bin", "bobdefault_ux3326s.bin"
+	};
+	FILE *fp;
+	char line[256];
+	int last_err = -ENOENT;
+
+	fp = fopen("/proc/mtd", "r");
+	if (fp) {
+		while (fgets(line, sizeof(line), fp)) {
+			char *q1 = strchr(line, '"');
+			char *q2 = q1 ? strchr(q1 + 1, '"') : NULL;
+			char *colon = strchr(line, ':');
+			bool match = false;
+			unsigned int mtd_num;
+			char blk_dev[64], mnt_dir[128], cand[256];
+
+			if (!q1 || !q2 || !colon || strncmp(line, "mtd", 3) != 0)
+				continue;
+			*q2 = '\0';
+			for (size_t i = 0; i < sizeof(part_names) / sizeof(part_names[0]); i++) {
+				if (!strcmp(q1 + 1, part_names[i])) {
+					match = true;
+					break;
+				}
+			}
+			if (!match)
+				continue;
+			if (sscanf(line, "mtd%u:", &mtd_num) != 1)
+				continue;
+
+			snprintf(blk_dev, sizeof(blk_dev), "/dev/mtdblock%u", mtd_num);
+			snprintf(mnt_dir, sizeof(mnt_dir), "/tmp/.zte-fttr-mtd-%ld-%u",
+				 (long)getpid(), mtd_num);
+			(void)mkdir(mnt_dir, 0700);
+			if (mount(blk_dev, mnt_dir, "jffs2", MS_RDONLY, NULL) != 0) {
+				last_err = -errno;
+				(void)rmdir(mnt_dir);
+				continue;
+			}
+			for (size_t j = 0; j < sizeof(rel_names) / sizeof(rel_names[0]); j++) {
+				struct stat sb;
+
+				snprintf(cand, sizeof(cand), "%s/%s", mnt_dir, rel_names[j]);
+				if (stat(cand, &sb) == 0 && S_ISREG(sb.st_mode) &&
+				    (size_t)sb.st_size == ZTE_FTTR_CALIB_FILE_SIZE) {
+					int rc = zte_fttr_calibrate_from_file(cand, bus, force,
+									      verify_readback,
+									      res_out);
+					(void)umount(mnt_dir);
+					(void)rmdir(mnt_dir);
+					fclose(fp);
+					return rc;
+				}
+			}
+			(void)umount(mnt_dir);
+			(void)rmdir(mnt_dir);
+		}
+		fclose(fp);
+	}
+
+	if (access("/etc/bob_ux3326s.bin", R_OK) == 0)
+		return zte_fttr_calibrate_from_file("/etc/bob_ux3326s.bin", bus, force,
+						    verify_readback, res_out);
+	return last_err;
 #endif
 }
 

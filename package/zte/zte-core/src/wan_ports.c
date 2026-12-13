@@ -112,11 +112,37 @@ static void strip_vlan_or_link(const char *in, char *out, size_t out_sz)
 		*dot = '\0';
 }
 
+/* LAN1 and its XMAC transport have the same platform driver. Only the
+ * DT-labelled transport owns the internal link, including its VLANs. */
+bool zc_is_companion_internal_port(const char *ifname)
+{
+	static const char label_path[] = "/proc/device-tree/soc/ethernet@19000000/label";
+	char base[32], rel[384], label[32] = "eth0";
+	FILE *fp;
+
+	if (!ifname || !*ifname ||
+	    !path_exists_rel("/proc/device-tree/soc/ethernet@19000000/zte,companion-lan"))
+		return false;
+	strip_vlan_or_link(ifname, base, sizeof(base));
+	if (!strcmp(base, "mini-olt") || !strcmp(base, "fttr0"))
+		return true;
+	fp = fopen(zc_rel_path(label_path, rel, sizeof(rel)), "rb");
+	if (fp) {
+		size_t n = fread(label, 1, sizeof(label) - 1, fp);
+
+		fclose(fp);
+		label[n] = '\0';
+		label[strcspn(label, "\r\n")] = '\0';
+	}
+	return !strcmp(base, label[0] ? label : "eth0");
+}
+
 static bool is_eligible_wan_port(const char *ifname, bool is_dsa)
 {
 	char net_p[256], br_p[256], brport_p[256], dsa_p[256], drv[64];
 
-	if (!ifname || !*ifname || strcmp(ifname, "lo") == 0)
+	if (!ifname || !*ifname || strcmp(ifname, "lo") == 0 ||
+	    zc_is_companion_internal_port(ifname))
 		return false;
 	snprintf(net_p, sizeof(net_p), "/sys/class/net/%s", ifname);
 	if (!path_exists_rel(net_p))

@@ -53,7 +53,7 @@ const env = {
 		assert(['tick','snapshot'].includes(d.method));
 		return snapshot;
 	} },
-	fs: { read: async () => '', exec: async (path, args) => command(args[0]), exec_direct: async () => null },
+	fs: { read: async () => '', exec: async (path, args) => command(args[0], path, args), exec_direct: async () => null },
 	uci: { sections: () => [], set: (...args) => writes.push(args), get: (c,s,k) => k === 'mode' ? 'xgpon' : null, add() {},
 		changes: async () => changes, load: async () => {} },
 	ui: { changes: {renderChangeIndicator() {}, apply: checked => applies.push(checked)}, addNotification: (_,el,type) => notices.push([type,el.textContent]) }
@@ -81,8 +81,13 @@ async function test() {
 	assert(acl.read.file['/usr/sbin/zte-pon-mgr capabilities'].includes('exec'));
 	snapshot = data;
 	const initial = await api.pollTelemetry(null,true);
-	status.render(initial);
+	const statusPage = status.render(initial);
 	const r = status.refs;
+	assert.equal(all(statusPage).some(n => String(n.className || '').includes('zont-subnav')), false);
+	assert.equal(r.statFc, undefined);
+	assert.equal(r.statFlows, undefined);
+	assert.equal(r.npuBadge, undefined);
+	assert(r.socHealthBadge && r.statUptime && r.statCpuTemp && r.statLoad && r.statMemAvail);
 	assert.equal(r.statRx.textContent,'-18.4 dBm');
 	assert.equal(r.kvFec.textContent,'未上报');
 	const bridge = {zx279201_ready:true, zx279201_10g_link:true, zx279201_2500basex_link:true,
@@ -122,10 +127,46 @@ async function test() {
 	assert(!api.linkUp({...driver,present:false},{}));
 	status.state = {...data,fttr:{present:true,zx279201:{ready:true,tx_disable:false},onu_online:0}};
 	assert(!status.getPortSlots()[1].up);
+	assert.match(status.getPortSlots()[1].detail,/在线 0 台/);
 	status.state.fttr.onu_online = 1;
 	assert(status.getPortSlots()[1].up);
 	status.state.fttr.zx279201.tx_disable = true;
 	assert(!status.getPortSlots()[1].up);
+	status.selectedPort = 'fttr';
+	status.state.fttr = {present:true,miniolt_phase:'telemetry_only',onu_online:0,onu_total:0,
+		zx279201:{ready:true,tx_disable:false}};
+	status.patchDom();
+	assert.match(r.inspTitle.textContent,/在线数量未采集/);
+	assert.doesNotMatch(r.inspTitle.textContent,/0 台/);
+	status.state.fttr.onu_counts_valid = true;
+	status.state.fttr.onu_total = 2;
+	status.patchDom();
+	assert.match(r.inspTitle.textContent,/无在线从光猫.*在线 0 台/);
+	for (const value of [null,undefined,-1,1.5,3,'',true]) {
+		status.state.fttr.onu_online = value;
+		assert(!status.getPortSlots()[1].up);
+		assert.match(status.getPortSlots()[1].detail,/在线数量未采集/);
+	}
+	status.state.fttr.onu_online = 2;
+	status.state.fttr.onu_counts_valid = false;
+	assert(!status.getPortSlots()[1].up);
+	status.state.fttr = {present:true,onu_counts_valid:false,onu_online:null,onu_total:null,
+		zx279201:{ready:null,tx_disable:null,serdes_enabled:false,rx_los:true,pll_locked:false,
+			cdr_locked:false,urxr_init_done:true,udbr_init_done:false}};
+	status.patchDom();
+	assert.match(r.inspTitle.textContent,/SerDes 未启用/);
+	assert.match(r.inspStats.textContent,/接收初始化完成.*UDBR 初始化未完成/);
+	assert.equal(r.ports[1].rxBps.textContent,'PLL 未锁定');
+	assert(!status.getPortSlots()[1].standby);
+	Object.assign(status.state.fttr.zx279201,{serdes_enabled:true,pll_locked:true,cdr_locked:true});
+	status.patchDom();
+	assert.match(r.inspTitle.textContent,/接收信号丢失/);
+	status.state.fttr.zx279201.rx_los = false;
+	status.patchDom();
+	assert.match(r.inspTitle.textContent,/光口状态未知/);
+	assert.equal(r.ports[1].txBps.textContent,'CDR 已锁定');
+	assert(!status.getPortSlots()[1].up);
+	status.selectedPort = 'pon';
 	snapshot = {...data, delta:true};
 	delete snapshot.factory;
 	const tick = await api.pollTelemetry(initial,false);
@@ -169,7 +210,9 @@ async function test() {
 	await assert.rejects(api.pollTelemetry(compat,false));
 	snapshot = data;
 	command = () => reply({supported_modes:['xgpon','10gepon_asym']});
-	await config.render(await config.load());
+	const configPage = await config.render(await config.load());
+	assert.equal(all(configPage).some(n => String(n.className || '').includes('zont-subnav')), false);
+	assert.equal(all(configPage).some(n => String(n.className || '').includes('zont-kpi-grid')), false);
 	assert.deepEqual(fields.mode.options,['xgpon','10gepon_asym']);
 	assert.notEqual(fields.mode.validate('main','xgspon'),true);
 	assert(fields.gemport.readonly && fields.oam_operator.retain);
@@ -271,6 +314,78 @@ async function test() {
 	assert.equal(notices.at(-1)[0],'error');
 	await diag.runBackupDownload({},'backup-param','zte-pon-mtd-param.bin','test');
 	assert.equal(notices.at(-1)[0],'error');
-	console.log('PASS: PON overview, configuration, diagnostics (mock transport and DOM)');
+
+	// Mini-OLT ACL exact non-wildcard contract + overview/diagnostics UI verification
+	for (const cmd of ['/usr/sbin/zte-miniolt-ctl status --json', '/usr/sbin/zte-miniolt-ctl counters'])
+		assert.deepEqual(acl.read.file[cmd], ['exec']);
+	for (const cmd of ['calibrate', 'enable', 'disable', 'laser-off']) {
+		const full = '/usr/sbin/zte-miniolt-ctl ' + cmd;
+		assert.deepEqual(acl.write.file[full], ['exec']);
+		assert.equal(acl.read.file[full], undefined);
+	}
+	for (const sec of ['read', 'write']) {
+		assert.equal(Object.keys(acl[sec].file).some(k => /zte-miniolt-ctl.*(\*|import-oem)/.test(k)), false);
+	}
+
+	// Status Mini-OLT board show/hide, 1490nm laser interlock, GEM count & structured drawer tabs
+	status.state = {...data, fttr: {present: false}};
+	status.minioltInfo = null;
+	status.patchDom();
+	assert.equal(r.miniOltCard.style.display, 'none');
+
+	status.state = {
+		...data,
+		fttr: {
+			present: true, mode: 'gpon_miniolt', miniolt_phase: 'calibrated',
+			onu_counts_valid: true, onu_online: 1, onu_total: 2,
+			zx279201: { ready: true, tx_disable: true, pon_abs: false, serdes_enabled: true, pll_locked: true, cdr_locked: true, urxr_init_done: true, udbr_init_done: true, chip_id: '0x279201' },
+			bosa: { present: true, calibrated: true, valid_ddm: true, chip: 'UX3326S', tx_power_dbm: 2.3, rx_power_dbm: -19.2, temp_c: 44.5, vcc_v: 3.31, tx_bias_ma: 14.2 }
+		},
+		datapath: { candidates: [{ slot: 0, gem_id: 256, uni_vid: 41, wire_vid: 41, state: 'active', active: true }] },
+		netdevs: { vlans: [{ name: 'pon.41', vlan_id: 41, up: true, rx_bytes: 1024, tx_bytes: 2048 }] },
+		l2br: { slots: [{ slot: 0, bridge: 'br-lan', pon_ifname: 'pon.41', lan_ports: 'lan1', uni_vid: 41, wire_vid: 41, gem_id: 256, usch_qid: 0, fdb_hw_active: 2, fdb_learned: 3, rx_pkts: 10, tx_pkts: 20 }] }
+	};
+	status.minioltInfo = { oem_imported: true, fttr0: { gems: '256 257', rx_packets: 120, tx_packets: 88 } };
+	status.patchDom();
+	assert.equal(r.miniOltCard.style.display, '');
+	assert.match(r.moLaserBadge.children.at(-1).textContent, /tx_disable=1/);
+	assert.match(r.moOemVal.textContent, /2 GEM/);
+	status.state.fttr.zx279201.tx_disable = false;
+	status.patchDom();
+	assert.match(r.moLaserBadge.children.at(-1).textContent, /tx_disable=0/);
+	for (const panelKey of ['panelFlows', 'panelVlans', 'panelL2br']) {
+		assert(all(r[panelKey]).some(n => n.tag === 'table'), 'drawer ' + panelKey + ' must render structured table');
+	}
+
+	// Diagnostics Mini-OLT control card gating (oem_imported), Single-Entry hygiene & safe actions
+	const diagNoFttr = diag.render([{...data, fttr: {present: false}}, events, null]);
+	assert.equal(all(diagNoFttr).some(n => String(n.className || '').includes('zont-subnav')), false);
+	assert.equal(all(diagNoFttr).some(n => n.tag === 'button' && /启用 Mini-OLT/.test(n.textContent)), false);
+	const diagNoOem = diag.render([status.state, events, {oem_imported: false}]);
+	const enBtnLocked = all(diagNoOem).find(n => n.tag === 'button' && /启用 Mini-OLT/.test(n.textContent));
+	assert(enBtnLocked && enBtnLocked.attr.disabled === 'disabled');
+	assert.equal(all(diagNoOem).some(n => /1490nm 激光已锁定关闭|UX3326S 已校准/.test(n.textContent || '')), false);
+	const diagWithOem = diag.render([status.state, events, {oem_imported: true, fttr0: {gems: '256'}}]);
+	const enBtnReady = all(diagWithOem).find(n => n.tag === 'button' && /启用 Mini-OLT/.test(n.textContent));
+	assert(enBtnReady && !enBtnReady.attr.disabled);
+	assert(all(diag.eventsWrapEl).some(n => n.tag === 'table'), 'diagnostics events must render structured table');
+	for (const sub of ['calibrate', 'laser-off']) {
+		command = (arg0, execPath) => {
+			assert.equal(execPath, '/usr/sbin/zte-miniolt-ctl');
+			assert.equal(arg0, sub);
+			return { code: 0, stdout: 'ok\n' };
+		};
+		await diag.runMiniOltAction({}, sub, sub);
+		assert.equal(notices.at(-1)[0], 'info');
+	}
+
+	// Status SoC health card updates accurately without NPU offload clutter
+	status.state = {...status.state, npu: {...status.state.npu, system: {uptime_sec: 90000, temp_cpu_c: 51.4, load1: '0.28', mem_total_kb: 524288, mem_used_kb: 131072, mem_avail_kb: 393216}}};
+	status.patchDom();
+	assert.equal(r.statCpuTemp.textContent, '51.4 °C');
+	assert.equal(r.statLoad.textContent, '0.28');
+	assert.equal(r.statMemAvail.textContent, '384 MB');
+
+	console.log('PASS: PON overview, configuration, diagnostics, Mini-OLT, Single-Entry & structured tables (mock transport and DOM)');
 }
 test().catch(e => {console.error(e); process.exitCode = 1;});

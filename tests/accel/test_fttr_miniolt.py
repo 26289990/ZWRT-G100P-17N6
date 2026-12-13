@@ -1,0 +1,687 @@
+"""Offline regression checks for ZX279201 MiniOLT (765/766), libctsgw, and scripts."""
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parents[2]
+PATCHES = ROOT / 'target/linux/zte/patches-7.3'
+MINIOLT = ROOT / 'package/zte/zte-miniolt'
+PON_TOOLS = ROOT / 'package/zte/zte-pon-tools'
+PON_ONUS = ROOT / 'target/linux/zte/image/pon-onus.mk'
+
+
+def extract_func(src, signature_prefix):
+    idx = src.index(signature_prefix)
+    start = src.rindex('\n', 0, idx) + 1 if '\n' in src[:idx] else 0
+    end = src.index('\n}', idx) + 2
+    return src[start:end] + '\n'
+
+
+def apply_matching_patches(root, wanted_files):
+    wanted = {f.encode() for f in wanted_files}
+    for patch in sorted(PATCHES.glob('*.patch')):
+        chunks = []
+        for diff in re.split(rb'(?m)(?=^--- (?:a/|/dev/null))', patch.read_bytes()):
+            m = re.match(rb'--- [^\n]+\n\+\+\+ b/([^\s\t\r\n]+)', diff)
+            if m and m.group(1) in wanted:
+                chunks.append(diff)
+        if chunks:
+            subprocess.run(['patch', '-F', '0', '-f', '-s', '-p1'],
+                           input=b''.join(chunks), cwd=root, check=True,
+                           timeout=30)
+
+
+class MiniOltTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def cc(self, sources, out_name, extra_args=(), libs=()):
+        out = self.root / out_name
+        cmd = [os.environ.get('CC', 'cc'), '-std=gnu11', '-O2', '-Wall',
+               '-Wextra', '-Werror', *extra_args, *map(str, sources),
+               '-o', str(out), *libs]
+        subprocess.run(cmd, cwd=self.root, check=True, timeout=30)
+        return out
+
+    def test_765_allowlist_and_laser_safety(self):
+        (self.root / 'drivers/mfd').mkdir(parents=True)
+        apply_matching_patches(self.root, ['drivers/mfd/zx279201.c'])
+        src = (self.root / 'drivers/mfd/zx279201.c').read_text()
+
+        # Verify laser safety & lifecycle invariants in 765 source
+        self.assertIn('ZX201_REG_MINIOLT_TX_DIS', src)
+        self.assertIn('ZX201_REG_GPON_DTX_TX_CFG', src)
+        self.assertIn('ZX201_GPON_DTX_PONDIS_SOFT', src)
+        self.assertIn('ZX201_REG_GPON_OPT_CTRL_CFG', src)
+        self.assertIn('static bool zx201_laser_allowed;', src)
+        self.assertIn('DEVICE_ATTR(fttr_ctrl, 0600', src)
+        self.assertIn('devm_add_action_or_reset(&spi->dev, zx201_miniolt_cleanup', src)
+
+        probe_fn = extract_func(src, 'static int zx201_probe(')
+        self.assertIn('zx201_assert_laser_off_locked(regmap)', probe_fn)
+        cleanup_fn = extract_func(src, 'static void zx201_miniolt_cleanup(')
+        self.assertIn('zx201_assert_laser_off_locked(map)', cleanup_fn)
+        cfg_fn = extract_func(src, 'static int zx201_configure_pon_locked(')
+        self.assertIn('zx201_assert_laser_off_locked(map)', cfg_fn)
+        dis_fn = extract_func(src, 'static void zx201_disable_pon_locked(')
+        self.assertIn('zx201_assert_laser_off_locked(map)', dis_fn)
+
+        store_fn = extract_func(src, 'static ssize_t fttr_ctrl_store(')
+        self.assertNotIn('devm_', store_fn)
+        self.assertGreaterEqual(store_fn.count('zx201_assert_laser_off_locked(map)'), 4)
+        self.assertIn('regmap_clear_bits(map, ZX201_REG_GPON_DTX_TX_CFG', store_fn)
+        self.assertIn('zx201_laser_allowed = true;', store_fn)
+
+        ioctl_fn = extract_func(src, 'static long zx201_miniolt_ioctl(')
+        self.assertIn('reg == ZX201_REG_GPON_DTX_TX_CFG && !zx201_laser_allowed', ioctl_fn)
+        self.assertIn('wval |= ZX201_GPON_DTX_PONDIS_SOFT;', ioctl_fn)
+
+        status_fn = extract_func(src, 'static ssize_t fttr_status_show(')
+        self.assertIn('unsigned int tx_dis_reg = ZX201_MINIOLT_TX_DIS_BIT;', status_fn)
+        self.assertIn('unsigned int dtx_tx_cfg = ZX201_GPON_DTX_PONDIS_SOFT;', status_fn)
+        self.assertIn('dtx_tx_cfg=0x%08x opt_ctrl_cfg=0x%08x laser_allowed=%u', status_fn)
+        ctrl_show_fn = extract_func(src, 'static ssize_t fttr_ctrl_show(')
+        self.assertIn('unsigned int tx_dis_reg = ZX201_MINIOLT_TX_DIS_BIT;', ctrl_show_fn)
+        self.assertIn('unsigned int dtx_tx_cfg = ZX201_GPON_DTX_PONDIS_SOFT;', ctrl_show_fn)
+
+        # Compile and execute real zx201_miniolt_reg_allowed() + zx201_assert_laser_off_locked()
+        allow_fn = extract_func(src, 'static bool zx201_miniolt_reg_allowed(')
+        assert_off_fn = extract_func(src, 'static int zx201_assert_laser_off_locked(')
+        harness = self.root / 'test_765.c'
+        harness.write_text('''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+typedef uint32_t u32;
+#define BIT(n) (1U << (n))
+#define ZX201_ID_REG 0x4cU
+#define ZX201_INNERPORT_MAC 0x090000U
+#define ZX201_RJ45_MAC 0x0a0000U
+#define ZX201_REG_MINIOLT_STATUS 0x000000U
+#define ZX201_REG_PON_IRQ_MASK 0x000003U
+#define ZX201_REG_PON_IRQ_STA 0x000004U
+#define ZX201_REG_OLT_LED0 0x000007U
+#define ZX201_REG_OLT_LED1 0x000008U
+#define ZX201_REG_OPTICAL_STATE 0x00000aU
+#define ZX201_REG_MINIOLT_TX_DIS 0x004400U
+#define ZX201_MINIOLT_TX_DIS_BIT BIT(0)
+#define ZX201_REG_GPON_OPT_CTRL_CFG 0x030065U
+#define ZX201_REG_GPON_DTX_TX_CFG 0x030400U
+#define ZX201_GPON_DTX_PONDIS_SOFT BIT(0)
+#define ZX201_INNERPORT_XMAC0_ERR 0x0b0035U
+#define ZX201_INNERPORT_XMAC1_ERR 0x0b0036U
+
+struct regmap {
+    unsigned int saw_legacy;
+    unsigned int saw_gpon;
+    int fail_legacy;
+    int fail_gpon;
+};
+static bool zx201_laser_allowed = true;
+static int zx201_miniolt_lock;
+#define lockdep_assert_held(l) ((void)(l))
+
+static int regmap_set_bits(struct regmap *map, unsigned int reg, unsigned int bits)
+{
+    if (reg == ZX201_REG_MINIOLT_TX_DIS) {
+        map->saw_legacy |= bits;
+        return map->fail_legacy;
+    }
+    if (reg == ZX201_REG_GPON_DTX_TX_CFG) {
+        map->saw_gpon |= bits;
+        return map->fail_gpon;
+    }
+    return -1;
+}
+''' + allow_fn + assert_off_fn + '''
+int main(void)
+{
+    /* RO allowed */
+    assert(zx201_miniolt_reg_allowed(0x000000U, false));
+    assert(zx201_miniolt_reg_allowed(0x000005U, false)); /* init_sta */
+    assert(zx201_miniolt_reg_allowed(0x00000aU, false));
+    assert(zx201_miniolt_reg_allowed(0x004400U, false)); /* TXDisable RO */
+    assert(zx201_miniolt_reg_allowed(0x0b0036U, false));
+    assert(zx201_miniolt_reg_allowed(0x09081cU, false));
+    assert(zx201_miniolt_reg_allowed(0x0a09a0U, false));
+    /* RW allowed (0x030400 bit 0 masked in ioctl when !zx201_laser_allowed) */
+    assert(zx201_miniolt_reg_allowed(0x000003U, true));
+    assert(zx201_miniolt_reg_allowed(0x000004U, true));
+    assert(zx201_miniolt_reg_allowed(0x000007U, true));
+    assert(zx201_miniolt_reg_allowed(0x000008U, true));
+    assert(zx201_miniolt_reg_allowed(0x030000U, true));
+    assert(zx201_miniolt_reg_allowed(0x030065U, true));
+    assert(zx201_miniolt_reg_allowed(0x030400U, true));
+    assert(zx201_miniolt_reg_allowed(0x04032eU, true));
+    assert(zx201_miniolt_reg_allowed(0x050000U, true));
+    /* Strictly DENIED writes (legacy TXDisable, GPIO, PON/CPU/RJ45 SerDes, XMAC ctrl) */
+    assert(!zx201_miniolt_reg_allowed(0x060100U, true));
+    assert(!zx201_miniolt_reg_allowed(0x000005U, true));
+    assert(!zx201_miniolt_reg_allowed(0x004400U, true));
+    assert(!zx201_miniolt_reg_allowed(0x000038U, false));
+    assert(!zx201_miniolt_reg_allowed(0x000038U, true));
+    assert(!zx201_miniolt_reg_allowed(0x00003cU, true));
+    assert(!zx201_miniolt_reg_allowed(0x070000U, true));
+    assert(!zx201_miniolt_reg_allowed(0x080000U, true));
+    assert(!zx201_miniolt_reg_allowed(0x090000U, true));
+    assert(!zx201_miniolt_reg_allowed(0x0a0000U, true));
+    assert(!zx201_miniolt_reg_allowed(0x0b0036U, true));
+
+    /* Fail-safe dual-register assertion even when legacy write fails */
+    struct regmap m1 = { 0 };
+    zx201_laser_allowed = true;
+    assert(zx201_assert_laser_off_locked(&m1) == 0);
+    assert(!zx201_laser_allowed);
+    assert(m1.saw_legacy == ZX201_MINIOLT_TX_DIS_BIT);
+    assert(m1.saw_gpon == ZX201_GPON_DTX_PONDIS_SOFT);
+
+    struct regmap m2 = { .fail_legacy = -5, .fail_gpon = 0 };
+    zx201_laser_allowed = true;
+    assert(zx201_assert_laser_off_locked(&m2) == -5);
+    assert(!zx201_laser_allowed);
+    assert(m2.saw_legacy == ZX201_MINIOLT_TX_DIS_BIT);
+    assert(m2.saw_gpon == ZX201_GPON_DTX_PONDIS_SOFT);
+    return 0;
+}
+''')
+        exe = self.cc([harness], 'test_765')
+        subprocess.run([exe], check=True, timeout=10)
+
+    def test_766_fttr_mac_table_and_invariants(self):
+        (self.root / 'drivers/net/ethernet/zte').mkdir(parents=True)
+        files = [
+            'drivers/net/ethernet/zte/zx279133.h',
+            'drivers/net/ethernet/zte/zx279133-main.c',
+            'drivers/net/ethernet/zte/zx279133-netdev.c',
+            'drivers/net/ethernet/zte/zx279133-idm.c',
+        ]
+        apply_matching_patches(self.root, files)
+        main_c = (self.root / files[1]).read_text()
+        netdev_c = (self.root / files[2]).read_text()
+        idm_c = (self.root / files[3]).read_text()
+
+        # Structural invariants locked in Phase 1 gatekeeper review (#33/#36)
+        self.assertIn('DEVICE_ATTR(companion_miniolt_enable, 0600', main_c)
+        self.assertIn('DEVICE_ATTR(fttr_gem_list, 0600', netdev_c)
+        self.assertIn('DEVICE_ATTR(fttr_mac_table, 0400', netdev_c)
+        self.assertIn('devm_add_action_or_reset(dev, zx279133_companion_miniolt_cleanup', main_c)
+
+        set_en = extract_func(netdev_c, 'int zx279133_companion_miniolt_set_enabled(')
+        self.assertIn('register_netdevice(', set_en)
+        self.assertIn('unregister_netdevice(', set_en)
+        self.assertNotIn('register_netdev(', set_en)
+        self.assertNotIn('unregister_netdev(', set_en)
+        self.assertNotIn('devm_', set_en)
+
+        xmit_common = extract_func(netdev_c, 'static netdev_tx_t zx279133_start_xmit_common(')
+        self.assertLess(xmit_common.index('return NETDEV_TX_BUSY;'),
+                        xmit_common.index('ZX279133_ZX201_FTTR_TPID'))
+        self.assertIn('0x08070000U', xmit_common)
+        self.assertIn('0x08000000U', xmit_common)
+        self.assertIn('0x08010000U', xmit_common)
+        self.assertIn('!is_fttr_tx', xmit_common)
+
+        pause_fn = extract_func(netdev_c, 'static bool zx279133_shared_tx_pause(')
+        resume_fn = extract_func(netdev_c, 'static void zx279133_shared_tx_resume(')
+        reclaim_fn = extract_func(idm_c, 'unsigned int zx279133_idm_tx_reclaim_queue_locked(')
+        self.assertIn('eth->fttr_ndev', pause_fn)
+        self.assertIn('eth->fttr_ndev', resume_fn)
+        self.assertIn('eth->fttr_ndev', reclaim_fn)
+
+        fast_tun = extract_func(idm_c, 'static bool zx279133_idm_rx_try_tun(')
+        self.assertLess(fast_tun.index('rcu_access_pointer(eth->fttr_ndev)'),
+                        fast_tun.index('ZX279133_ZX201_UNI_PORT'))
+
+        self.assertIn('zx279133_fttr_learn_sa(eth,\n\t\t\t\t\t\t\t\t       skb->data + ETH_ALEN,', idm_c)
+        self.assertNotIn('eth_hdr(skb)', idm_c[idm_c.index('ZX279133_ZX201_FTTR_TPID'):
+                                                idm_c.index('ZX279133_ZX201_FTTR_TPID') + 1800])
+
+        # Compile and unit-test real learn_sa / lookup_mac / gem_in_list C logic
+        learn_fn = extract_func(netdev_c, 'void zx279133_fttr_learn_sa(')
+        lookup_fn = extract_func(netdev_c, 'static u16 zx279133_fttr_lookup_mac(')
+        gem_in_fn = extract_func(netdev_c, 'static bool zx279133_fttr_gem_in_list(')
+
+        harness = self.root / 'test_766.c'
+        harness.write_text('''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+#define ETH_ALEN 6
+#define HZ 100UL
+#define ZX279133_FTTR_MAC_BUCKETS 4096U
+#define ZX279133_FTTR_MAC_PROBE_MAX 16U
+#define ZX279133_FTTR_MAC_AGE_SECS 300U
+#define ZX279133_FTTR_MAX_GEMS 100U
+#define ZX279133_FTTR_GEM_MIN 1U
+#define ZX279133_FTTR_GEM_MAX 4095U
+#define unlikely(x) (x)
+#define spin_lock_bh(l) ((void)(l))
+#define spin_unlock_bh(l) ((void)(l))
+#define time_after(a, b) ((long)((b) - (a)) < 0)
+#define time_before(a, b) time_after(b, a)
+
+static unsigned long jiffies = 1000UL;
+static bool force_collision = false;
+
+static bool is_valid_ether_addr(const u8 *m)
+{
+    if (m[0] & 1) return false;
+    return (m[0] | m[1] | m[2] | m[3] | m[4] | m[5]) != 0;
+}
+static bool ether_addr_equal(const u8 *a, const u8 *b)
+{
+    return memcmp(a, b, ETH_ALEN) == 0;
+}
+static void ether_addr_copy(u8 *d, const u8 *s) { memcpy(d, s, ETH_ALEN); }
+
+struct zx279133_fttr_mac_entry {
+    u8 mac[ETH_ALEN];
+    u16 gem_id;
+    unsigned long last_seen;
+    bool valid;
+};
+struct zx279133_fttr_gems {
+    u16 count;
+    u16 gems[ZX279133_FTTR_MAX_GEMS];
+};
+struct zx279133_eth {
+    int fttr_mac_lock;
+    struct zx279133_fttr_mac_entry *fttr_mac_tbl;
+};
+
+static u32 zx279133_fttr_mac_hash(const u8 *mac)
+{
+    if (force_collision)
+        return 42U;
+    return ((u32)mac[4] << 4 | mac[5]) & (ZX279133_FTTR_MAC_BUCKETS - 1U);
+}
+''' + learn_fn + lookup_fn + gem_in_fn + '''
+int main(void)
+{
+    struct zx279133_eth eth = { 0 };
+    eth.fttr_mac_tbl = calloc(ZX279133_FTTR_MAC_BUCKETS, sizeof(*eth.fttr_mac_tbl));
+    assert(eth.fttr_mac_tbl);
+
+    u8 mac_a[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x01 };
+    u8 mac_b[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x02 };
+    u8 zero_m[6] = { 0 };
+    u8 mcast_m[6] = { 0x01, 0x00, 0x5e, 0x00, 0x00, 0x01 };
+
+    /* Reject invalid MACs and out-of-range GEM IDs */
+    zx279133_fttr_learn_sa(&eth, zero_m, 1024);
+    zx279133_fttr_learn_sa(&eth, mcast_m, 1024);
+    zx279133_fttr_learn_sa(&eth, mac_a, 0);
+    zx279133_fttr_learn_sa(&eth, mac_a, 4096);
+    assert(zx279133_fttr_lookup_mac(&eth, mac_a) == 0);
+
+    /* Basic learn, lookup, and GEM move update */
+    zx279133_fttr_learn_sa(&eth, mac_a, 1024);
+    zx279133_fttr_learn_sa(&eth, mac_b, 1025);
+    assert(zx279133_fttr_lookup_mac(&eth, mac_a) == 1024);
+    assert(zx279133_fttr_lookup_mac(&eth, mac_b) == 1025);
+    zx279133_fttr_learn_sa(&eth, mac_a, 1026);
+    assert(zx279133_fttr_lookup_mac(&eth, mac_a) == 1026);
+
+    /* 300s aging expiration */
+    jiffies += (ZX279133_FTTR_MAC_AGE_SECS * HZ) + 1UL;
+    assert(zx279133_fttr_lookup_mac(&eth, mac_a) == 0);
+    assert(zx279133_fttr_lookup_mac(&eth, mac_b) == 0);
+
+    /* Forced 16-slot collision + oldest eviction test */
+    force_collision = true;
+    for (unsigned i = 0; i < ZX279133_FTTR_MAC_PROBE_MAX; i++) {
+        u8 m[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0x00, (u8)(i + 1) };
+        jiffies += 10UL;
+        zx279133_fttr_learn_sa(&eth, m, (u16)(2000 + i));
+    }
+    /* Refresh entry #0 so entry #1 becomes the oldest */
+    u8 m0[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0x00, 1 };
+    u8 m1[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0x00, 2 };
+    u8 m17[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0x00, 17 };
+    jiffies += 10UL;
+    zx279133_fttr_learn_sa(&eth, m0, 2000);
+    jiffies += 10UL;
+    zx279133_fttr_learn_sa(&eth, m17, 2017);
+    assert(zx279133_fttr_lookup_mac(&eth, m0) == 2000);
+    assert(zx279133_fttr_lookup_mac(&eth, m1) == 0);    /* oldest evicted */
+    assert(zx279133_fttr_lookup_mac(&eth, m17) == 2017);
+
+    /* Active GEM list & anti-reflection simulation */
+    struct zx279133_fttr_gems gems = { .count = 3, .gems = { 1024, 1025, 1026 } };
+    assert(zx279133_fttr_gem_in_list(&gems, 1025));
+    assert(!zx279133_fttr_gem_in_list(&gems, 1099));
+    u16 src_gem = 1025, flooded = 0;
+    for (u16 i = 0; i < gems.count; i++) {
+        if (gems.gems[i] != src_gem) {
+            assert(gems.gems[i] == 1024 || gems.gems[i] == 1026);
+            flooded++;
+        }
+    }
+    assert(flooded == 2);
+
+    free(eth.fttr_mac_tbl);
+    return 0;
+}
+''')
+        exe = self.cc([harness], 'test_766')
+        subprocess.run([exe], check=True, timeout=10)
+
+    def test_libctsgw_events_and_sn_redaction(self):
+        harness = self.root / 'test_libctsgw.c'
+        harness.write_text('''
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+void ctsgw_test_set_paths(const char *gem_list_path, const char *state_dir,
+                          const char *state_tmp_path, const char *state_path);
+int ctSgwAppPostMsg(int event, void *in, int in_len, void *out, int *out_len);
+
+static void read_file_str(const char *path, char *buf, size_t sz)
+{
+    FILE *fp = fopen(path, "r");
+    assert(fp);
+    size_t n = fread(buf, 1, sz - 1, fp);
+    buf[n] = '\\0';
+    fclose(fp);
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 5);
+    ctsgw_test_set_paths(argv[1], argv[2], argv[3], argv[4]);
+
+    uint32_t out_val = 0;
+    int out_len = sizeof(out_val);
+    assert(ctSgwAppPostMsg(7, "", 0, &out_val, &out_len) == 0);
+    assert(out_val == 0x30U && out_len == 4);
+
+    char buf[512];
+    read_file_str(argv[4], buf, sizeof(buf));
+    assert(strstr(buf, "\\"active\\":true") && strstr(buf, "\\"onu_online\\":0"));
+
+    out_val = 99U;
+    out_len = sizeof(out_val);
+    assert(ctSgwAppPostMsg(8, "", 0, &out_val, &out_len) == 0);
+    assert(out_val == 0U && out_len == 4);
+
+    /*
+     * Event 3 (oltMacGetBasicStatsFromDB): exact OEM stack layout where 2-byte
+     * uint16_t out_len sits immediately below out_buf[0..11] ([r11-22] vs [r11-20]).
+     * Must set out_buf[0]=0 (DetectRogueOnu), out_buf[1]=1 (Dnoptenable),
+     * zero out_buf[2..11], and never overwrite adjacent bytes via 4-byte store.
+     */
+    struct ev3_frame {
+        uint16_t pad_align;
+        uint16_t out_len;
+        uint8_t out_buf[12];
+        uint32_t canary;
+    } ev3;
+    _Static_assert(offsetof(struct ev3_frame, out_len) == 2, "2-byte aligned out_len");
+    _Static_assert(offsetof(struct ev3_frame, out_buf) == 4, "adjacent out_buf");
+    _Static_assert(offsetof(struct ev3_frame, canary) == 16, "adjacent canary");
+    memset(&ev3, 0xaa, sizeof(ev3));
+    ev3.out_len = 12U;
+    ev3.canary = 0xdeadbeefU;
+    assert(ctSgwAppPostMsg(3, NULL, 0, ev3.out_buf, (int *)(void *)&ev3.out_len) == 0);
+    assert(ev3.out_len == 12U);
+    assert(ev3.out_buf[0] == 0U);
+    assert(ev3.out_buf[1] == 1U);
+    for (int i = 2; i < 12; i++)
+        assert(ev3.out_buf[i] == 0U);
+    assert(ev3.canary == 0xdeadbeefU);
+
+    /* Event 3 truncated capacity (cap=1, cap=0) and NULL safety */
+    memset(&ev3, 0xaa, sizeof(ev3));
+    ev3.out_len = 1U;
+    ev3.canary = 0x12345678U;
+    assert(ctSgwAppPostMsg(3, NULL, 0, ev3.out_buf, (int *)(void *)&ev3.out_len) == 0);
+    assert(ev3.out_len == 1U && ev3.out_buf[0] == 0U && ev3.out_buf[1] == 0xaaU);
+    assert(ev3.canary == 0x12345678U);
+
+    memset(&ev3, 0xaa, sizeof(ev3));
+    ev3.out_len = 0U;
+    assert(ctSgwAppPostMsg(3, NULL, 0, ev3.out_buf, (int *)(void *)&ev3.out_len) == 0);
+    assert(ev3.out_len == 0U && ev3.out_buf[0] == 0xaaU);
+    assert(ctSgwAppPostMsg(3, NULL, 0, NULL, NULL) == 0);
+
+    /* Event 1: full 0x4b4 layout with 5 entries (3 valid unique GEMs across 2 ONUs + dup + invalid) */
+    uint8_t msg[0x4b4];
+    memset(msg, 0, sizeof(msg));
+    uint32_t count = 5;
+    uint32_t gems[5] = { 1024, 1025, 1024, 0, 1026 };
+    memcpy(msg, &count, 4);
+    memcpy(msg + 4, gems, sizeof(gems));
+    /* Two distinct fake SNs (must NEVER leak into state.json or gem_list) */
+    memcpy(msg + 404 + 0 * 8, "ZTEG1111", 8);
+    memcpy(msg + 404 + 1 * 8, "ZTEG1111", 8);
+    memcpy(msg + 404 + 2 * 8, "ZTEG1111", 8);
+    memcpy(msg + 404 + 3 * 8, "ZTEG2222", 8);
+    memcpy(msg + 404 + 4 * 8, "ZTEG2222", 8);
+
+    assert(ctSgwAppPostMsg(1, msg, (int)sizeof(msg), NULL, NULL) == 0);
+    read_file_str(argv[1], buf, sizeof(buf));
+    assert(strcmp(buf, "1024 1025 1026\\n") == 0);
+    assert(!strstr(buf, "ZTEG"));
+
+    read_file_str(argv[4], buf, sizeof(buf));
+    assert(strcmp(buf, "{\\"active\\":true,\\"onu_online\\":2,\\"onu_total\\":2,\\"gem_count\\":3}\\n") == 0);
+    assert(!strstr(buf, "ZTEG"));
+
+    /* Event 1 with count=0 clears gem list */
+    memset(msg, 0, sizeof(msg));
+    assert(ctSgwAppPostMsg(1, msg, (int)sizeof(msg), NULL, NULL) == 0);
+    read_file_str(argv[1], buf, sizeof(buf));
+    assert(strcmp(buf, "\\n") == 0);
+    read_file_str(argv[4], buf, sizeof(buf));
+    assert(strstr(buf, "\\"onu_online\\":0") && strstr(buf, "\\"gem_count\\":0"));
+
+    /* Oversized count & malformed/NULL inputs must not crash */
+    uint32_t bad_count = 999999U;
+    memcpy(msg, &bad_count, 4);
+    assert(ctSgwAppPostMsg(1, msg, 12, NULL, NULL) == 0);
+    assert(ctSgwAppPostMsg(1, NULL, 0, NULL, NULL) == 0);
+    assert(ctSgwAppPostMsg(2, NULL, 0, NULL, NULL) == 0);
+    assert(ctSgwAppPostMsg(18, NULL, 0, NULL, NULL) == 0);
+    return 0;
+}
+''')
+        exe = self.cc([MINIOLT / 'src/libctsgw.c', harness], 'test_libctsgw',
+                      extra_args=['-DTEST_HOST'])
+        gem_file = self.root / 'fttr_gem_list'
+        state_dir = self.root / 'run'
+        subprocess.run([exe, gem_file, state_dir,
+                        state_dir / 'state.json.tmp',
+                        state_dir / 'state.json'], check=True, timeout=10)
+
+    def test_ux3326s_fttr_spi_status_merge(self):
+        harness = self.root / 'test_fttr_merge.c'
+        harness.write_text('''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "zte_pon_shm.h"
+#include "ux3326s_fttr.h"
+
+static void put(const char *p, const char *s)
+{
+    FILE *fp = fopen(p, "w");
+    assert(fp && fputs(s, fp) >= 0 && !fclose(fp));
+}
+
+int main(void)
+{
+    struct zte_fttr_status st = { 0 };
+    char json[2048];
+    assert(mkdir("spi4.2", 0700) == 0);
+    assert(mkdir("spi4.2/of_node", 0700) == 0);
+    put("spi4.2/of_node/compatible", "zte,zx279201");
+    put("spi4.2/miniolt_serdes", "enabled=1 pll_locked=1 rx_los=0 cdr_locked=1\\n");
+    put("spi4.2/miniolt_gpon", "urxr_init_done=1 udbr_init_done=1\\n");
+    put("spi4.2/fttr_status",
+        "ready=1 chip_id=0x201d0000 uid=000000000000000000000000\\n"
+        "miniolt_status=0x00000000 init_sta=0x00000007 serdes_rst=0x00000000 optical_state=0x00000002\\n"
+        "pon_abs=0 bob_reset_n=1 tx_disable=1 fttr_ctrl_en=1 pon_configured=1 compat_active=1\\n"
+        "pon_serdes_mode=0x00200101 serdes_pll=0x00000003 serdes_rxlos=0x00000000\\n"
+        "die_temp_efuse=0x00000000 die_temp_raw=0x00000000\\n"
+        "dtx_tx_cfg=0x00000007 opt_ctrl_cfg=0x00000000 laser_allowed=0\\n");
+
+    assert(zte_fttr_read_spi(".", &st.zx201));
+    assert(st.zx201.present && st.zx201.ready && st.zx201.tx_disable);
+    assert(st.zx201.chip_id == 0x201d0000U);
+    assert(st.zx201.fttr_ctrl_en && !st.zx201.pon_abs && st.zx201.bob_reset_n);
+    assert((st.zx201.flags & (ZTE_FTTR_READY_VALID | ZTE_FTTR_TX_VALID |
+                              ZTE_FTTR_SERDES_VALID | ZTE_FTTR_GPON_VALID)) ==
+           (ZTE_FTTR_READY_VALID | ZTE_FTTR_TX_VALID |
+            ZTE_FTTR_SERDES_VALID | ZTE_FTTR_GPON_VALID));
+    st.present = true;
+    assert(zte_fttr_format_json(&st, json, sizeof(json)) > 0);
+    assert(strstr(json, "\\"tx_disable\\":true"));
+    assert(strstr(json, "\\"fttr_ctrl_en\\":true"));
+    assert(strstr(json, "\\"chip_id\\":\\"0x201d0000\\""));
+    return 0;
+}
+''')
+        exe = self.cc([PON_TOOLS / 'src/ux3326s_fttr.c', harness],
+                      'test_fttr_merge',
+                      extra_args=[f'-I{PON_TOOLS / "src"}'], libs=['-lm'])
+        subprocess.run([exe], cwd=self.root, check=True, timeout=10)
+
+    def test_scripts_trap_laser_off_and_import_oem(self):
+        for name in ('run-miniolt.sh', 'zte-miniolt.init', 'zte-miniolt-ctl'):
+            script_path = MINIOLT / 'files' / name
+            subprocess.run(['sh', '-n', script_path], check=True)
+            txt = script_path.read_text()
+            # No printf writes into sysfs (BusyBox printf + procd libsetlbf.so bug)
+            self.assertNotRegex(txt, r'printf\b[^\n]*>\s*[^\n]*(fttr_ctrl|fttr_gem_list|companion_miniolt_enable)')
+
+        init_txt = (MINIOLT / 'files/zte-miniolt.init').read_text()
+        self.assertNotIn('procd_set_param stdout 1', init_txt)
+        self.assertNotIn('procd_set_param stderr 1', init_txt)
+
+        run_txt = (MINIOLT / 'files/run-miniolt.sh').read_text()
+        self.assertIn('unset LD_PRELOAD', run_txt)
+        self.assertIn('env -u LD_PRELOAD "$OEM_LOADER"', run_txt)
+        ctl_txt = (MINIOLT / 'files/zte-miniolt-ctl').read_text()
+        self.assertIn('unset LD_PRELOAD', ctl_txt)
+
+        # Sandbox run-miniolt.sh: missing OEM binary must STILL enforce tx_disable=1 via trap
+        # AND clear any inherited 64-bit LD_PRELOAD before invoking child commands.
+        spi_dev = self.root / 'spi/spi1.0'
+        spi_dev.mkdir(parents=True)
+        fttr_ctrl = spi_dev / 'fttr_ctrl'
+        fttr_ctrl.write_text('tx_disable=0\n')
+        net_fttr = self.root / 'net/fttr0'
+        net_fttr.mkdir(parents=True)
+        gem_list = net_fttr / 'fttr_gem_list'
+        gem_list.write_text('1024 1025\n')
+
+        fake_bin = self.root / 'fake_bin'
+        fake_bin.mkdir()
+        seen_preload = self.root / 'seen_ld_preload'
+        fake_logger = fake_bin / 'logger'
+        fake_logger.write_text(f'#!/bin/sh\nprintf "%s\\n" "${{LD_PRELOAD:-UNSET}}" > "{seen_preload}"\n')
+        fake_logger.chmod(0o755)
+
+        env = dict(
+            os.environ,
+            PATH=f'{fake_bin}:{os.environ.get("PATH", "/usr/bin:/bin")}',
+            LD_PRELOAD='/nonexistent/64bit/libsetlbf.so',
+            ZTE_MINIOLT_SPI_ROOT=str(self.root / 'spi'),
+            ZTE_MINIOLT_NET_ROOT=str(self.root / 'net'),
+            ZTE_MINIOLT_OEM_DIR=str(self.root / 'empty-oem'),
+            ZTE_MINIOLT_WORKDIR=str(self.root / 'run'),
+            ZTE_MINIOLT_OSSTMP=str(self.root / 'osstmp'),
+        )
+        res = subprocess.run(['sh', MINIOLT / 'files/run-miniolt.sh'],
+                             env=env, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(fttr_ctrl.read_text().strip(), 'tx_disable=1')
+        self.assertEqual(gem_list.read_text().strip(), '')
+        self.assertEqual(seen_preload.read_text().strip(), 'UNSET')
+
+        # Build a BusyBox-like PATH containing hexdump and NO od to verify import-oem
+        no_od_bin = self.root / 'no_od_bin'
+        no_od_bin.mkdir()
+        for tool in ('hexdump', 'tr', 'sed', 'mkdir', 'chmod', 'cp', 'grep', 'readlink', 'cat'):
+            found = subprocess.run(['sh', '-c', f'command -v {tool}'],
+                                   capture_output=True, text=True)
+            if found.returncode == 0 and found.stdout.strip():
+                os.symlink(found.stdout.strip(), no_od_bin / tool)
+
+        # Test import-oem with synthetic valid ELF32 ARM hard-float vs soft-float & truncated
+        def make_arm_elf(flags):
+            hdr = bytearray(64)
+            hdr[0:6] = b'\x7fELF\x01\x01'
+            struct.pack_into('<H', hdr, 18, 40)        # EM_ARM
+            struct.pack_into('<I', hdr, 36, flags)
+            return bytes(hdr)
+
+        oem_src = self.root / 'oem_src'
+        (oem_src / 'lib').mkdir(parents=True)
+        for rel in ('xpondrvARM32.bin', 'lib/ld-linux-armhf.so.3',
+                    'lib/libc.so.6', 'lib/libm.so.6'):
+            (oem_src / rel).write_bytes(make_arm_elf(0x05000400))
+
+        oem_dst = self.root / 'etc-miniolt'
+        sysup = self.root / 'sysupgrade.conf'
+        ctl_env = dict(os.environ,
+                       PATH=str(no_od_bin),
+                       ZTE_MINIOLT_OEM_DIR=str(oem_dst),
+                       ZTE_MINIOLT_SYSUPGRADE_CONF=str(sysup))
+        self.assertFalse((no_od_bin / 'od').exists())
+        subprocess.run(['/bin/sh', MINIOLT / 'files/zte-miniolt-ctl', 'import-oem',
+                        str(oem_src)], env=ctl_env, check=True, timeout=10)
+        # Idempotent second run must not duplicate /etc/sysupgrade.conf line
+        subprocess.run(['/bin/sh', MINIOLT / 'files/zte-miniolt-ctl', 'import-oem',
+                        str(oem_src)], env=ctl_env, check=True, timeout=10)
+        self.assertEqual(sysup.read_text().splitlines(), [str(oem_dst)])
+        self.assertEqual(os.stat(oem_dst / 'xpondrvARM32.bin').st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(oem_dst / 'lib/ld-linux-armhf.so.3').st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(oem_dst / 'lib/libc.so.6').st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(oem_dst / 'lib/libm.so.6').st_mode & 0o777, 0o600)
+
+        # Truncated file (<40B) must be rejected without od
+        (oem_src / 'xpondrvARM32.bin').write_bytes(b'\x7fELF\x01\x01\x00\x00')
+        trunc = subprocess.run(['/bin/sh', MINIOLT / 'files/zte-miniolt-ctl',
+                                'import-oem', str(oem_src)], env=ctl_env,
+                               capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(trunc.returncode, 0)
+
+        # Soft-float ARM ELF (0x05000200) must be rejected without od
+        (oem_src / 'xpondrvARM32.bin').write_bytes(make_arm_elf(0x05000200))
+        bad = subprocess.run(['/bin/sh', MINIOLT / 'files/zte-miniolt-ctl',
+                              'import-oem', str(oem_src)], env=ctl_env,
+                             capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_pon_onus_mk_symmetric_sp_packages(self):
+        txt = PON_ONUS.read_text()
+        s_block = txt.split('define Device/zte_g100s-17n3\n', 1)[1].split('endef\n', 1)[0]
+        p_block = txt.split('define Device/zte_g100p-17n3-256m\n', 1)[1].split('endef\n', 1)[0]
+        for pkg in ('kmod-zte-zx279201', 'zte-miniolt', 'luci-app-zte-roam'):
+            self.assertIn(pkg, s_block)
+            self.assertIn(pkg, p_block)
+
+
+if __name__ == '__main__':
+    unittest.main()

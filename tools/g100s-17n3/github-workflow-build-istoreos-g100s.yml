@@ -7,9 +7,9 @@ on:
         description: Version baked into the APK feed URL (no tag will be created)
         type: choice
         required: true
-        default: v1.3.0
+        default: v1.4.0
         options:
-          - v1.3.0
+          - v1.4.0
       publish_kmods:
         description: Reserved for compatibility. This build accepts false only.
         type: boolean
@@ -39,8 +39,8 @@ jobs:
       - name: Validate build-only request
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" == v1.3.0 && "$PUBLISH_KMODS" == false ]] || {
-            echo "::error::Only v1.3.0 builds with publish_kmods=false are supported."
+          [[ "$RELEASE_TAG" == v1.4.0 && "$PUBLISH_KMODS" == false ]] || {
+            echo "::error::Only v1.4.0 builds with publish_kmods=false are supported."
             exit 1
           }
 
@@ -87,6 +87,7 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
           tools/g100s-17n3/prepare-cpufreq.sh
+          tools/g100s-17n3/prepare-luci-wireless.sh
           go_root=$(go env GOROOT)
           test -x "$go_root/bin/go"
           printf 'CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT="%s"\n' "$go_root" > "$RUNNER_TEMP/go.config"
@@ -96,7 +97,8 @@ jobs:
           for option in SIGNED_PACKAGES SIGNATURE_CHECK USE_APK TARGET_MULTI_PROFILE \
                         TARGET_ROOTFS_INITRAMFS TARGET_ROOTFS_INITRAMFS_SEPARATE \
                         TARGET_INITRAMFS_COMPRESSION_XZ PACKAGE_kmod-zte-zx279201 \
-                        PACKAGE_kmod-npu-tun PACKAGE_kmod-mt7996e \
+                        PACKAGE_kmod-npu-tun PACKAGE_kmod-mt7996e PACKAGE_wpad-openssl PACKAGE_usteer \
+                        PACKAGE_zte-miniolt PACKAGE_luci-app-zte-roam \
                         TARGET_DEVICE_zte_zx279133_DEVICE_zte_g100s-17n3 \
                         TARGET_DEVICE_zte_zx279133_DEVICE_zte_g100p-17n3-256m; do
             grep -Fxq "CONFIG_$option=y" .config || { echo "::error::Missing CONFIG_$option"; exit 1; }
@@ -117,8 +119,15 @@ jobs:
           python3 -B -m unittest discover -s tests/accel -v
           python3 -B tests/wifi7/mlo.py --build-uci
           python3 -B tests/wifi7/mru.py
+          python3 -B tests/wifi7/mac80211.py
+          python3 -B tests/wifi7/roam_guards.py
+          python3 -B tests/wifi7/roam_ubus.py
+          python3 -B tests/wifi7/roam_usteer_policy.py
+          python3 -B tests/wifi7/roam_uci_safety.py
           python3 -B tests/pon/verify.py
+          node tests/pon/pages.cjs
           node tests/wifi7/ui.js
+          node tests/wifi7/roam_ui.js
           node tests/accel/test_view.js
           node tests/accel/pon_runtime.js
 
@@ -169,7 +178,7 @@ jobs:
       - name: Upload verified firmware and migration tools
         uses: actions/upload-artifact@v4
         with:
-          name: istoreos-g100-dual-v1.3.0
+          name: istoreos-g100-dual-v1.4.0
           path: ${{ runner.temp }}/g100-out/release/
           if-no-files-found: error
           compression-level: 0
@@ -178,7 +187,7 @@ jobs:
       - name: Upload the signed kernel repository
         uses: actions/upload-artifact@v4
         with:
-          name: istoreos-g100-kmods-v1.3.0
+          name: istoreos-g100-kmods-v1.4.0
           path: ${{ runner.temp }}/g100-out/kmods/
           if-no-files-found: error
           compression-level: 0

@@ -39,6 +39,20 @@
 #define ZTE_ZX201_SPI_LINKS    0x20U
 #define ZTE_ZX201_LAN1_INDEX   1U
 
+/* Reuse the zeroed v4 pad_fttr. Old producers did not measure ONU counts.
+ * SPI SerDes and GPON initialization do not imply TX or registration. */
+#define ZTE_FTTR_COUNTS_VALID  0x0001U
+#define ZTE_FTTR_TX_VALID      0x0002U
+#define ZTE_FTTR_SERDES_VALID  0x0004U
+#define ZTE_FTTR_ENABLED       0x0008U
+#define ZTE_FTTR_PLL_LOCKED    0x0010U
+#define ZTE_FTTR_RX_LOS        0x0020U
+#define ZTE_FTTR_CDR_LOCKED    0x0040U
+#define ZTE_FTTR_GPON_VALID    0x0080U
+#define ZTE_FTTR_URXR_DONE     0x0100U
+#define ZTE_FTTR_UDBR_DONE     0x0200U
+#define ZTE_FTTR_READY_VALID   0x0400U
+
 struct zte_pon_shm_port {
 	char     name[8];
 	char     cap[12];
@@ -236,7 +250,7 @@ struct zte_pon_shm {
 	int32_t  fttr_tx_dbm_x100;
 	int32_t  fttr_rx_dbm_x100;
 	uint8_t  fttr_raw_ddm[10];
-	uint16_t pad_fttr;
+	uint16_t fttr_flags;
 	char     fttr_mode[24];
 	char     fttr_phase[24];
 	char     fttr_bosa_chip[16];

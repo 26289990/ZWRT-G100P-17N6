@@ -7,6 +7,7 @@
  */
 
 #include "utils/includes.h"
+#include <stdint.h>
 #include "utils/common.h"
 #include "utils/eloop.h"
 #include "utils/wpabuf.h"
@@ -40,20 +41,45 @@ struct ubus_banned_client {
 	u8 addr[ETH_ALEN];
 };
 
+/* A new connection may reuse the address of the previous context. */
+static uintptr_t reconnect_generation;
+
 static void ubus_reconnect_timeout(void *eloop_data, void *user_ctx)
 {
-	if (ubus_reconnect(ctx, NULL)) {
-		eloop_register_timeout(1, 0, ubus_reconnect_timeout, ctx, NULL);
+	struct ubus_context *current = eloop_data;
+	int ret;
+
+	if (!ctx || current != ctx || (uintptr_t) user_ctx != reconnect_generation)
+		return;
+
+	ret = ubus_reconnect(current, NULL);
+	if (current != ctx || (uintptr_t) user_ctx != reconnect_generation)
+		return;
+
+	if (ret) {
+		eloop_register_timeout(1, 0, ubus_reconnect_timeout, current, user_ctx);
 		return;
 	}
 
-	ubus_add_uloop(ctx);
+	reconnect_generation++;
+	ubus_add_uloop(current);
 }
 
-static void hostapd_ubus_connection_lost(struct ubus_context *ctx)
+static void hostapd_ubus_cancel_reconnect(void)
 {
-	uloop_fd_delete(&ctx->sock);
-	eloop_register_timeout(1, 0, ubus_reconnect_timeout, ctx, NULL);
+	eloop_cancel_timeout(ubus_reconnect_timeout, ctx, (void *) reconnect_generation);
+	reconnect_generation++;
+}
+
+static void hostapd_ubus_connection_lost(struct ubus_context *lost)
+{
+	if (!ctx || lost != ctx)
+		return;
+
+	hostapd_ubus_cancel_reconnect();
+	uloop_fd_delete(&lost->sock);
+	eloop_register_timeout(1, 0, ubus_reconnect_timeout, lost,
+			       (void *) reconnect_generation);
 }
 
 static bool hostapd_ubus_init(void)
@@ -79,6 +105,8 @@ static void hostapd_ubus_ref_inc(void)
 
 static void hostapd_ubus_ref_dec(void)
 {
+	struct ubus_context *old;
+
 	ctx_ref--;
 	if (!ctx)
 		return;
@@ -86,9 +114,11 @@ static void hostapd_ubus_ref_dec(void)
 	if (ctx_ref)
 		return;
 
-	uloop_fd_delete(&ctx->sock);
-	ubus_free(ctx);
+	hostapd_ubus_cancel_reconnect();
+	old = ctx;
 	ctx = NULL;
+	uloop_fd_delete(&old->sock);
+	ubus_free(old);
 }
 
 void hostapd_ubus_add_iface(struct hostapd_iface *iface)
@@ -276,6 +306,10 @@ hostapd_bss_get_clients(struct ubus_context *ctx, struct ubus_object *obj,
 			blobmsg_add_u8(&b, sta_flags[i].name,
 				       !!(sta->flags & sta_flags[i].flag));
 
+#ifdef CONFIG_IEEE80211BE
+		if (hapd->conf->mld_ap)
+			blobmsg_add_u8(&b, "mld_sta", !!ap_sta_is_mld(hapd, sta));
+#endif
 #ifdef CONFIG_MBO
 		blobmsg_add_u8(&b, "mbo", !!(sta->cell_capa));
 #endif
@@ -372,7 +406,14 @@ hostapd_bss_get_status(struct ubus_context *ctx, struct ubus_object *obj,
 	blob_buf_init(&b, 0);
 	blobmsg_add_string(&b, "driver", hapd->driver->name);
 	blobmsg_add_string(&b, "status", hostapd_state_text(hapd->iface->state));
-	blobmsg_printf(&b, "bssid", MACSTR, MAC2STR(hapd->conf->bssid));
+#ifdef CONFIG_IEEE80211BE
+	if (hapd->conf->mld_ap) {
+		blobmsg_add_string(&b, "ifname", hapd->conf->iface);
+		blobmsg_add_u32(&b, "mld_link_id", hapd->mld_link_id);
+		blobmsg_printf(&b, "bssid", MACSTR, MAC2STR(hapd->own_addr));
+	} else
+#endif
+		blobmsg_printf(&b, "bssid", MACSTR, MAC2STR(hapd->conf->bssid));
 
 	memset(ssid, 0, SSID_MAX_LEN + 1);
 	memcpy(ssid, hapd->conf->ssid.ssid, ssid_len);
@@ -1200,8 +1241,13 @@ hostapd_rrm_beacon_req(struct ubus_context *ctx, struct ubus_object *obj,
 	    !tb[BEACON_REQ_OP_CLASS] || !tb[BEACON_REQ_CHANNEL])
 		return UBUS_STATUS_INVALID_ARGUMENT;
 
-	if (tb[BEACON_REQ_SSID])
-		buf_len += blobmsg_data_len(tb[BEACON_REQ_SSID]) + 2 - 1;
+	if (tb[BEACON_REQ_SSID]) {
+		size_t ssid_len = blobmsg_data_len(tb[BEACON_REQ_SSID]);
+
+		if (!ssid_len || ssid_len - 1 > SSID_MAX_LEN)
+			return UBUS_STATUS_INVALID_ARGUMENT;
+		buf_len += ssid_len - 1 + 2;
+	}
 
 	mode = blobmsg_get_u32(tb[BEACON_REQ_MODE]);
 	if (hwaddr_aton(blobmsg_data(tb[BEACON_REQ_ADDR]), addr))
@@ -1216,6 +1262,36 @@ hostapd_rrm_beacon_req(struct ubus_context *ctx, struct ubus_object *obj,
 
 	if (reporting_detail >= 0 && reporting_detail < 3)
 		buf_len += 3;
+
+	if (tb[BEACON_REQ_CHANNEL_REPORTS]) {
+		struct blob_attr *ch_cur;
+		int ch_rem;
+
+		blobmsg_for_each_attr(cur, tb[BEACON_REQ_CHANNEL_REPORTS], rem) {
+			int elem_len = 0;
+
+			if (blobmsg_type(cur) != BLOBMSG_TYPE_ARRAY)
+				return UBUS_STATUS_INVALID_ARGUMENT;
+
+			blobmsg_for_each_attr(ch_cur, cur, ch_rem) {
+				if (blobmsg_type(ch_cur) != BLOBMSG_TYPE_INT32 ||
+				    blobmsg_get_u32(ch_cur) > 255)
+					return UBUS_STATUS_INVALID_ARGUMENT;
+				elem_len++;
+			}
+
+			/* AP Channel Report subelement (ID 51): op_class + >=1 channel, len <= 255 */
+			if (elem_len < 2 || elem_len > 255)
+				return UBUS_STATUS_INVALID_ARGUMENT;
+			/* Measurement Request IE payload is 3 + wpabuf_len(req) <= 255 */
+			if (buf_len + 2 + elem_len > 252)
+				return UBUS_STATUS_INVALID_ARGUMENT;
+			buf_len += 2 + elem_len;
+		}
+	}
+
+	if (buf_len > 252)
+		return UBUS_STATUS_INVALID_ARGUMENT;
 
 	req = wpabuf_alloc(buf_len);
 	if (!req)
@@ -1234,7 +1310,7 @@ hostapd_rrm_beacon_req(struct ubus_context *ctx, struct ubus_object *obj,
 	wpabuf_put_le16(req, blobmsg_get_u32(tb[BEACON_REQ_DURATION]));
 
 	/* 7: mode */
-	wpabuf_put_u8(req, blobmsg_get_u32(tb[BEACON_REQ_MODE]));
+	wpabuf_put_u8(req, mode);
 
 	/* 8-13: BSSID */
 	wpabuf_put_data(req, bssid, ETH_ALEN);
@@ -1251,6 +1327,23 @@ hostapd_rrm_beacon_req(struct ubus_context *ctx, struct ubus_object *obj,
 		wpabuf_put_u8(req, 2);
 		wpabuf_put_u8(req, 1);
 		wpabuf_put_u8(req, reporting_detail);
+	}
+
+	if (tb[BEACON_REQ_CHANNEL_REPORTS]) {
+		struct blob_attr *ch_cur;
+		int ch_rem;
+
+		blobmsg_for_each_attr(cur, tb[BEACON_REQ_CHANNEL_REPORTS], rem) {
+			int elem_len = 0;
+
+			blobmsg_for_each_attr(ch_cur, cur, ch_rem)
+				elem_len++;
+
+			wpabuf_put_u8(req, 51);
+			wpabuf_put_u8(req, elem_len);
+			blobmsg_for_each_attr(ch_cur, cur, ch_rem)
+				wpabuf_put_u8(req, blobmsg_get_u32(ch_cur));
+		}
 	}
 
 	ret = hostapd_send_beacon_req(hapd, addr, 0, req);
@@ -1501,9 +1594,9 @@ hostapd_bss_transition_request(struct ubus_context *ctx, struct ubus_object *obj
 	u32 dialog_token = 1;
 	bool abridged;
 	bool da_imminent;
-	u8 mbo_reason;
-	u8 cell_pref;
-	u8 reassoc_delay;
+	u8 mbo_reason = 0;
+	u8 cell_pref = 0;
+	u8 reassoc_delay = 0;
 
 	blobmsg_parse(bss_tr_policy, __BSS_TR_DISASSOC_MAX, tb, blob_data(msg), blob_len(msg));
 
@@ -1776,10 +1869,18 @@ void hostapd_ubus_add_bss(struct hostapd_data *hapd)
 		return;
 #endif
 
-	if (!hostapd_ubus_init())
+	if (obj->name || !hostapd_ubus_init())
 		return;
 
-	if (asprintf(&name, "hostapd.%s", hapd->conf->iface) < 0)
+	/* Keep the legacy name for link 0 regardless of registration order. */
+#ifdef CONFIG_IEEE80211BE
+	if (hapd->conf->mld_ap && hapd->mld_link_id > 0)
+		ret = asprintf(&name, "hostapd.%s.link%u", hapd->conf->iface,
+			       (unsigned int) hapd->mld_link_id);
+	else
+#endif
+		ret = asprintf(&name, "hostapd.%s", hapd->conf->iface);
+	if (ret < 0)
 		return;
 
 	avl_init(&hapd->ubus.banned, avl_compare_macaddr, false, NULL);
@@ -1794,6 +1895,13 @@ void hostapd_ubus_add_bss(struct hostapd_data *hapd)
 		obj->n_methods = bss_object_type.n_methods;
 	}
 	ret = ubus_add_object(ctx, obj);
+	if (ret) {
+		wpa_printf(MSG_ERROR, "ubus: failed to register %s: %d", name, ret);
+		obj->name = NULL;
+		obj->id = 0;
+		free(name);
+		return;
+	}
 	hostapd_ubus_ref_inc();
 }
 
@@ -1807,16 +1915,15 @@ void hostapd_ubus_free_bss(struct hostapd_data *hapd)
 		return;
 #endif
 
-	if (!ctx)
+	/* A registered object owns one reference even if reconnect lost its ID. */
+	if (!name)
 		return;
-
-	if (obj->id) {
+	if (ctx && obj->id)
 		ubus_remove_object(ctx, obj);
-		hostapd_ubus_ref_dec();
-	}
-
-	free(name);
+	obj->id = 0;
 	obj->name = NULL;
+	free(name);
+	hostapd_ubus_ref_dec();
 }
 
 static void

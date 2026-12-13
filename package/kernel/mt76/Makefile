@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mt76
-PKG_RELEASE:=$(if $(CONFIG_TARGET_zte_zx279133),4,3)
+PKG_RELEASE:=$(if $(CONFIG_TARGET_zte_zx279133),16,3)
 
 PKG_LICENSE:=BSD-3-Clause-Clear
 PKG_LICENSE_FILES:=
@@ -336,7 +336,7 @@ define KernelPackage/mt7996e
   MODPARAMS.mt7996e:=$(if $(filter y,$(CONFIG_TARGET_zte_zx279133_DEVICE_zte_g100s-17n3) \
 	$(CONFIG_TARGET_zte_zx279133_DEVICE_zte_g100p-17n3-256m) \
 	$(CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g100s-17n3) \
-	$(CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g100p-17n3-256m)),zte_woe_en=1)
+	$(CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g100p-17n3-256m)),zte_woe_en=1 zte_mld5_direct=1 zte_mld5_all=1 zte_mld5_mlo=1 zte_mld2=1)
 endef
 
 define KernelPackage/mt7990-firmware
@@ -515,6 +515,9 @@ ifdef CONFIG_PACKAGE_kmod-mt7921e
 endif
 ifdef CONFIG_PACKAGE_kmod-mt7996e
   PKG_MAKE_FLAGS += CONFIG_MT7996E=m
+  ifdef CONFIG_TARGET_zte_zx279133
+    NOSTDINC_FLAGS += -DG100_MLD_WOE_DIRECT
+  endif
   ifdef CONFIG_TARGET_airoha_an7581
     PKG_MAKE_FLAGS += CONFIG_MT76_NPU=y
     PKG_MAKE_FLAGS += CONFIG_MT7996_NPU=y
