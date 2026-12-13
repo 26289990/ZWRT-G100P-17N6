@@ -285,7 +285,7 @@ class ReleaseTests(unittest.TestCase):
             ("luci-app-zte-pon", "4.0.0-r5"),
             ("luci-app-zte-sqm", "2.1.0-r7"),
             ("luci-app-zte-roam", "1.0.0-r3"),
-            ("sqm-npu-policy", "1-r26"),
+            ("sqm-npu-policy", "26"),
             ("zte-pon-tools", "1.0.0-r10"),
             ("zte-iptv-msd", "1.0.0-r4"),
         ):

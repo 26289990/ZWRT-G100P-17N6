@@ -255,7 +255,7 @@ def manifest(path):
                           ("zte-pon-tools", 10), ("luci-app-zte-pon", 5),
                           ("luci-app-zte-sqm", 7), ("luci-app-zte-roam", 3),
                           ("sqm-npu-policy", 26), ("zte-iptv-msd", 4)):
-        suffix = re.search(r"-r(\d+)$", packages[name])
+        suffix = re.search(r"(?:^|-r)(\d+)$", packages[name])
         require(suffix and int(suffix[1]) >= minimum, f"Stale package {name}: {packages[name]}")
     return packages
 
