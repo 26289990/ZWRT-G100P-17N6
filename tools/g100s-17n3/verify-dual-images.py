@@ -44,6 +44,7 @@ WORLD_FILES = (
     "usr/share/rpcd/acl.d/luci-app-zte-pon.json",
     "usr/share/rpcd/acl.d/luci-app-zte-sqm.json",
     "usr/share/rpcd/acl.d/luci-app-zte-roam.json",
+    "usr/share/rpcd/acl.d/luci-app-zte-iptv.json",
     "usr/share/quickstart/cards.d/zte-apps.json",
 )
 WORLD_DIR_PREFIXES = ("usr/share/", "www/", "etc/hotplug.d/", "lib/preinit/")
@@ -244,7 +245,7 @@ def manifest(path):
     for name in ("kernel", COMPANION, "kmod-mt7996e", "kmod-zte-npu", "kmod-zte-npu-pon",
                  "kmod-mac80211", "wpad-openssl", "usteer", "zte-core", "zte-miniolt",
                  "kmod-npu-tun", "luci-app-zte-pon", "luci-app-zte-sqm", "luci-app-zte-roam",
-                 "sqm-npu-policy", "zte-pon-tools"):
+                 "luci-app-zte-iptv", "zte-iptv-omcproxy", "sqm-npu-policy", "zte-pon-tools"):
         require(name in packages, f"Missing package {name}")
     require(re.fullmatch(r"[0-9.]+~[0-9a-f]{32}-r[0-9]+", packages["kernel"]),
             "Bad kernel ABI version in manifest")
@@ -253,7 +254,8 @@ def manifest(path):
                           ("kmod-mt7996e", 16), ("kmod-mac80211", 10), ("wpad-openssl", 9),
                           ("usteer", 4), ("zte-core", 13), ("zte-miniolt", 3),
                           ("zte-pon-tools", 10), ("luci-app-zte-pon", 5),
-                          ("luci-app-zte-sqm", 7), ("luci-app-zte-roam", 3),
+                          ("luci-app-zte-sqm", 8), ("luci-app-zte-roam", 3),
+                          ("luci-app-zte-iptv", 10), ("zte-iptv-omcproxy", 3),
                           ("sqm-npu-policy", 26), ("zte-iptv-msd", 4)):
         suffix = re.search(r"(?:^|-r)(\d+)$", packages[name])
         require(suffix and int(suffix[1]) >= minimum, f"Stale package {name}: {packages[name]}")
@@ -310,6 +312,9 @@ def check_ui_helpers(listing, read):
             "Missing or invalid official app icon sprite.webp")
     require(b'"by_name"' in read("www/luci-static/resources/zte-app-icons/apps.json"),
             "Missing or invalid official app icon apps.json")
+    preload_stub = read("www/luci-static/resources/preload/zte_home_apps.js")
+    require(b"baseclass.extend" in preload_stub and len(preload_stub) <= 128,
+            "Missing or oversized preload/zte_home_apps.js compatibility stub")
     oaf_db = read("usr/share/sqm-npu/oaf.db")
     require(oaf_db.startswith(b"ZOAF") and len(oaf_db) >= 8000, "Missing or truncated ZOAF v2 oaf.db")
 

@@ -22,8 +22,11 @@ const iconSpritePath = path.join(pkgRoot, 'htdocs/luci-static/resources/zte-app-
 const aclPath = path.join(pkgRoot, 'root/usr/share/rpcd/acl.d/luci-app-zte-sqm.json');
 const menuPath = path.join(pkgRoot, 'root/usr/share/luci/menu.d/luci-app-zte-sqm.json');
 
-// 1. Single-entry & legacy cleanup invariants
-assert.equal(fs.existsSync(oldPreloadPath), false, 'old preload/zte_home_apps.js must be removed');
+// 1. Single-entry & legacy compatibility-stub invariants
+assert.equal(fs.existsSync(oldPreloadPath), true, '64-byte preload/zte_home_apps.js no-op compatibility stub must exist to prevent cached-tab 404s');
+const preloadStub = fs.readFileSync(oldPreloadPath, 'utf8');
+assert.ok(Buffer.byteLength(preloadStub, 'utf8') <= 128, 'preload stub must stay tiny no-op');
+assert.equal(/exec|fetch|poll|document|window|mount/.test(preloadStub), false, 'preload stub must perform zero side effects');
 assert.equal(fs.existsSync(oldOverviewPath), false, 'old view/status/include/35_sqm_clients.js must stay removed');
 assert.equal(fs.existsSync(oldBadManifestPath), false, 'dotted plugin.zte-apps.json must not exist (invalid_filename)');
 assert.match(path.basename(manifestPath), /^[a-z][a-z0-9-]*\.json$/, 'manifest filename stem must have no dots');

@@ -191,6 +191,7 @@ class ReleaseTests(unittest.TestCase):
         files["www/luci-static/resources/view/status/apps.js"] = b"zte-app-icons"
         files["www/luci-static/resources/zte-app-icons/sprite.webp"] = b"RIFF0000WEBP"
         files["www/luci-static/resources/zte-app-icons/apps.json"] = b'{"by_name":{}}'
+        files["www/luci-static/resources/preload/zte_home_apps.js"] = b"'use strict';return baseclass.extend({});"
         files["usr/share/sqm-npu/oaf.db"] = b"ZOAF" + b"\x00" * 8192
         check = VERIFY["check_ui_helpers"]
         check(listing, files.__getitem__)
@@ -283,8 +284,10 @@ class ReleaseTests(unittest.TestCase):
             ("zte-miniolt", "1.0.0-r3"),
             ("kmod-npu-tun", "7.3.8-r8"),
             ("luci-app-zte-pon", "4.0.0-r5"),
-            ("luci-app-zte-sqm", "2.1.0-r7"),
+            ("luci-app-zte-sqm", "2.1.0-r8"),
             ("luci-app-zte-roam", "1.0.0-r3"),
+            ("luci-app-zte-iptv", "2.0.0-r10"),
+            ("zte-iptv-omcproxy", "1.0.0-r3"),
             ("sqm-npu-policy", "26"),
             ("zte-pon-tools", "1.0.0-r10"),
             ("zte-iptv-msd", "1.0.0-r4"),
