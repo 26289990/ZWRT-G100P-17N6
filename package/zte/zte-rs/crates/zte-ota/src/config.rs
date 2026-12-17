@@ -23,7 +23,11 @@ pub const GITHUB_RAW_PAGES_PREFIX: &str =
 pub const GITHUB_JSDELIVR_PAGES_PREFIX: &str =
     "https://cdn.jsdelivr.net/gh/Heroicus/ZWRT-G100S-17N3@gh-pages/";
 pub const DEFAULT_MIRROR_PREFIX: &str = "https://gh-proxy.com/";
-pub const BUILTIN_MIRROR_PREFIXES: &[&str] = &["https://gh-proxy.com/", "https://ghfast.top/"];
+pub const BUILTIN_MIRROR_PREFIXES: &[&str] = &[
+    "https://gh-proxy.com/",
+    "https://v6.gh-proxy.com/",
+    "https://hk.gh-proxy.com/",
+];
 pub const DEFAULT_CHECK_INTERVAL_HOURS: u32 = 4;
 pub const MIN_CHECK_INTERVAL_HOURS: u32 = 1;
 pub const MAX_CHECK_INTERVAL_HOURS: u32 = 168;
@@ -591,6 +595,8 @@ mod tests {
             vec![
                 CandidateUrl::new("proxy", format!("https://ghfast.top/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{gh_release}")),
+                CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{gh_release}")),
+                CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{gh_release}")),
                 CandidateUrl::new("direct", gh_release),
             ]
         );
@@ -608,6 +614,8 @@ mod tests {
                 CandidateUrl::new("direct", gh_manifest),
                 CandidateUrl::new("proxy", format!("https://ghfast.top/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{raw_manifest}")),
             ]
         );
         // proxy mode also translates GitHub Pages to raw.githubusercontent.com with failover
@@ -617,6 +625,8 @@ mod tests {
             vec![
                 CandidateUrl::new("proxy", format!("https://ghfast.top/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("direct", gh_manifest),
             ]
         );
@@ -628,6 +638,8 @@ mod tests {
                 CandidateUrl::new("direct", raw_manifest),
                 CandidateUrl::new("proxy", format!("https://ghfast.top/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{raw_manifest}")),
             ]
         );
         // Already-prefixed mirror URL is never double-prefixed
@@ -708,7 +720,7 @@ mod tests {
         let gh_release =
             "https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.2/fw.bin";
 
-        // Default config uses gh-proxy.com and 4h interval; auto mode deduplicates gh-proxy.com
+        // Default config uses gh-proxy.com and 4h interval; auto mode deduplicates gh-proxy.com and omits dead ghfast.top
         let def = OtaConfig::default();
         assert_eq!(def.mirror_prefix, "https://gh-proxy.com/");
         assert_eq!(def.check_interval_hours, 4);
@@ -719,20 +731,24 @@ mod tests {
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", jsdelivr_manifest),
                 CandidateUrl::new("direct", raw_manifest),
-                CandidateUrl::new("proxy", format!("https://ghfast.top/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{raw_manifest}")),
             ]
         );
-        // Artifact downloads never use cdn.jsdelivr.net
+        // Artifact downloads never use cdn.jsdelivr.net or dead ghfast.top
         let art_auto = def.artifact_candidates(gh_release, None);
         assert_eq!(
             art_auto,
             vec![
                 CandidateUrl::new("direct", gh_release),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{gh_release}")),
-                CandidateUrl::new("proxy", format!("https://ghfast.top/{gh_release}")),
+                CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{gh_release}")),
+                CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{gh_release}")),
             ]
         );
-        assert!(art_auto.iter().all(|c| !c.url.contains("cdn.jsdelivr.net")));
+        assert!(art_auto
+            .iter()
+            .all(|c| !c.url.contains("cdn.jsdelivr.net") && !c.url.contains("ghfast.top")));
 
         // Custom user mirror_prefix takes priority before builtin mirrors in both auto and proxy modes
         let custom_cfg = OtaConfig {
@@ -747,7 +763,8 @@ mod tests {
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", jsdelivr_manifest),
                 CandidateUrl::new("direct", raw_manifest),
-                CandidateUrl::new("proxy", format!("https://ghfast.top/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("direct", DEFAULT_MANIFEST_URL),
             ]
         );
@@ -757,7 +774,8 @@ mod tests {
             vec![
                 CandidateUrl::new("proxy", format!("https://mirror.example.cn/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{gh_release}")),
-                CandidateUrl::new("proxy", format!("https://ghfast.top/{gh_release}")),
+                CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{gh_release}")),
+                CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{gh_release}")),
                 CandidateUrl::new("direct", gh_release),
             ]
         );

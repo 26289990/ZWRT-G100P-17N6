@@ -48,6 +48,22 @@ pub trait OtaOps {
         ctx: &mut DownloadProgressContext<'_>,
     ) -> Result<(), String>;
 
+    fn download_file_slow(
+        &self,
+        url: &str,
+        dest_path: &Path,
+        ctx: &mut DownloadProgressContext<'_>,
+    ) -> Result<(), String> {
+        self.download_file(url, dest_path, ctx)
+    }
+
+    fn rank_download_candidates(
+        &self,
+        candidates: &[crate::config::CandidateUrl],
+    ) -> Vec<crate::config::CandidateUrl> {
+        candidates.to_vec()
+    }
+
     fn run_sysupgrade_test(&self, image_path: &Path, keep_config: bool) -> Result<(), String>;
 
     fn spawn_sysupgrade_flash(&self, image_path: &Path, keep_config: bool) -> Result<(), String>;
@@ -79,6 +95,23 @@ impl OtaOps for LinuxOtaOps {
 
     fn download_file(&self, url: &str, dest: &Path, ctx: &mut DownloadProgressContext<'_>) -> Result<(), String> {
         transport::download(url, dest, ctx)
+    }
+
+    fn download_file_slow(&self, url: &str, dest: &Path, ctx: &mut DownloadProgressContext<'_>) -> Result<(), String> {
+        transport::download_with_speed(
+            url,
+            dest,
+            ctx,
+            transport::SLOW_SPEED_LIMIT_BPS,
+            transport::SLOW_SPEED_TIME_SEC,
+        )
+    }
+
+    fn rank_download_candidates(
+        &self,
+        candidates: &[crate::config::CandidateUrl],
+    ) -> Vec<crate::config::CandidateUrl> {
+        transport::rank_candidates_by_probe(candidates, transport::probe_mirror_speed)
     }
 
     fn run_sysupgrade_test(&self, image_path: &Path, keep_config: bool) -> Result<(), String> {
@@ -841,9 +874,13 @@ fn execute_download_and_verify(
     let part_path = resolve_sysroot(sysroot, FIRMWARE_PART_PATH);
     let ready_path = resolve_sysroot(sysroot, FIRMWARE_READY_PATH);
 
-    let candidates = config.artifact_candidates(&target.download_url, source_override);
+    let mut candidates = config.artifact_candidates(&target.download_url, source_override);
     if candidates.is_empty() {
         return Err("No candidate download sources available.".to_string());
+    }
+    let effective_mode = source_override.unwrap_or(&config.mirror_mode);
+    if effective_mode == "auto" && candidates.len() > 1 {
+        candidates = ops.rank_download_candidates(&candidates);
     }
 
     let mut state = OtaState {
@@ -875,39 +912,56 @@ fn execute_download_and_verify(
 
     let mut downloaded = false;
     let mut dl_errors: Vec<String> = Vec::new();
-    for cand in &candidates {
-        if let Err(e) = validate_url(&cand.url, ops.allow_http()) {
-            dl_errors.push(format!("{}: {e}", cand.source));
-            continue;
+    // Pass 1 (fast fail-over: 64 KB/s / 10s), then Pass 2 (slow-network survival: 1 KB/s / 15s)
+    // ONLY if all candidates failed in Pass 1 and the user did not cancel.
+    for slow_pass in [false, true] {
+        if downloaded {
+            break;
         }
-        state.active_source = Some(cand.source.clone());
-        state.active_url = Some(cand.url.clone());
-        state.bytes_done = 0;
-        state.percent = 0;
-        state.speed_bps = 0;
-        state.eta_sec = None;
-        state.updated_at = ops.now_sec();
-        let _ = state.save(sysroot);
-
-        let mut ctx = DownloadProgressContext {
-            sysroot,
-            state: &mut state,
-            expected_bytes: target.size,
-        };
-        match ops.download_file(&cand.url, &part_path, &mut ctx) {
-            Ok(()) => {
-                downloaded = true;
-                break;
-            }
-            Err(e) => {
-                // If user cancelled mid-download, respect Idle state and stop trying mirrors.
-                if transaction::cancelled(sysroot) {
-                    cancel_state(sysroot, ops.now_sec())?;
-                    let _ = fs::remove_file(&part_path);
-                    return Err("Download cancelled.".to_string());
+        for cand in &candidates {
+            if let Err(e) = validate_url(&cand.url, ops.allow_http()) {
+                if !slow_pass {
+                    dl_errors.push(format!("{}: {e}", cand.source));
                 }
-                let _ = fs::remove_file(&part_path);
-                dl_errors.push(format!("{}: {e}", cand.source));
+                continue;
+            }
+            let _ = fs::remove_file(&part_path);
+            state.active_source = Some(cand.source.clone());
+            state.active_url = Some(cand.url.clone());
+            state.bytes_done = 0;
+            state.percent = 0;
+            state.speed_bps = 0;
+            state.eta_sec = None;
+            state.updated_at = ops.now_sec();
+            let _ = state.save(sysroot);
+
+            let mut ctx = DownloadProgressContext {
+                sysroot,
+                state: &mut state,
+                expected_bytes: target.size,
+            };
+            let attempt = if slow_pass {
+                ops.download_file_slow(&cand.url, &part_path, &mut ctx)
+            } else {
+                ops.download_file(&cand.url, &part_path, &mut ctx)
+            };
+            match attempt {
+                Ok(()) => {
+                    downloaded = true;
+                    break;
+                }
+                Err(e) => {
+                    // If user cancelled mid-download, respect Idle state and stop trying mirrors.
+                    if transaction::cancelled(sysroot) {
+                        cancel_state(sysroot, ops.now_sec())?;
+                        let _ = fs::remove_file(&part_path);
+                        return Err("Download cancelled.".to_string());
+                    }
+                    let _ = fs::remove_file(&part_path);
+                    if !slow_pass {
+                        dl_errors.push(format!("{}: {e}", cand.source));
+                    }
+                }
             }
         }
     }
@@ -1497,13 +1551,13 @@ mod tests {
         let fw_sha = sha256_hex(&fw_bytes);
         let direct_manifest = crate::config::DEFAULT_MANIFEST_URL.to_string();
         let proxy_manifest = format!(
-            "https://ghfast.top/{}",
+            "https://gh-proxy.com/{}",
             crate::config::proxy_target_url(&direct_manifest)
         );
         let direct_fw =
             "https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v2.0.1/zwrt-sysupgrade.bin"
                 .to_string();
-        let proxy_fw = format!("https://ghfast.top/{direct_fw}");
+        let proxy_fw = format!("https://gh-proxy.com/{direct_fw}");
 
         // Direct manifest fails -> auto mode transparently falls back to China mirror proxy!
         ops.manifests
