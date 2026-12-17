@@ -112,6 +112,18 @@ def verify():
         assert sym_cap["symmetric_10g"] is True and "10gepon_sym" in sym_cap["supported_modes"]
         print("PASS: PON mode selection from synthetic device trees and symmetric_10g UCI override")
 
+        init_src = (TOOLS / "files/zte-pond.init").read_text()
+        assert 'ip link set dev "$dev" up' in init_src and "logger -t zte-pond -p daemon.warn" in init_src
+        start_body = init_src.split("start_service() {", 1)[1].split("\n}\n", 1)[0]
+        reload_body = init_src.split("reload_service() {", 1)[1].split("\n}\n", 1)[0]
+        for label, body in (("start_service", start_body), ("reload_service", reload_body)):
+            apply_pos = body.find("/usr/sbin/zte-ponctl apply")
+            up_pos = body.find('bring_pon_netdev_up "$pon_dev"')
+            assert apply_pos != -1 and up_pos != -1 and up_pos > apply_pos, (
+                f"{label} must bring pon netdev UP after zte-ponctl apply"
+            )
+        print("PASS: zte-pond.init brings pon netdev UP after zte-ponctl apply in start_service and reload_service")
+
 
 if __name__ == "__main__":
     verify()

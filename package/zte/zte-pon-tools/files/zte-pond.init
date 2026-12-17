@@ -19,6 +19,15 @@ find_pon_netdev() {
 	return 1
 }
 
+bring_pon_netdev_up() {
+	local dev="$1"
+	local err
+	[ -d "/sys/class/net/$dev" ] || return 0
+	if ! err="$(ip link set dev "$dev" up 2>&1)"; then
+		logger -t zte-pond -p daemon.warn "ip link set dev $dev up failed: ${err:-unknown error}"
+	fi
+}
+
 has_pon_hardware() {
 	[ -d /sys/firmware/devicetree/base/soc/ethernet@19000000/pon ] || \
 	[ -d /sys/firmware/devicetree/base/soc/nppt@19000000/pon ] || \
@@ -112,9 +121,6 @@ start_service() {
 	fi
 
 	[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" != zte,g100p-17n6 ] || n6=1
-	if [ "$n6" = 0 ] && [ -d "/sys/class/net/$pon_dev" ]; then
-		ip link set dev "$pon_dev" up >/dev/null 2>&1 || true
-	fi
 	auto_cal="$(uci -q get pon.main.auto_calibrate || echo 1)"
 	if [ "${ZTE_PON_ALREADY_APPLIED:-0}" != 1 ] && [ "$auto_cal" = "1" ] &&
 	   { [ "$n6" = 1 ] || { [ -x /usr/sbin/zte-pon-calibrate ] && [ ! -s "$CALIB_STATE" ]; }; }; then
@@ -127,13 +133,11 @@ start_service() {
 			fi
 		fi
 	fi
-	if [ "$n6" = 1 ] && [ -d "/sys/class/net/$pon_dev" ]; then
-		ip link set dev "$pon_dev" up >/dev/null 2>&1 || true
-	fi
 
 	if [ "${ZTE_PON_ALREADY_APPLIED:-0}" != 1 ] && [ -x /usr/sbin/zte-ponctl ]; then
 		/usr/sbin/zte-ponctl apply >/dev/null 2>&1 || true
 	fi
+	bring_pon_netdev_up "$pon_dev"
 
 	mkdir -p /var/run
 	procd_open_instance
@@ -160,6 +164,7 @@ reload_service() {
 	if [ -x /usr/sbin/zte-ponctl ]; then
 		/usr/sbin/zte-ponctl apply >/dev/null 2>&1 || true
 	fi
+	bring_pon_netdev_up "$pon_dev"
 	if pgrep -f '/usr/sbin/zte-pond' >/dev/null 2>&1; then
 		procd_send_signal zte-pond '*' HUP 2>/dev/null || restart
 	else
