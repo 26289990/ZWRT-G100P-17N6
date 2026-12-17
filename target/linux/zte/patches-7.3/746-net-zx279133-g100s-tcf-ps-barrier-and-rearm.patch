@@ -1636,14 +1636,13 @@ index e3908b241..db629cbb2 100644
  #include <linux/clk.h>
  #include <linux/dma-mapping.h>
  #include <linux/interrupt.h>
-@@ -21,6 +22,7 @@
+@@ -21,5 +22,6 @@
  #include "zx279133-stats.h"
  #include "zx279133-lan.h"
  #include "zx279133-wifi.h"
 +#include "zx279133-tcf-queue.h"
  #include "zx279133-usb.h"
  #include "zx279133-qos.h"
- #include "zx279133-seddr.h"
 @@ -1382,6 +1384,8 @@ struct zx279133_eth {
  	u64 tx_sw_csum_packets;
  	atomic64_t rx_irq_count;

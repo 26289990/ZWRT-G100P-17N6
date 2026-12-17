@@ -448,7 +448,16 @@ pub fn format_status_json(inp: &StatusInputs<'_>) -> String {
     j.kv_str("tx_enabled", if info.tx_enabled != 0 { "1" } else { "0" });
     j.kv_str("rx_los", if alarm_loss { "1" } else { "0" });
     j.kv_bool("alarm_loss", alarm_loss);
-    j.kv_str("bosa_opsd", if info.bosa_opsd != 0 { "1" } else { "0" });
+    j.kv_str(
+        "bosa_opsd",
+        if info.bosa_opsd == 0xff {
+            ""
+        } else if info.bosa_opsd != 0 {
+            "1"
+        } else {
+            "0"
+        },
+    );
     j.kv_str("pll_locked", if info.pll_locked != 0 { "1" } else { "0" });
     j.kv_str("cdr_locked", if info.cdr_locked != 0 { "1" } else { "0" });
     j.kv_str("ds_synced", if info.ds_synced != 0 { "1" } else { "0" });
@@ -1034,11 +1043,18 @@ pub fn format_status_human(inp: &StatusInputs<'_>) -> String {
         info.initialized,
         info.tx_enabled
     );
+    let opsd_str = if info.bosa_opsd == 0xff {
+        "N/A"
+    } else if info.bosa_opsd != 0 {
+        "1"
+    } else {
+        "0"
+    };
     let _ = writeln!(
         out,
         "Signal / SerDes    : LOS={} OPSD={} PLL={} CDR={} SYNC={} ({})",
         info.rx_los,
-        info.bosa_opsd,
+        opsd_str,
         info.pll_locked,
         info.cdr_locked,
         info.ds_synced,

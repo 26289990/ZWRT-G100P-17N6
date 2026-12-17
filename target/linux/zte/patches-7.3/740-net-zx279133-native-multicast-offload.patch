@@ -13,8 +13,8 @@ index e6df04af5..28aa61c4d 100644
  	       zx279133-ptp.o zx279133-usb.o
  
  npu-y += zx279133-host.o zx279133-native.o zx279133-meter.o zx279133-qos.o \
--	 zx279133-seddr.o zx279133-wifi.o zx279133-woe.o zx279133-qca-woe.o
-+	 zx279133-seddr.o zx279133-wifi.o zx279133-woe.o zx279133-qca-woe.o zx279133-mcast.o
+-	 zx279133-wifi.o zx279133-woe.o zx279133-qca-woe.o
++	 zx279133-wifi.o zx279133-woe.o zx279133-qca-woe.o zx279133-mcast.o
  
  obj-$(CONFIG_ZTE_ZX279133_LAN_CONDUIT) += zx279133-lan-conduit.o
  obj-$(CONFIG_ZTE_ZX279133_RTL8372N) += zx279133-rtl8372n.o
@@ -1670,9 +1670,9 @@ index 6c8ab9455..1a2a24f38 100644
  		zx279133_hosts_destroy(np->hosts);
  	zx279133_meter_destroy(np->meters);
 @@ -395,6 +399,12 @@ int zx279133_flow_offload_reset(struct zx279133_eth *eth)
- 			-EBUSY : zx279133_meter_drain(np->meters, eth);
  	if (!ret)
- 		zx279133_seddr_flow_qos_reset(eth);
+ 		ret = !eth->hardware_prepared && zx279133_meter_active(np->meters) ?
+ 			-EBUSY : zx279133_meter_drain(np->meters, eth);
 +	if (np->mcast) {
 +		int mcast_ret = zx279133_mcast_reap_locked(np->mcast,
 +							   eth->hardware_prepared);

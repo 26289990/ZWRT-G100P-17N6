@@ -232,7 +232,11 @@ impl ShmEngine {
         self.stage.initialized = u8::from(info.initialized != 0);
         self.stage.tx_enabled = u8::from(info.tx_enabled != 0);
         self.stage.rx_los = u8::from(!have_drv || info.rx_los != 0);
-        self.stage.bosa_opsd = u8::from(info.bosa_opsd != 0);
+        self.stage.bosa_opsd = if info.bosa_opsd == 0xff {
+            0xff
+        } else {
+            u8::from(info.bosa_opsd != 0)
+        };
         self.stage.pll_locked = u8::from(info.pll_locked != 0);
         self.stage.cdr_locked = u8::from(info.cdr_locked != 0);
         self.stage.ds_synced = u8::from(info.ds_synced != 0);

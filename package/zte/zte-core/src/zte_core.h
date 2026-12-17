@@ -391,6 +391,31 @@ struct zte_npu_sqm_mac_snap_req {
 #define ZTE_NPU_CTL_IOC_SQM_MAC_SNAP	_IOWR(ZTE_NPU_CTL_IOC_MAGIC, 0x09, struct zte_npu_sqm_mac_snap_req)
 #endif
 
+#ifndef ZTE_NPU_CTL_IOC_GET_QOS_TELEMETRY
+#define ZTE_NPU_QOS_TELEM_F_HW_READY	(1U << 0)
+#define ZTE_NPU_QOS_TELEM_F_RED_VALID	(1U << 1)
+
+struct zte_npu_qos_telemetry {
+	__u32 version;
+	__u32 flags;
+	__u64 mono_ns;
+	__u64 ul_tx_bytes;
+	__u64 dl_tx_bytes;
+	__u32 usch_red_qlen_max;
+	__u32 ssch_red_qlen_max;
+	__u32 usch_red_qlen_sum;
+	__u32 ssch_red_qlen_sum;
+	__u32 plcr_active_buckets;
+	__u32 plcr_max_buckets;
+	__u64 rx_sqm_port_hints;
+	__u16 usch_q_blocks[8];
+	__u16 ssch_q_blocks[8];
+};
+
+#define ZTE_NPU_CTL_IOC_GET_QOS_TELEMETRY \
+	_IOR(ZTE_NPU_CTL_IOC_MAGIC, 0x0d, struct zte_npu_qos_telemetry)
+#endif
+
 #define ZTE_NPU_CTL_DEV_DEFAULT		"/dev/zx279133-ctl"
 #define ZTE_OAF_DB_DEFAULT_PATH		"/usr/share/sqm-npu/oaf.db"
 #define ZTE_CUSTOM_OAF_DEFAULT_PATH	"/etc/sqm-npu/custom_oaf.cfg"
