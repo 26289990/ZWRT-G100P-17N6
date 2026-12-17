@@ -22,8 +22,9 @@ pub const GITHUB_RAW_PAGES_PREFIX: &str =
     "https://raw.githubusercontent.com/Heroicus/ZWRT-G100S-17N3/gh-pages/";
 pub const GITHUB_JSDELIVR_PAGES_PREFIX: &str =
     "https://cdn.jsdelivr.net/gh/Heroicus/ZWRT-G100S-17N3@gh-pages/";
-pub const DEFAULT_MIRROR_PREFIX: &str = "https://gh-proxy.com/";
+pub const DEFAULT_MIRROR_PREFIX: &str = "https://ota.heroicus.cn/";
 pub const BUILTIN_MIRROR_PREFIXES: &[&str] = &[
+    "https://ota.heroicus.cn/",
     "https://gh-proxy.com/",
     "https://v6.gh-proxy.com/",
     "https://hk.gh-proxy.com/",
@@ -594,6 +595,7 @@ mod tests {
             p,
             vec![
                 CandidateUrl::new("proxy", format!("https://ghfast.top/{gh_release}")),
+                CandidateUrl::new("proxy", format!("https://ota.heroicus.cn/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{gh_release}")),
@@ -613,6 +615,7 @@ mod tests {
             vec![
                 CandidateUrl::new("direct", gh_manifest),
                 CandidateUrl::new("proxy", format!("https://ghfast.top/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://ota.heroicus.cn/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{raw_manifest}")),
@@ -624,6 +627,7 @@ mod tests {
             p_pages,
             vec![
                 CandidateUrl::new("proxy", format!("https://ghfast.top/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://ota.heroicus.cn/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{raw_manifest}")),
@@ -637,6 +641,7 @@ mod tests {
             vec![
                 CandidateUrl::new("direct", raw_manifest),
                 CandidateUrl::new("proxy", format!("https://ghfast.top/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://ota.heroicus.cn/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{raw_manifest}")),
@@ -722,15 +727,16 @@ mod tests {
 
         // Default config uses gh-proxy.com and 4h interval; auto mode deduplicates gh-proxy.com and omits dead ghfast.top
         let def = OtaConfig::default();
-        assert_eq!(def.mirror_prefix, "https://gh-proxy.com/");
+        assert_eq!(def.mirror_prefix, "https://ota.heroicus.cn/");
         assert_eq!(def.check_interval_hours, 4);
         assert_eq!(
             def.manifest_candidates(None),
             vec![
                 CandidateUrl::new("direct", DEFAULT_MANIFEST_URL),
-                CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://ota.heroicus.cn/{raw_manifest}")),
                 CandidateUrl::new("proxy", jsdelivr_manifest),
                 CandidateUrl::new("direct", raw_manifest),
+                CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{raw_manifest}")),
             ]
@@ -741,6 +747,7 @@ mod tests {
             art_auto,
             vec![
                 CandidateUrl::new("direct", gh_release),
+                CandidateUrl::new("proxy", format!("https://ota.heroicus.cn/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{gh_release}")),
@@ -760,9 +767,10 @@ mod tests {
             custom_cfg.manifest_candidates(None),
             vec![
                 CandidateUrl::new("proxy", format!("https://mirror.example.cn/{raw_manifest}")),
-                CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
+                CandidateUrl::new("proxy", format!("https://ota.heroicus.cn/{raw_manifest}")),
                 CandidateUrl::new("proxy", jsdelivr_manifest),
                 CandidateUrl::new("direct", raw_manifest),
+                CandidateUrl::new("proxy", format!("https://gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{raw_manifest}")),
                 CandidateUrl::new("direct", DEFAULT_MANIFEST_URL),
@@ -773,6 +781,7 @@ mod tests {
             art_proxy,
             vec![
                 CandidateUrl::new("proxy", format!("https://mirror.example.cn/{gh_release}")),
+                CandidateUrl::new("proxy", format!("https://ota.heroicus.cn/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://gh-proxy.com/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://v6.gh-proxy.com/{gh_release}")),
                 CandidateUrl::new("proxy", format!("https://hk.gh-proxy.com/{gh_release}")),

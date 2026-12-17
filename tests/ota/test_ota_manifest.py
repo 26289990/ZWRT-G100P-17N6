@@ -644,7 +644,7 @@ class TestRpcdAndAcl(unittest.TestCase):
         self.assertIn("option channel 'stable'", uci_text)
         self.assertIn("option manifest_url 'https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json'", uci_text)
         self.assertIn("option mirror_mode 'auto'", uci_text)
-        self.assertIn("option mirror_prefix 'https://gh-proxy.com/'", uci_text)
+        self.assertIn("option mirror_prefix 'https://ota.heroicus.cn/'", uci_text)
         self.assertIn("option check_interval_hours '4'", uci_text)
 
         self.assertTrue(HOTPLUG_SCRIPT.is_file(), f"Missing hotplug script: {HOTPLUG_SCRIPT}")
@@ -658,7 +658,7 @@ class TestRpcdAndAcl(unittest.TestCase):
         self.assertEqual(mig_syntax.returncode, 0, mig_syntax.stderr)
         mig_text = migrate_script.read_text(encoding="utf-8")
         self.assertIn("https://ghfast.top/", mig_text)
-        self.assertIn("https://gh-proxy.com/", mig_text)
+        self.assertIn("https://ota.heroicus.cn/", mig_text)
         self.assertIn("98-zte-ota-mirror-migrate", ZTE_CORE_MAKEFILE.read_text(encoding="utf-8"))
 
         self.assertTrue(CRON_DEFAULTS_SCRIPT.is_file(), f"Missing cron uci-defaults script: {CRON_DEFAULTS_SCRIPT}")

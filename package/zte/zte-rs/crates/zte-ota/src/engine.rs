@@ -1551,13 +1551,13 @@ mod tests {
         let fw_sha = sha256_hex(&fw_bytes);
         let direct_manifest = crate::config::DEFAULT_MANIFEST_URL.to_string();
         let proxy_manifest = format!(
-            "https://gh-proxy.com/{}",
+            "https://ota.heroicus.cn/{}",
             crate::config::proxy_target_url(&direct_manifest)
         );
         let direct_fw =
             "https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v2.0.1/zwrt-sysupgrade.bin"
                 .to_string();
-        let proxy_fw = format!("https://gh-proxy.com/{direct_fw}");
+        let proxy_fw = format!("https://ota.heroicus.cn/{direct_fw}");
 
         // Direct manifest fails -> auto mode transparently falls back to China mirror proxy!
         ops.manifests
