@@ -372,6 +372,7 @@ def main():
     mode.add_argument("--backup", action="store_true", help="从 RAM 中转系统备份原厂闪存")
     mode.add_argument("--verify-backup", action="store_true", help="离线复核完整备份")
     mode.add_argument("--install", action="store_true", help="需完整备份、签名固件、RAM 实机验证和手动确认")
+    mode.add_argument("--auto", action="store_true", help="在 RAM 中转内依次执行自检、备份、校验与安装（保留落盘前确认）")
     parser.add_argument("--dir", type=Path, help="已认证的发行文件目录")
     parser.add_argument("--backup-dir", type=Path, help="仓库外私有目录；备份时必须尚不存在")
     parser.add_argument("--proof", type=Path, help="原厂系统执行 sh g100p-17n6-migrate.sh --stock-proof 的输出")
@@ -390,15 +391,19 @@ def main():
         verify_backup(args.backup_dir)
         print("原厂备份校验通过")
         return
-    if not args.dir or not args.host or (args.backup and not args.proof):
-        parser.error("需要 --dir、--host，备份时还需要 --proof")
-    if args.backup and args.backup_dir.resolve().is_relative_to(args.dir.resolve()):
+    needs_backup = args.backup or args.auto
+    if not args.dir or not args.host or (needs_backup and not args.proof):
+        parser.error("需要 --dir、--host，备份或自动迁移时还需要 --proof")
+    if needs_backup and args.backup_dir.resolve().is_relative_to(args.dir.resolve()):
         parser.error("原厂备份必须独立于发行文件目录")
-    release = check_release(args.dir, args.install)
+    proof_text = args.proof.read_text() if needs_backup else None
+    if args.auto:
+        self_test()
+    release = check_release(args.dir, args.install or args.auto)
     with Transit(args.host).session(args.dir) as device:
-        if args.backup:
-            backup(device, args.backup_dir, args.proof.read_text())
-        else:
+        if needs_backup:
+            backup(device, args.backup_dir, proof_text)
+        if args.install or args.auto:
             print("写入中断时请保持供电，保留 RAM 中转控制台。", file=sys.stderr)
             install(device, args.backup_dir, release)
 

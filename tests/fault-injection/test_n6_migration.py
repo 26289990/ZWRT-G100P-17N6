@@ -103,6 +103,53 @@ class Migration(unittest.TestCase):
         self.assertNotEqual(run("vid=11 root=/dev/mtdblock12").returncode, 0)
         self.assertFalse(list((d / "tmp").iterdir()))
 
+    def test_stock_proof_auto_locates_shifted_production_mtd_indices(self):
+        d = self.dir
+        script = SCRIPT.read_text()
+        for base in ("/tmp/", "/proc/", "/sys/"):
+            script = script.replace(base, str(d) + base)
+        (d / "stock.sh").write_text(script)
+        (d / "proc").mkdir()
+        (d / "tmp").mkdir()
+        (d / "proc/mtd").write_text('mtd0: 20000000 00040000 "whole flash"\n')
+        debug = d / "mtd_debug"
+        debug.write_text('#!/bin/sh\n[ "$1" = read ] || exit 1\ndd if=/dev/zero of="$5" bs="$4" count=1 2>/dev/null\n')
+        debug.chmod(0o700)
+        for index, name, off, size in (
+            (1, "u-boot", 0, 0x380000), (3, "parameter tags", 0x600000, 0x400000),
+            (6, "framework", 0x9c00000, 0x2000000), (7, "framework1", 0xbc00000, 0x2000000),
+            (8, "dbus", 0x1600000, 0x600000),
+            (9, "kernel1", 0x1c00000, 64 << 20), (10, "kernel2", 0x5c00000, 64 << 20),
+            (11, "plugin_data", 0xdc00000, 288 << 20),
+            (12, "rootfs1", 0x2200000, 0x3a00000), (13, "rootfs2", 0x6200000, 0x3a00000),
+        ):
+            mtd = d / f"sys/class/mtd/mtd{index}"
+            mtd.mkdir(parents=True)
+            for field, value in (("name", name), ("offset", off), ("size", size),
+                                 ("erasesize", n6.PEB), ("writesize", 4096)):
+                (mtd / field).write_text(str(value) + "\n")
+        (d / "sys/class/mtd/mtd9ro").mkdir()
+        (d / "sys/class/mtd/mtd9ro/name").write_text("kernel1\n")
+
+        def run(cmdline):
+            (d / "proc/cmdline").write_text(cmdline + "\n")
+            return subprocess.run(["sh", d / "stock.sh", "--stock-proof"], capture_output=True,
+                                  text=True, env=dict(os.environ, PATH=f'{d}:{os.environ["PATH"]}'))
+
+        out = run("vid=11 root=/dev/mtdblock12")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(n6.stock_proof(out.stdout)[0], "1")
+        out2 = run("vid=11 root=/dev/mtdblock13")
+        self.assertEqual(out2.returncode, 0, out2.stderr)
+        self.assertEqual(n6.stock_proof(out2.stdout)[0], "2")
+        # Duplicate matching partition must be rejected.
+        dup = d / "sys/class/mtd/mtd14"
+        dup.mkdir()
+        for field, value in (("name", "kernel1"), ("offset", 0x1c00000), ("size", 64 << 20),
+                             ("erasesize", n6.PEB), ("writesize", 4096)):
+            (dup / field).write_text(str(value) + "\n")
+        self.assertNotEqual(run("vid=11 root=/dev/mtdblock12").returncode, 0)
+
     def test_kernel_and_ubi_holes_count_independently(self):
         maps = block_maps()
         maps[7] = "1001" * 2 + maps[7][8:]
@@ -280,6 +327,37 @@ static int fake_ioctl(int fd, unsigned cmd, void *arg) {
                     patch("builtins.input", return_value="G100P-17N6"), contextlib.redirect_stdout(io.StringIO()), error:
                 n6.install(device, self.dir, (None, "0" * 64))
             self.assertEqual(device.events, expected)
+
+    def test_auto_mode_chains_self_test_backup_and_install(self):
+        rel = self.dir / "rel"
+        rel.mkdir()
+        proof_file = self.dir / "n6.proof"
+        proof_file.write_text("N6-PROOF\n")
+        bak = self.dir / "bak"
+        events = []
+
+        @contextlib.contextmanager
+        def fake_session(self_t, directory):
+            events.append(("session", directory))
+            yield "DEV"
+
+        argv = ["n6", "--auto", "--dir", str(rel), "--host", "192.168.1.1",
+                "--proof", str(proof_file), "--backup-dir", str(bak)]
+        with patch.object(sys, "argv", argv), \
+                patch.object(n6, "self_test", side_effect=lambda: events.append("self_test")), \
+                patch.object(n6, "check_release", side_effect=lambda d, inst: (events.append(("check_release", inst)), ("IMG", "DIG"))[1]), \
+                patch.object(n6.Transit, "session", fake_session), \
+                patch.object(n6, "backup", side_effect=lambda dev, f, p: events.append(("backup", dev, f, p))), \
+                patch.object(n6, "install", side_effect=lambda dev, f, r: events.append(("install", dev, f, r))), \
+                contextlib.redirect_stderr(io.StringIO()):
+            n6.main()
+        self.assertEqual(events, [
+            "self_test",
+            ("check_release", True),
+            ("session", rel),
+            ("backup", "DEV", bak, "N6-PROOF\n"),
+            ("install", "DEV", bak, ("IMG", "DIG")),
+        ])
 
 
 if __name__ == "__main__":

@@ -17,25 +17,42 @@ if [ "${1:-}" = --stock-proof ]; then
 	[ "$vid" = vid=11 ] || die "原厂 VID 未确认或不是 11"
 	root=$(awk '{for (i=1;i<=NF;i++) if ($i ~ /^root=/) print $i}' /proc/cmdline)
 	case "$root" in
-		root=/dev/mtdblock12) slot=1; idx=12; base=29360128 ;;
-		root=/dev/mtdblock13) slot=2; idx=13; base=96468992 ;;
+		root=/dev/mtdblock?*)
+			idx=${root#root=/dev/mtdblock}
+			case "$idx" in *[!0-9]*) die "原厂启动槽不明确" ;; esac
+			;;
 		*) die "原厂启动槽不明确" ;;
 	esac
-	[ "$(cat "/sys/class/mtd/mtd$idx/name")" = "rootfs$slot" ] || die "根分区与启动槽不符"
+	[ -r "/sys/class/mtd/mtd$idx/name" ] || die "原厂启动槽不明确"
+	case "$(cat "/sys/class/mtd/mtd$idx/name")" in
+		rootfs1) slot=1; base=29360128 ;;
+		rootfs2) slot=2; base=96468992 ;;
+		*) die "原厂启动槽不明确" ;;
+	esac
 	off=$(cat "/sys/class/mtd/mtd$idx/offset")
 	[ "$off" -gt "$base" ] && [ "$off" -lt "$((base + 67108864))" ] || die "根分区越界"
 	grep -qx 'mtd0: 20000000 00040000 "whole flash"' /proc/mtd || die "非 512 MiB / 256 KiB NAND"
-	check_part() {
-		d="/sys/class/mtd/mtd$1"
-		[ "$(cat "$d/name")" = "$2" ] && [ "$(cat "$d/offset")" = "$3" ] &&
-			[ "$(cat "$d/size")" = "$4" ] && [ "$(cat "$d/erasesize")" = 262144 ] &&
-			[ "$(cat "$d/writesize")" = 4096 ] || die "原厂 mtd$1 布局不匹配"
+	find_part() {
+		match=
+		for d in /sys/class/mtd/mtd[0-9]*; do
+			[ -r "$d/name" ] || continue
+			n=${d##*/mtd}
+			case "$n" in *[!0-9]*) continue ;; esac
+			[ "$(cat "$d/name")" = "$1" ] || continue
+			[ "$(cat "$d/offset")" = "$2" ] && [ "$(cat "$d/size")" = "$3" ] &&
+				[ "$(cat "$d/erasesize")" = 262144 ] &&
+				[ "$(cat "$d/writesize")" = 4096 ] || die "原厂 $1 (mtd$n) 布局不匹配"
+			[ -z "$match" ] || die "原厂 $1 分区重复"
+			match=$n
+		done
+		[ -n "$match" ] || die "原厂 $1 布局不匹配"
+		printf '%s' "$match"
 	}
-	check_part 1 u-boot 0 3670016
-	check_part 3 'parameter tags' 6291456 4194304
-	check_part 7 kernel1 29360128 67108864
-	check_part 8 kernel2 96468992 67108864
-	check_part 11 plugin_data 230686720 301989888
+	uboot_idx=$(find_part u-boot 0 3670016)
+	tag_idx=$(find_part 'parameter tags' 6291456 4194304)
+	find_part kernel1 29360128 67108864 >/dev/null
+	find_part kernel2 96468992 67108864 >/dev/null
+	find_part plugin_data 230686720 301989888 >/dev/null
 
 	work=/tmp/n6-proof.$$
 	mkdir "$work" || die "无法创建临时目录"
@@ -48,8 +65,8 @@ if [ "${1:-}" = --stock-proof ]; then
 		rm -f "$work/data"
 		printf '%s' "${sum%% *}"
 	}
-	env_sha=$(digest 1 3145728 131072)
-	tag_sha=$(digest 3 0 4194304)
+	env_sha=$(digest "$uboot_idx" 3145728 131072)
+	tag_sha=$(digest "$tag_idx" 0 4194304)
 	printf 'N6 vid=11 slot=%s %s %s\n' "$slot" "$env_sha" "$tag_sha"
 	exit 0
 fi
