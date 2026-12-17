@@ -59,8 +59,20 @@ FINAL_KERNEL_OFF_HEX=0x1700000
 SSH_TMPDIR=""
 SSH_KNOWN=""
 SSH_CTL=""
+HTTP_PID=""
+TFTP_PID=""
+
+stop_bg() {
+	_pid="$1"
+	if [ -n "${_pid:-}" ] && kill -0 "$_pid" 2>/dev/null; then
+		kill "$_pid" 2>/dev/null || true
+		wait "$_pid" 2>/dev/null || true
+	fi
+}
 
 cleanup() {
+	stop_bg "${HTTP_PID:-}"
+	stop_bg "${TFTP_PID:-}"
 	if [ -n "${SSH_CTL:-}" ] && [ -S "$SSH_CTL" ]; then
 		ssh -o ControlPath="$SSH_CTL" -O exit "${USER}@${HOST}" >/dev/null 2>&1 || true
 	fi
@@ -81,6 +93,8 @@ Modes:
   --prepare          Generate <dir>/stock/{stage1.sh,transit.itb,env_stage1.bin,mtd_write_strict}
                      (requires a verified backup containing env_stock.bin)
   --stage2           On booted RAM transit initramfs: ubiformat mtd8, set final env, sysupgrade -n
+  --auto             Guided end-to-end flow: check, manage temporary HTTP/TFTP servers, wait for
+                     backup + verify, prepare stage1, wait for RAM transit SSH, and run --stage2
 
 Options:
   --dir <path>       Firmware directory (default .)
@@ -164,6 +178,7 @@ while [ $# -gt 0 ]; do
 		--verify-backup) MODE="verify-backup" ;;
 		--prepare) MODE="prepare" ;;
 		--stage2) MODE="stage2" ;;
+		--auto) MODE="auto" ;;
 		--dir) shift; FW_DIR="${1:?--dir requires a path}" ;;
 		--pc-ip) shift; PC_IP="${1:?--pc-ip requires an address}" ;;
 		--http-port) shift; HTTP_PORT="${1:?}" ;;
@@ -188,6 +203,52 @@ BACKUP_DIR="${FW_DIR}/backup"
 
 valid_ipv4() {
 	echo "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+}
+
+resolve_pc_ip() {
+	if [ -z "$PC_IP" ] && command -v python3 >/dev/null 2>&1; then
+		PC_IP="$(python3 -c 'import socket,sys; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.connect((sys.argv[1],80)); print(s.getsockname()[0]); s.close()' "$HOST" 2>/dev/null || true)"
+		if [ -n "$PC_IP" ]; then
+			info "Auto-detected PC IP towards ${HOST}: ${PC_IP}"
+		fi
+	fi
+	[ -n "$PC_IP" ] && valid_ipv4 "$PC_IP" || die "--pc-ip <ipv4> is required (auto-detect failed)"
+}
+
+tcp_port_open() {
+	_h="$1"
+	_p="$2"
+	if command -v python3 >/dev/null 2>&1; then
+		python3 -c 'import socket,sys; s=socket.socket(); s.settimeout(2); rc=s.connect_ex((sys.argv[1], int(sys.argv[2]))); s.close(); sys.exit(0 if rc==0 else 1)' "$_h" "$_p" 2>/dev/null
+	elif command -v nc >/dev/null 2>&1; then
+		nc -z -w 2 "$_h" "$_p" >/dev/null 2>&1
+	else
+		die "Neither python3 nor nc is available to wait for ${_h}:${_p}."
+	fi
+}
+
+emit_find_mtd_helper() {
+	cat <<'EOF'
+find_mtd() {
+	# find_mtd <name> <size_dec> [offset_dec]
+	match=""
+	for d in /sys/class/mtd/mtd[0-9]*; do
+		[ -r "$d/name" ] || continue
+		n=${d##*/mtd}
+		case "$n" in *[!0-9]*) continue ;; esac
+		[ "$(cat "$d/name")" = "$1" ] || continue
+		[ "$(cat "$d/size")" = "$2" ] || die "$1 (mtd$n) size mismatch"
+		[ "$(cat "$d/erasesize")" = 131072 ] || die "$1 (mtd$n) erasesize != 131072"
+		if [ -n "${3:-}" ]; then
+			[ "$(cat "$d/offset")" = "$3" ] || die "$1 (mtd$n) offset != $3"
+		fi
+		[ -z "$match" ] || die "duplicate mtd partition: $1"
+		match="mtd$n"
+	done
+	[ -n "$match" ] || die "missing mtd partition: $1 (size=$2)"
+	printf '%s' "$match"
+}
+EOF
 }
 
 # ---------------------------------------------------------------------------
@@ -264,7 +325,7 @@ backup_plan() {
 }
 
 do_backup_script() {
-	[ -n "$PC_IP" ] && valid_ipv4 "$PC_IP" || die "--pc-ip <ipv4> is required"
+	resolve_pc_ip
 	mkdir -p "$STOCK_DIR" "$BACKUP_DIR"
 	out="$STOCK_DIR/backup.sh"
 	{
@@ -280,10 +341,41 @@ W=/tmp/g100p-bk
 die() { echo "[BACKUP-ERROR] $*"; rm -rf "$W"; exit 1; }
 grep -q 'flashid: ef,aa,22' /proc/capability/flashid 2>/dev/null || die "flash ID is not ef,aa,22 (W25N02)"
 grep -q '^mtd0: 10000000 00020000 "whole flash"$' /proc/mtd || die "not a 256 MiB stock layout"
+EOF
+		emit_find_mtd_helper
+		cat <<'EOF'
+M_UBOOT=$(find_mtd u-boot 3145728 0) || exit 1
+M_OTHERS=$(find_mtd others 2097152) || exit 1
+M_TAGS=$(find_mtd 'parameter tags' 2097152) || exit 1
+M_WLAN=$(find_mtd wlan 2097152) || exit 1
+M_USERCFG=$(find_mtd usercfg 8388608) || exit 1
+M_PREPLUGIN=$(find_mtd preplugin 6291456) || exit 1
+M_K1=$(find_mtd kernel1 50331648) || exit 1
+M_K2=$(find_mtd kernel2 50331648 74448896) || exit 1
+M_FW=$(find_mtd framework 16777216) || exit 1
+M_FW1=$(find_mtd framework1 16777216) || exit 1
+M_PLUGIN=$(find_mtd plugin_data 109051904) || exit 1
+resolve_dev() {
+	case "$1" in
+		mtd1) printf '%s' "$M_UBOOT" ;;
+		mtd2) printf '%s' "$M_OTHERS" ;;
+		mtd3) printf '%s' "$M_TAGS" ;;
+		mtd4) printf '%s' "$M_WLAN" ;;
+		mtd5) printf '%s' "$M_USERCFG" ;;
+		mtd6) printf '%s' "$M_PREPLUGIN" ;;
+		mtd7) printf '%s' "$M_K1" ;;
+		mtd8) printf '%s' "$M_K2" ;;
+		mtd9) printf '%s' "$M_FW" ;;
+		mtd10) printf '%s' "$M_FW1" ;;
+		mtd11) printf '%s' "$M_PLUGIN" ;;
+		*) die "unknown backup plan device: $1" ;;
+	esac
+}
 rm -rf "$W"; mkdir -p "$W" || die "mkdir"
 : > "$W/SHA256SUMS.backup"
 dump() {
-	name=$1; dev=$2; off=$3; len=$4
+	name=$1; plan_dev=$2; off=$3; len=$4
+	dev=$(resolve_dev "$plan_dev") || exit 1
 	echo "[DUMP] $name ($dev off=$off len=$len)"
 	mtd_debug read /dev/$dev $off $len "$W/$name" >/dev/null || die "mtd_debug read $name"
 	sz=$(wc -c < "$W/$name")
@@ -308,8 +400,11 @@ EOF
 	echo "== /proc/mtd"; cat /proc/mtd
 	echo "== /proc/cmdline"; cat /proc/cmdline
 	for f in /proc/capability/*; do echo "== $f"; cat "$f"; echo; done
-	for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13; do
-		echo "mtd$i offset=$(cat /sys/class/mtd/mtd$i/offset) bad=$(cat /sys/class/mtd/mtd$i/bad_blocks)"
+	for d in /sys/class/mtd/mtd[0-9]*; do
+		[ -r "$d/offset" ] || continue
+		n=${d##*/mtd}
+		case "$n" in *[!0-9]*) continue ;; esac
+		echo "mtd$n name=$(cat "$d/name" 2>/dev/null) offset=$(cat "$d/offset") bad=$(cat "$d/bad_blocks" 2>/dev/null)"
 	done
 } > "$W/stock-info.txt" 2>&1
 put "$W/stock-info.txt" stock-info.txt
@@ -352,7 +447,7 @@ do_verify_backup() {
 }
 
 do_prepare() {
-	[ -n "$PC_IP" ] && valid_ipv4 "$PC_IP" || die "--pc-ip <ipv4> is required"
+	resolve_pc_ip
 	check_local_images
 	do_verify_backup
 	tool="${FW_DIR}/mtd_write_strict"
@@ -402,17 +497,27 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 echo "[CHECK] board / flash / slot preconditions"
 grep -q 'flashid: ef,aa,22' /proc/capability/flashid 2>/dev/null || die "flash ID is not ef,aa,22"
 grep -q '^mtd0: 10000000 00020000 "whole flash"$' /proc/mtd || die "not 256 MiB / 128 KiB PEB"
-grep -q '^mtd1: 00300000 00020000 "u-boot"$' /proc/mtd || die "unexpected mtd1"
-grep -q '^mtd7: 03000000 00020000 "kernel1"$' /proc/mtd || die "unexpected mtd7"
-grep -q '^mtd8: 03000000 00020000 "kernel2"$' /proc/mtd || die "unexpected mtd8"
-[ "$(cat /sys/class/mtd/mtd1/offset)" = 0 ] || die "mtd1 offset"
-[ "$(cat /sys/class/mtd/mtd8/offset)" = 74448896 ] || die "mtd8 offset != 0x4700000"
-grep -q 'root=/dev/mtdblock12 ' /proc/cmdline || die "stock is NOT running kernel1/rootfs1; kernel2 slot is live, refusing"
-[ "$(cat /sys/class/mtd/mtd1/bad_blocks)" = 0 ] || die "mtd1 has bad blocks"
-[ "$(cat /sys/class/mtd/mtd8/bad_blocks)" = 0 ] || die "mtd8 has bad blocks"
+EOF
+		emit_find_mtd_helper
+		cat <<'EOF'
+UBOOT_DEV=$(find_mtd u-boot 3145728 0) || exit 1
+find_mtd kernel1 50331648 >/dev/null || exit 1
+K2_DEV=$(find_mtd kernel2 50331648 74448896) || exit 1
+ROOT_ARG=$(awk '{for (i=1;i<=NF;i++) if ($i ~ /^root=/) print $i}' /proc/cmdline)
+case "$ROOT_ARG" in
+	root=/dev/mtdblock?*)
+		ROOT_IDX=${ROOT_ARG#root=/dev/mtdblock}
+		case "$ROOT_IDX" in *[!0-9]*) die "ambiguous root= in /proc/cmdline: $ROOT_ARG" ;; esac
+		;;
+	*) die "stock is NOT running from /dev/mtdblockN: $ROOT_ARG" ;;
+esac
+[ -r "/sys/class/mtd/mtd$ROOT_IDX/name" ] && [ "$(cat "/sys/class/mtd/mtd$ROOT_IDX/name")" = "rootfs1" ] \
+	|| die "stock is NOT running kernel1/rootfs1; kernel2 slot is live, refusing"
+[ "$(cat "/sys/class/mtd/$UBOOT_DEV/bad_blocks")" = 0 ] || die "$UBOOT_DEV has bad blocks"
+[ "$(cat "/sys/class/mtd/$K2_DEV/bad_blocks")" = 0 ] || die "$K2_DEV has bad blocks"
 
 rm -rf "$W"; mkdir -p "$W" || die mkdir
-mtd_debug read /dev/mtd1 $ENV_OFF $ENV_LEN "$W/env_now.bin" >/dev/null || die "read env"
+mtd_debug read "/dev/$UBOOT_DEV" $ENV_OFF $ENV_LEN "$W/env_now.bin" >/dev/null || die "read env"
 [ "$(sha "$W/env_now.bin")" = "$ENV0_SHA" ] || die "current env differs from backed-up env_stock.bin; redo backup + prepare"
 
 echo "[FETCH] files from http://$PC:$HPORT/"
@@ -424,16 +529,16 @@ done
 [ "$(sha "$W/env_stage1.bin")" = "$ENV1_SHA" ] || die "env_stage1.bin sha mismatch"
 chmod 0755 "$W/mtd_write_strict"
 
-echo "[WRITE] transit FIT -> mtd8 (kernel2 slot) +0x0, limit 0x1000000"
-"$W/mtd_write_strict" /dev/mtd8 0x0 0x1000000 "$W/transit.itb" || die "transit write failed (env untouched, stock boot unaffected)"
-mtd_debug read /dev/mtd8 0 $ITB_SZ "$W/rb.itb" >/dev/null || die "readback itb"
+echo "[WRITE] transit FIT -> $K2_DEV (kernel2 slot) +0x0, limit 0x1000000"
+"$W/mtd_write_strict" "/dev/$K2_DEV" 0x0 0x1000000 "$W/transit.itb" || die "transit write failed (env untouched, stock boot unaffected)"
+mtd_debug read "/dev/$K2_DEV" 0 $ITB_SZ "$W/rb.itb" >/dev/null || die "readback itb"
 [ "$(sha "$W/rb.itb")" = "$ITB_SHA" ] || die "transit readback sha mismatch (env untouched)"
 rm -f "$W/rb.itb"
 echo "ITB_VERIFY_OK"
 
-echo "[WRITE] one-shot env -> mtd1 +0x280000"
-"$W/mtd_write_strict" /dev/mtd1 0x280000 0x20000 "$W/env_stage1.bin" || die "env write failed: DO NOT REBOOT, re-run stage1.sh or restore env_stock.bin"
-mtd_debug read /dev/mtd1 $ENV_OFF $ENV_LEN "$W/rb_env.bin" >/dev/null || die "readback env"
+echo "[WRITE] one-shot env -> $UBOOT_DEV +0x280000"
+"$W/mtd_write_strict" "/dev/$UBOOT_DEV" 0x280000 0x20000 "$W/env_stage1.bin" || die "env write failed: DO NOT REBOOT, re-run stage1.sh or restore env_stock.bin"
+mtd_debug read "/dev/$UBOOT_DEV" $ENV_OFF $ENV_LEN "$W/rb_env.bin" >/dev/null || die "readback env"
 [ "$(sha "$W/rb_env.bin")" = "$ENV1_SHA" ] || die "env readback mismatch: DO NOT REBOOT"
 echo "ENV_VERIFY_OK"
 sync
@@ -523,10 +628,98 @@ STAGE 2 LAUNCHED. Wait for a new wired DHCP lease and use its gateway.
 EOF
 }
 
+do_auto() {
+	resolve_pc_ip
+	check_local_images
+	init_ssh_session
+	mkdir -p "$STOCK_DIR" "$BACKUP_DIR"
+
+	tftp_script="${SCRIPT_DIR}/tftp_recv.py"
+	[ -f "$tftp_script" ] || tftp_script="${FW_DIR}/tftp_recv.py"
+	[ -f "$tftp_script" ] || die "Missing tftp_recv.py in ${SCRIPT_DIR} or ${FW_DIR}"
+
+	http_log="${SSH_TMPDIR}/http.log"
+	tftp_log="${SSH_TMPDIR}/tftp.log"
+	python3 -m http.server "$HTTP_PORT" -d "$STOCK_DIR" >"$http_log" 2>&1 &
+	HTTP_PID=$!
+	sleep 1
+	kill -0 "$HTTP_PID" 2>/dev/null || { cat "$http_log" >&2; die "Failed to start HTTP server on port ${HTTP_PORT}"; }
+
+	if [ -f "$BACKUP_DIR/SHA256SUMS.backup" ] && (do_verify_backup >/dev/null 2>&1); then
+		ok "Existing verified stock backup found in ${BACKUP_DIR}; reusing."
+	else
+		do_backup_script
+		python3 "$tftp_script" "$BACKUP_DIR" "$TFTP_PORT" >"$tftp_log" 2>&1 &
+		TFTP_PID=$!
+		sleep 1
+		kill -0 "$TFTP_PID" 2>/dev/null || { cat "$tftp_log" >&2; die "Failed to start TFTP receiver on port ${TFTP_PORT}"; }
+		cat <<EOF
+
+====================================================================
+[AUTO 1/2] Run this on the ONU telnet shell (Ctrl+C to abort):
+  cd /tmp && wget http://${PC_IP}:${HTTP_PORT}/backup.sh -O backup.sh && sh backup.sh
+Waiting for backup + SHA256SUMS.backup (~256 MiB, a few minutes)...
+====================================================================
+EOF
+		while true; do
+			kill -0 "$HTTP_PID" 2>/dev/null || { cat "$http_log" >&2; die "HTTP server exited unexpectedly"; }
+			kill -0 "$TFTP_PID" 2>/dev/null || { cat "$tftp_log" >&2; die "TFTP server exited unexpectedly"; }
+			if [ -f "$BACKUP_DIR/SHA256SUMS.backup" ]; then
+				sleep 1
+				if (do_verify_backup >/dev/null 2>&1); then
+					break
+				fi
+			fi
+			sleep 3
+		done
+		stop_bg "$TFTP_PID"
+		TFTP_PID=""
+		do_verify_backup
+	fi
+
+	do_prepare
+	cat <<EOF
+
+====================================================================
+[AUTO 2/2] Run this on the ONU telnet shell (Ctrl+C to abort):
+  cd /tmp && wget http://${PC_IP}:${HTTP_PORT}/stage1.sh -O stage1.sh && sh stage1.sh && reboot
+Waiting for RAM transit SSH at ${HOST}:22 (up to 10 minutes)...
+====================================================================
+EOF
+	waited=0
+	_pre_ssh=0
+	if tcp_port_open "$HOST" 22; then
+		_pre_ssh=1
+		info "${HOST}:22 is currently open; waiting for reboot drop first..."
+		while [ "$waited" -lt 600 ] && tcp_port_open "$HOST" 22; do
+			kill -0 "$HTTP_PID" 2>/dev/null || { cat "$http_log" >&2; die "HTTP server exited unexpectedly"; }
+			sleep 3
+			waited=$((waited + 3))
+		done
+		if [ "$waited" -ge 600 ]; then
+			die "Timed out waiting for ${HOST}:22 to reboot. Once reachable in transit, run: $0 --stage2 --dir \"${FW_DIR}\""
+		fi
+	fi
+	while ! tcp_port_open "$HOST" 22; do
+		kill -0 "$HTTP_PID" 2>/dev/null || { cat "$http_log" >&2; die "HTTP server exited unexpectedly"; }
+		if [ "$waited" -ge 600 ]; then
+			die "Timed out waiting for ${HOST}:22. Once reachable, run: $0 --stage2 --dir \"${FW_DIR}\""
+		fi
+		sleep 3
+		waited=$((waited + 3))
+	done
+	stop_bg "$HTTP_PID"
+	HTTP_PID=""
+	sleep 2
+	ok "RAM transit SSH is up at ${HOST}:22. Proceeding to Stage 2..."
+	do_stage2
+}
+
 case "$MODE" in
 	check) check_local_images ;;
 	backup-script) do_backup_script ;;
 	verify-backup) do_verify_backup ;;
 	prepare) do_prepare ;;
 	stage2) do_stage2 ;;
+	auto) do_auto ;;
 esac

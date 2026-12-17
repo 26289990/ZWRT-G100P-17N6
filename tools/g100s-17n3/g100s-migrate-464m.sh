@@ -10,6 +10,7 @@
 #   ./g100s-migrate-464m.sh --check  [--dir <firmware-dir>] [--allow-no-sums]
 #   ./g100s-migrate-464m.sh --stage1 [--host 192.168.1.1] [--dir <firmware-dir>] [--yes]
 #   ./g100s-migrate-464m.sh --stage2 [--host 192.168.1.1] [--dir <firmware-dir>] [--backup <file>|--clean] [--yes]
+#   ./g100s-migrate-464m.sh --auto   [--host 192.168.1.1] [--dir <firmware-dir>] [--clean] [--yes]
 
 set -eu
 
@@ -61,6 +62,8 @@ Modes (choose one):
                       mtd8 NOT auto-attached, run sysupgrade -T BEFORE any erase/env change,
                       ubiformat mtd8, atomically set single-system 15MiB U-Boot env (clearing
                       legacy dual-boot vars), and run sysupgrade
+  --auto              Run --stage1, automatically wait for reboot into RAM initramfs (192.168.1.1:22),
+                      then run --stage2 using the backup created in Stage 1 (or --clean)
 
 Options:
   --dir <path>           Directory containing firmware images (default: current directory)
@@ -132,6 +135,48 @@ init_ssh_session() {
 		SSH_KNOWN="$SSH_TMPDIR/known_hosts"
 		SSH_CTL="$SSH_TMPDIR/ctrl.sock"
 	fi
+}
+
+reset_ssh_session() {
+	if [ -n "${SSH_CTL:-}" ] && [ -S "$SSH_CTL" ]; then
+		ssh -o ControlPath="$SSH_CTL" -O exit "${USER}@${HOST}" >/dev/null 2>&1 || true
+	fi
+	if [ -n "${SSH_KNOWN:-}" ] && [ -f "$SSH_KNOWN" ]; then
+		rm -f "$SSH_KNOWN"
+	fi
+}
+
+tcp_port_open() {
+	_h="$1"
+	_p="$2"
+	if command -v python3 >/dev/null 2>&1; then
+		python3 -c 'import socket,sys; s=socket.socket(); s.settimeout(2); rc=s.connect_ex((sys.argv[1], int(sys.argv[2]))); s.close(); sys.exit(0 if rc==0 else 1)' "$_h" "$_p" 2>/dev/null
+	elif command -v nc >/dev/null 2>&1; then
+		nc -z -w 2 "$_h" "$_p" >/dev/null 2>&1
+	else
+		die "Neither python3 nor nc is available to wait for ${_h}:${_p}."
+	fi
+}
+
+wait_for_reboot_ssh() {
+	_h="$1"
+	_timeout="${2:-180}"
+	_waited=0
+	# Wait for old SSH to drop (up to 30s) or at least 15s when IP is unchanged.
+	while [ "$_waited" -lt 30 ] && tcp_port_open "$_h" 22; do
+		sleep 2
+		_waited=$((_waited + 2))
+	done
+	_waited=0
+	until tcp_port_open "$_h" 22; do
+		if [ "$_waited" -ge "$_timeout" ]; then
+			return 1
+		fi
+		sleep 3
+		_waited=$((_waited + 3))
+	done
+	sleep 2
+	return 0
 }
 
 ssh_run() {
@@ -206,6 +251,7 @@ while [ $# -gt 0 ]; do
 		--check) MODE="check" ;;
 		--stage1) MODE="stage1" ;;
 		--stage2) MODE="stage2" ;;
+		--auto) MODE="auto" ;;
 		--dir)
 			shift
 			[ $# -gt 0 ] || die "--dir requires a path"
@@ -669,9 +715,33 @@ STAGE 2 LAUNCHED (ssh exit=${rc})!
 EOF
 }
 
+do_auto() {
+	_orig_host="$HOST"
+	do_stage1
+	reset_ssh_session
+	# RAM transition initramfs always boots on 192.168.1.1 with a fresh host key.
+	HOST="192.168.1.1"
+	if [ "$CLEAN_INSTALL" -eq 0 ] && [ -z "$BACKUP_FILE" ] && [ -n "${BKP_LOCAL:-}" ]; then
+		BACKUP_FILE="$BKP_LOCAL"
+	fi
+	if [ "$_orig_host" = "$HOST" ]; then
+		sleep 10
+	fi
+	info "Waiting for G100S-17N3 RAM transition SSH at ${HOST}:22 (up to 180s)..."
+	if ! wait_for_reboot_ssh "$HOST" 180; then
+		if [ "$CLEAN_INSTALL" -eq 1 ]; then
+			die "Timed out waiting for ${HOST}:22. Once reachable, run: $0 --stage2 --dir \"${FW_DIR}\" --host ${HOST} --clean"
+		fi
+		die "Timed out waiting for ${HOST}:22. Once reachable, run: $0 --stage2 --dir \"${FW_DIR}\" --host ${HOST} --backup \"${BACKUP_FILE}\""
+	fi
+	ok "RAM transition SSH is up at ${HOST}:22. Proceeding to Stage 2..."
+	do_stage2
+}
+
 case "$MODE" in
 	check) check_local_images ;;
 	stage1) do_stage1 ;;
 	stage2) do_stage2 ;;
+	auto) do_auto ;;
 	*) die "Invalid mode: $MODE" ;;
 esac
