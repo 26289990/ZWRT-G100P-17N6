@@ -1861,9 +1861,17 @@ return view.extend({
 
 			/* Header status pill */
 			var ponOnline = pon.present === true && isPonStateOnline(pon);
-			if (ponOnline || wan.up === true) {
+			/* A reported WAN interface is authoritative for internet reachability.
+			 * PON O5 alone does not mean the broadband session is connected
+			 * (wrong PPPoE credentials, all multi-dial lines down, etc.). */
+			var wanKnown = !!wan.ifname && typeof wan.up === 'boolean';
+			var netOk = wanKnown ? wan.up === true : ponOnline;
+			if (netOk) {
 				refs.statusWrap.className = 'status';
 				refs.statusText.textContent = '运行正常';
+			} else if (ponOnline) {
+				refs.statusWrap.className = 'status is-warn';
+				refs.statusText.textContent = '宽带未连接';
 			} else {
 				refs.statusWrap.className = 'status is-warn';
 				refs.statusText.textContent = '光口离线';
@@ -1981,7 +1989,6 @@ return view.extend({
 			refs.tempOpt.nodeValue = therm.optical_c != null && isFinite(Number(therm.optical_c)) ? Number(therm.optical_c).toFixed(1) : '--';
 
 			/* Plain-language glance: internet / devices / Wi-Fi / health, with actionable hints */
-			var netOk = ponOnline || wan.up === true;
 			refs.glanceNetVal.textContent = netOk ? '已联网' : '未联网';
 			var netSub = [];
 			if (pon.present === false)
