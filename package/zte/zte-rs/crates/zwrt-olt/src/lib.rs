@@ -170,9 +170,16 @@ impl OmciTransport for LinuxOmciTransport {
         // Re-arm the downlink BWmap before every request: the hardware cycle counter expires
         // after at most 4095 frames (~512 ms), which otherwise starves the ONU's upstream OMCC
         // grant while a multi-request provisioning exchange is in flight.
-        if let Some(keeper) = &self.bwmap_keeper {
-            keeper.rearm()?;
-        }
+        // A failed rearm (e.g. while a ranging SN window owns the BWmap bus) must not fail
+        // the exchange; the serve loop rearms again on its next slice.
+        let rearm = || {
+            if let Some(keeper) = &self.bwmap_keeper {
+                if let Err(e) = keeper.rearm() {
+                    eprintln!("zwrt-olt: BWmap rearm failed during OMCI exchange: {e}");
+                }
+            }
+        };
+        rearm();
         let wire = encode_miniolt_tx_frame(family, onu_id, tx_omci)?;
         let mut guard = self
             .sock
@@ -188,12 +195,16 @@ impl OmciTransport for LinuxOmciTransport {
         // transaction; skip it instead of failing this one on a TCI mismatch.
         let tci = tx_omci.get(..2);
         loop {
-            let payload =
-                exchange_wire_with_deadline(onu_id, deadline, self.cancel, |dl, cancel, buf| {
-                    sock.recv_wire_deadline(buf, dl, cancel)
-                })?;
-            if tci.is_none() || payload.get(..2) == tci {
-                return Ok(payload);
+            // Wait in slices shorter than the ~512 ms BWmap lifetime and rearm between them,
+            // so a long OMCI timeout never starves the upstream grant the reply needs.
+            let slice = (Instant::now() + Duration::from_millis(300)).min(deadline);
+            match exchange_wire_with_deadline(onu_id, slice, self.cancel, |dl, cancel, buf| {
+                sock.recv_wire_deadline(buf, dl, cancel)
+            }) {
+                Ok(payload) if tci.is_none() || payload.get(..2) == tci => return Ok(payload),
+                Ok(_) => {}
+                Err(OltError::Timeout(_)) if Instant::now() < deadline => rearm(),
+                Err(e) => return Err(e),
             }
         }
     }

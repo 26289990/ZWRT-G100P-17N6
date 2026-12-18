@@ -12,6 +12,18 @@
 	compatible = "zte,g100p-17n6", "zte,zx279133";
 };
 
+/*
+ * The SFP/RJ45 combo SEL wiring (PCA9535 @ 0x22 P1_1) is only verified on
+ * G100S/G100P-17N3. 0x22 also carries the Wi-Fi rails and WLAN reset, so do
+ * not let the combo driver touch it on this board.
+ */
+&zx279201 {
+	/delete-property/ zte,sfp-mux-i2c;
+	/delete-property/ zte,sfp-mux-addr;
+	/delete-property/ zte,sfp-mux-reg;
+	/delete-property/ zte,sfp-mux-bit;
+};
+
 &pon_port {
 	/* GN28L96: advertise only modes with distinct factory calibration. */
 	zte,symmetric-10g-bosa;

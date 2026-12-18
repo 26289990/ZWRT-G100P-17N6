@@ -2228,8 +2228,12 @@ impl OltEngine {
             // Huawei/Fiberhome-style devices. Try the remaining standard ME,
             // preserving the first negative status if none succeeds.
             if first_negative.is_none() {
-                let rec = &self.onus[&onu_id];
-                first_negative = Some((outcome, rec.auth_me, rec.loid.clone()));
+                let (me, loid) = self
+                    .onus
+                    .get(&onu_id)
+                    .map(|rec| (rec.auth_me, rec.loid.clone()))
+                    .unwrap_or_default();
+                first_negative = Some((outcome, me, loid));
             }
         }
         if let Some((status, me, loid)) = first_negative {

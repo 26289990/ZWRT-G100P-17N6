@@ -56,10 +56,10 @@ index 09c28cc..bbe2bee 100644
  MODULE_PARM_DESC(fttr_ctrl_en,
  		 "Allow opt-in FTTR laser enable and UX3326S reset via fttr_ctrl (default false; tx_disable=1 always allowed)");
  
-+static char *sfp_combo = "auto";
++static char *sfp_combo = "eth";
 +module_param(sfp_combo, charp, 0444);
 +MODULE_PARM_DESC(sfp_combo,
-+		 "2.5G SFP/RJ45 combo mode: auto (default), eth, sfp (2.5G), or sfp1g (1G)");
++		 "2.5G SFP/RJ45 combo mode: eth (default), auto, sfp (2.5G), or sfp1g (1G)");
 +
 +/* Implemented and exported by zx279133-netdev.c (npu.ko). */
 +extern void zx279133_companion_lan_set_sfp_state(bool active, bool link,
