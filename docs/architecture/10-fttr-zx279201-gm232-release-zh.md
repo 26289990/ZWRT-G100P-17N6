@@ -21,7 +21,7 @@
 | `fc1cffa67d` | 751 **v2**（md5 `cc239de31af848e62bde83325924a840`）：删除 metadata 签名条件，fttr 非 tag 分支对 `!is_fttr` 的 IPv4/IPv6 帧调用 `zx279133_fttr_rx_lookup_gem()`，由 helper 严格按“已学 FTTR SA→active GEM”或“唯一 active GEM+DA=fttr0/上层桥 MAC”恢复 gem_id；普通 eth0 WAN 不变。 |
 | `fd547e4536` | t9 吞吐实测结果并入报告（§8）。 |
 | `2776f8f98d` | t10 通用 ONU 适配（3 文件，+852/-34）：`omci.rs` 解析 ONU-G attr4 `Traffic management option`、ME277 Priority queue/ME278 Traffic scheduler 能力（MIB Upload Next 任意属性子集/截断安全），`select_upstream_priority_queue` 动态选有效上游 PQ（RelatedPort/T-Scheduler 匹配、优先 T-CONT 对应、0x8000/queue0、排除 queue_config>1/错关联），无可用 PQ 时安全尝试 Create ME277 到首个空闲上游实例并在显式拒绝/旧 ONU 时回退；GEM CTP attr4 被拒时 primary→0x8000→0x0000 安全重试并记录 `us_tm_pointer/us_tm_source`；`mock_ont.rs` 新增多厂商变体（ZTE 动态 MIB、Huawei alt PQ 0x8042、FiberHome FHTT PQ 0x8123 经 TS278、Nokia ALCL rate-controlled option1→T-CONT、generic 需 Create 0x8001、Huawei attr4拒绝回退等）；`daemon.rs` auth_me=auto 在某 ME 返回有效负状态后继续尝试另一标准 ME（ITU ONU-G），保留首个负状态；强制 ctc_65530/GM232 路径不变。测试修复：`tests/accel/test_fttr_miniolt.py` 精确匹配 751 新增 helper 定义（避开前向声明），README 加入本报告链接。 |
-| **RC1 规范整改（tag `v3.0.5-fttr-rc1`）** | 报告口径降级 RC1/未封板、添加已验证/待验矩阵与 ignored 说明；产出扁平 `v3.0.5-fttr-rc1/` 目录与 tar.gz；精简 `MD5SUMS.txt`/`SHA256SUMS.txt` + 完整 `MD5SUMS.full.txt`；标注 main 为祖先/可 fast-forward（ahead 11，不擅自合并）；创建 annotated tag `v3.0.5-fttr-rc1`。 |
+| **RC1 规范整改（tag `v3.0.5-fttr-rc1`）** | 报告口径降级 RC1/未封板、添加已验证/待验矩阵与 ignored 说明；产出扁平 `v3.0.5-fttr-rc1/` 目录与 tar.gz；精简 `MD5SUMS.txt`/`SHA256SUMS.txt` + 完整 `MD5SUMS.full.txt`；标注 main 为祖先/可 fast-forward（相对main ahead 12，不擅自合并）；创建 annotated tag `v3.0.5-fttr-rc1`。 |
 
 
 `fttr-gm232-nbif3/` 交付目录（团队工作区，不入 git，避免含跳板机凭据）：`gm232_nbif3_attach.sh`（md5 `4859a2240ae1b209627e2d4591fd0b2b`）、`gm232_nbif3_push.py`、`test_gm232_nbif3_attach.sh`（mock `PASS=69 FAIL=0`）、README、`evidence/`（真机 preflight/apply/verify/snapshot/rollback、TCP 根因、v2/v3候选 E2E 与 t9 原始日志）。
@@ -125,7 +125,7 @@
 | R-01 | 报告/口径称“最终封板完成” | 已整改 | 全文降级为 RC1 候选/未最终封板；标题、§1、§5、本矩阵明确范围。 |
 | R-02 | v3产物目录双层同名嵌套 | 已整改 | 原始归档保留不动；新建扁平 `v3.0.5-fttr-rc1/` 与 tar.gz 为交付；校验和旁附。 |
 | R-03 | MD5SUMS 304项未分类，缺精简校验/报告未覆盖 | 已整改 | 分类说明270/25/8/1；保留完整 `MD5SUMS.full.txt`；新增精简 `MD5SUMS.txt`/`SHA256SUMS.txt`覆盖核心产物+报告。 |
-| R-04 | 分支ahead main、未合并、无tag、merge方式不明 | 已整改 | 确认main为祖先、ahead11、可fast-forward但未强改main；创建 annotated tag `v3.0.5-fttr-rc1`；合并方案见§10。 |
+| R-04 | 分支ahead main、未合并、无tag、merge方式不明 | 已整改 | 确认main为祖先、RC1文档提交后ahead12（t15前为ahead11）、可fast-forward但未强改main；创建 annotated tag `v3.0.5-fttr-rc1`；合并方案见§10。 |
 | R-05 | 1 ignored测试未说明 | 已整改 | §3记录 `ux3326::tests::real_factory_mtd_extracts_and_verifies_500_bytes` 与 `ZWRT_OLT_FACTORY_MTD` 原因。 |
 | R-06 | 报告未列已验证/待验矩阵 | 已整改 | 本节A/B表。 |
 | R-07 | v3/v2版本字符串相同易误认 | 已记录 | §1/§5说明版本字符串相同但core/image md5不同，以md5+tag识别RC1。 |
@@ -156,6 +156,6 @@
 
 ## 10. RC1 Git 状态、Tag 与主流合并方案
 
-- 当前分支：`fix/fttr-zx201-gpio`；改造前HEAD `80d8795ab8`（t15整改提交后为本报告所在提交，tag `v3.0.5-fttr-rc1` 指向它）。
-- `main` = `origin/main` = `9b51fd9be43863d4ff378d0305a1347f4b57eb57`；`git merge-base --is-ancestor main HEAD` 返回0 → **main 是当前分支祖先**；`git rev-list --left-right --count main...HEAD` = `0 11`（RC1分支领先11个提交、落后0）。
+- 当前分支：`fix/fttr-zx201-gpio`；改造前HEAD `80d8795ab8`，t15整改提交后为本报告所在提交，annotated tag `v3.0.5-fttr-rc1` 指向该提交（tag object与target commit完整hash记录在交付根 `RELEASE-TAG.txt`）。
+- `main` = `origin/main` = `9b51fd9be43863d4ff378d0305a1347f4b57eb57`；`git merge-base --is-ancestor main HEAD` 返回0 → **main 是当前分支祖先**；`git rev-list --left-right --count main...HEAD` = `0 12`（含t15文档整改提交；RC1分支领先main 12个提交、落后0；t15前为11）。工作区若有t14等未提交修改，不属于本RC1 tag/镜像。
 - **fast-forward评估**：因为 main 是祖先且 main 无独有提交，技术上`git merge --ff-only fix/fttr-zx201-gpio`可由main快进到RC1 HEAD，无需merge commit/无冲突；但这是候选RC1，**本轮未合并/未推送main、未强推改写主流**。封板确认后才由队长在main执行FF或PR合并（建议保留分支/标签并走仓库CI）；若t14再增提交，则FF目标为新最终HEAD。origin分支已推到与本地RC1 tag同一提交；tag `v3.0.5-fttr-rc1` 为 annotated tag（tag object/message 记录RC1范围与待验声明）。
