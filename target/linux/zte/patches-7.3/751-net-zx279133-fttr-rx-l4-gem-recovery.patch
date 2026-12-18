@@ -1,0 +1,138 @@
+From: ZWRT Team <dev@zwrt.org>
+Subject: [PATCH] net: zte: zx279133: recover FTTR GEM for PPU L4-parsed frames
+
+The ZX279133 PPU overwrites desc->metadata[0][31:16] with the first L3
+header bytes (0x45xx/0x60xx) when it parses TCP/UDP for hash/L4 handling.
+The FTTR RX demux in patch 744 used that field as the subscriber GEM id,
+so ICMP/ARP (not L4-parsed) reached fttr0 while every TCP/UDP frame fell
+through to rx_ndev = eth->ndev (eth0) and was lost to the LAN bridge/NAT.
+
+Detect the overwritten 0x45xx/0x60xx IPv4/IPv6 header signature and
+recover the active subscriber GEM from the FTTR source-MAC table (learned
+from unparsed ARP/ICMP frames).  If the source is not learned yet, accept
+a unicast frame addressed to fttr0 or one of its upper bridge MACs only
+when exactly one traffic GEM is active.  Frames addressed to eth0 WAN MAC
+or with ambiguous multi-GEM mapping keep the original eth0 path.
+
+---
+--- a/drivers/net/ethernet/zte/zx279133-netdev.c
++++ b/drivers/net/ethernet/zte/zx279133-netdev.c
+@@ -2364,6 +2364,47 @@
+ 	return false;
+ }
+ 
++static bool zx279133_fttr_gem_in_list(const struct zx279133_fttr_gems *gems,
++				      u16 gem_id);
++static u16 zx279133_fttr_lookup_mac(struct zx279133_eth *eth,
++				    const u8 *mac);
++
++/*
++ * Recover the subscriber GEM for an FTTR frame whose PPU metadata[0] was
++ * overwritten by the native L4 parser.  Prefer the source-MAC learning table
++ * populated by unparsed ARP/ICMP frames.  If the source is not learned yet,
++ * only accept a unicast frame addressed to the fttr0 port or one of its upper
++ * bridge MACs, and only when exactly one traffic GEM is active.  This keeps
++ * ordinary eth0 WAN traffic (addressed to eth->ndev) untouched.
++ */
++u16 zx279133_fttr_rx_lookup_gem(struct zx279133_eth *eth,
++				const u8 *sa, const u8 *da)
++{
++	struct net_device *fndev;
++	const struct zx279133_fttr_gems *gems;
++	u16 gem;
++
++	if (!eth || !sa || !da)
++		return 0;
++	gem = zx279133_fttr_lookup_mac(eth, sa);
++	rcu_read_lock();
++	gems = rcu_dereference(eth->fttr_gems);
++	if (gem && zx279133_fttr_gem_in_list(gems, gem)) {
++		rcu_read_unlock();
++		return gem;
++	}
++	gem = 0;
++	fndev = rcu_dereference(eth->fttr_ndev);
++	if (!is_multicast_ether_addr(da) && fndev &&
++	    (ether_addr_equal(da, fndev->dev_addr) ||
++	     zx279133_fttr_upper_matches_mac_rcu(fndev, da, 0U)) &&
++	    gems && gems->count == 1U &&
++	    zx279133_fttr_gem_in_list(gems, gems->gems[0]))
++		gem = gems->gems[0];
++	rcu_read_unlock();
++	return gem;
++}
++
+ static bool zx279133_fttr_learn_sa_locked(struct zx279133_fttr_mac_entry *tbl,
+ 					  const u8 *mac, u16 gem_id,
+ 					  unsigned long now, unsigned long age)
+--- a/drivers/net/ethernet/zte/zx279133.h
++++ b/drivers/net/ethernet/zte/zx279133.h
+@@ -1963,6 +1963,8 @@
+ int zx279133_fttr_rx_isolate_learn(struct zx279133_eth *eth,
+ 				   struct net_device *fndev,
+ 				   const struct sk_buff *skb, u16 gem_id);
++u16 zx279133_fttr_rx_lookup_gem(struct zx279133_eth *eth,
++				const u8 *sa, const u8 *da);
+ 
+ static inline int zx279133_fttr_rx_check(struct zx279133_eth *eth,
+ 					 struct net_device *fndev,
+--- a/drivers/net/ethernet/zte/zx279133-idm.c
++++ b/drivers/net/ethernet/zte/zx279133-idm.c
+@@ -1873,6 +1873,7 @@
+ 					     ZX279133_ZX201_TAG_TPID)) {
+ 					u16 gem_id = 0;
+ 					bool is_fttr = false;
++					bool l3_hdr_parsed = false;
+ 
+ 					if (skb->len >= VLAN_ETH_HLEN &&
+ 					    get_unaligned_be16(skb->data + 2 * ETH_ALEN) ==
+@@ -1888,16 +1889,48 @@
+ 						zx201_sw_stripped = true;
+ 						is_fttr = true;
+ 					} else {
++						u32 meta0 = le32_to_cpu(READ_ONCE(desc->metadata[0]));
+ 						u32 meta2 = le32_to_cpu(READ_ONCE(desc->metadata[2]));
+ 						u32 meta3 = le32_to_cpu(READ_ONCE(desc->metadata[3]));
++						u16 meta0_hi = (u16)(meta0 >> 16);
+ 						bool is_lcbus =
+ 							!(meta3 & ZX279133_PPU_META3_HASH_VALID) &&
+ 							(meta2 & 0xffffU) == ZX279133_ZX201_LCBUS_TPID;
+ 
+ 						if (!is_lcbus) {
+-							gem_id = (u16)(le32_to_cpu(READ_ONCE(desc->metadata[0])) >> 16);
++							gem_id = meta0_hi;
+ 							is_fttr = gem_id >= ZX279133_FTTR_GEM_MIN &&
+ 								  gem_id <= ZX279133_FTTR_GEM_MAX;
++							/*
++							 * The native PPU IPv4/IPv6 L4 parser
++							 * replaces metadata[0][31:16] with the
++							 * first L3 header bytes for TCP/UDP.
++							 * Those values can never be a valid GEM
++							 * id (0x45xx/0x60xx > 0xfff).  Recover
++							 * the original subscriber GEM from
++							 * learned SA/DA state below instead of
++							 * leaking the frame to eth0.
++							 */
++							if (!is_fttr && skb->len >= ETH_HLEN) {
++								u16 eth_proto = get_unaligned_be16(skb->data + 2 * ETH_ALEN);
++								bool ip = eth_proto == ETH_P_IP ||
++									  eth_proto == ETH_P_IPV6;
++								bool hdr = ((meta0_hi & 0xf000U) == 0x4000U &&
++									    (meta0_hi >> 8) == 0x45U) ||
++									   (meta0_hi & 0xf000U) == 0x6000U;
++								l3_hdr_parsed = ip && hdr;
++							}
++						}
++					}
++
++					if (l3_hdr_parsed) {
++						u16 recovered = zx279133_fttr_rx_lookup_gem(eth,
++											     skb->data + ETH_ALEN,
++											     skb->data);
++
++						if (recovered) {
++							gem_id = recovered;
++							is_fttr = true;
+ 						}
+ 					}
+ 
