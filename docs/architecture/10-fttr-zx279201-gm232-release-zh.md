@@ -125,7 +125,7 @@
 | R-01 | 报告/口径称“最终封板完成” | 已整改 | 全文降级为 RC1 候选/未最终封板；标题、§1、§5、本矩阵明确范围。 |
 | R-02 | v3产物目录双层同名嵌套 | 已整改 | 原始归档保留不动；新建扁平 `v3.0.5-fttr-rc1/` 与 tar.gz 为交付；校验和旁附。 |
 | R-03 | MD5SUMS 304项未分类，缺精简校验/报告未覆盖 | 已整改 | 分类说明270/25/8/1；保留完整 `MD5SUMS.full.txt`；新增精简 `MD5SUMS.txt`/`SHA256SUMS.txt`覆盖核心产物+报告。 |
-| R-04 | 分支ahead main、未合并、无tag、merge方式不明 | 已整改 | 确认main为祖先、RC1文档提交后ahead12（t15前为ahead11）、可fast-forward但未强改main；创建 annotated tag `v3.0.5-fttr-rc1`；合并方案见§10。 |
+| R-04 | 分支ahead main、未合并、无tag、merge方式不明 | 已整改 | 确认main为祖先；annotated tag `v3.0.5-fttr-rc1` 指向RC1整改初始提交 `6c9f1c499d9e1b10970e09ef59d8c3930cca3b4f`（tag object `cd8bbddeed695cc6fd774b7c2daea0caa9b71ec2`），该提交相对main ahead12/落后0、可fast-forward但未强改main；tag已push且不复用，后续docs-only勘误提交不改变二进制；方案见§10。 |
 | R-05 | 1 ignored测试未说明 | 已整改 | §3记录 `ux3326::tests::real_factory_mtd_extracts_and_verifies_500_bytes` 与 `ZWRT_OLT_FACTORY_MTD` 原因。 |
 | R-06 | 报告未列已验证/待验矩阵 | 已整改 | 本节A/B表。 |
 | R-07 | v3/v2版本字符串相同易误认 | 已记录 | §1/§5说明版本字符串相同但core/image md5不同，以md5+tag识别RC1。 |
@@ -156,6 +156,6 @@
 
 ## 10. RC1 Git 状态、Tag 与主流合并方案
 
-- 当前分支：`fix/fttr-zx201-gpio`；改造前HEAD `80d8795ab8`，t15整改提交后为本报告所在提交，annotated tag `v3.0.5-fttr-rc1` 指向该提交（tag object与target commit完整hash记录在交付根 `RELEASE-TAG.txt`）。
-- `main` = `origin/main` = `9b51fd9be43863d4ff378d0305a1347f4b57eb57`；`git merge-base --is-ancestor main HEAD` 返回0 → **main 是当前分支祖先**；`git rev-list --left-right --count main...HEAD` = `0 12`（含t15文档整改提交；RC1分支领先main 12个提交、落后0；t15前为11）。工作区若有t14等未提交修改，不属于本RC1 tag/镜像。
-- **fast-forward评估**：因为 main 是祖先且 main 无独有提交，技术上`git merge --ff-only fix/fttr-zx201-gpio`可由main快进到RC1 HEAD，无需merge commit/无冲突；但这是候选RC1，**本轮未合并/未推送main、未强推改写主流**。封板确认后才由队长在main执行FF或PR合并（建议保留分支/标签并走仓库CI）；若t14再增提交，则FF目标为新最终HEAD。origin分支已推到与本地RC1 tag同一提交；tag `v3.0.5-fttr-rc1` 为 annotated tag（tag object/message 记录RC1范围与待验声明）。
+- 当前分支：`fix/fttr-zx201-gpio`。**公开且不再移动的 annotated tag `v3.0.5-fttr-rc1`**：tag object `cd8bbddeed695cc6fd774b7c2daea0caa9b71ec2` → target commit `6c9f1c499d9e1b10970e09ef59d8c3930cca3b4f`（RC1整改初始提交，已push origin）。其后分支上仅有文档勘误提交（修正ahead计数与校验命令说明），**不修改任何固件/源码/二进制**；本报告所在HEAD为文档勘误后的分支HEAD，tag不复用、不移动（tag与目标commit完整hash另见交付根 `RELEASE-TAG.txt`）。
+- `main` = `origin/main` = `9b51fd9be43863d4ff378d0305a1347f4b57eb57`；`git merge-base --is-ancestor main v3.0.5-fttr-rc1` 返回0 → **main 是 RC1 tag目标及当前分支祖先**；`git rev-list --left-right --count main...v3.0.5-fttr-rc1` = **`0 12`**（RC1 tag目标领先main 12提交、落后0；t15前HEAD 80d8795ab8领先11）。当前分支因后续doc-only提交再多1，准确值以 `git rev-list --left-right --count main...HEAD` 为准。
+- **fast-forward评估**：因为 main 是祖先且 main 无独有提交，技术上 `git merge --ff-only fix/fttr-zx201-gpio` 可由main快进到分支HEAD（含tag后的docs勘误），无需merge commit/无冲突；但这是候选RC1，**本轮未合并/未推送main、未强推改写主流**。最终封板确认后才由队长在main执行FF或PR合并（建议走仓库CI并保留分支/标签）；若t14再增提交，则FF目标为新最终HEAD并另出下一RC。origin分支已推送RC1 tag目标及后续docs勘误（分支HEAD可能领先tag一个文档提交）；tag `v3.0.5-fttr-rc1` 保持指向 `6c9f1c499d…` 不变。
