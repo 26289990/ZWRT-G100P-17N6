@@ -13,8 +13,10 @@ use crate::hal::{
     grant_flags, ControlMsg, GemRoute, GrantEntry, OltError, OnuSerial, OnuState, PonFamily,
     PonMacHal, RangingMeta, Result,
 };
+#[cfg(test)]
+use crate::regs::top;
 use crate::regs::{
-    self, gpon as reg, greg, top, GponBwmapEntry, GponDgemAesEntry, GponPloamuInfo, GponSnRamEntry,
+    self, gpon as reg, greg, GponBwmapEntry, GponDgemAesEntry, GponPloamuInfo, GponSnRamEntry,
     GponTcontEntry, IndirBase,
 };
 
@@ -644,18 +646,13 @@ impl GponMacHal {
         )?;
         self.bus
             .write32(regs::pon_reg(reg::GURX_PONRST, pon), reg::GURX_PONRST_DEFAULT)?;
-        // `set_gpon_urx_pon_201(link, sym_mode)`: bit 18 (`urx2urc_sym_mode_sel`) selects
-        // 2.488G symmetric FTTR (`1` -> `0x07fd_07ff`) vs 1.244G asymmetric GPON (`0` -> `0x07f9_07ff`).
-        let gurx_pon_201_val = if self.family == PonFamily::GponSym {
-            reg::GURX_PON_201_SYM_MODE_SEL | reg::GURX_PON_201_SN_DUAL_ALLOCID_DEFAULT
-        } else {
-            reg::GURX_PON_201_SN_DUAL_ALLOCID_DEFAULT
-        };
+        // Verified on live stock G100S-17N3 (vid=14): `0x030251 = 0x07fd_07ff`
+        // (bit 18 `urx2urc_sym_mode_sel = 1`) for both GPON and GPON-SYM.
         self.update_fields(
             pon,
             reg::GURX_PON_201,
             reg::GURX_PON_201_SYM_MODE_SEL | reg::GURX_PON_201_SN_DUAL_ALLOCID_MASK,
-            gurx_pon_201_val,
+            reg::GURX_PON_201_SYM_MODE_SEL | reg::GURX_PON_201_SN_DUAL_ALLOCID_DEFAULT,
         )?;
         self.bus.write32(regs::pon_reg(reg::GURX_AES_SM4, pon), 0)?;
 
@@ -878,12 +875,6 @@ impl PonMacHal for GponMacHal {
                 )?;
                 return Err(OltError::SafetyInterlock(
                     "GPON 激光安全联锁未解锁，禁止清除 pondis_soft".to_string(),
-                ));
-            }
-            let legacy_dis = self.bus.read32(top::REG_MINIOLT_TX_DIS)?;
-            if (legacy_dis & top::MINIOLT_TX_DIS_BIT) != 0 {
-                return Err(OltError::SafetyInterlock(
-                    "硬件主关光寄存器仍处于关断状态，禁止开启下行激光".to_string(),
                 ));
             }
         }
@@ -1619,14 +1610,7 @@ mod tests {
                     (0x030291, 0x142e),
                     (0x030292, 0x1430),
                     (0x030225, 0xa62e_9939),
-                    (
-                        0x030251,
-                        if family == PonFamily::GponSym {
-                            0x07fd_07ff
-                        } else {
-                            0x07f9_07ff
-                        },
-                    ),
+                    (0x030251, 0x07fd_07ff),
                     (0x030ac0, 0x40300),
                     (0x030ac1, 0x5528_202c),
                     (0x030ac8, 0x100000),
@@ -1818,15 +1802,10 @@ mod tests {
             let hal = GponMacHal::new(bus.clone(), family).unwrap();
             hal.init_link(0).unwrap();
 
-            let (expected_xgpon_sel, expected_gurx_pon_201) = if family == PonFamily::GponSym {
-                (0x0000_0f54, 0x07fd_07ff)
-            } else {
-                (0x0000_0954, 0x07f9_07ff)
-            };
-            assert_eq!(bus.peek_reg(greg::XGPON_SEL), expected_xgpon_sel);
+            assert_eq!(bus.peek_reg(greg::XGPON_SEL), 0x0000_0f54);
             assert_eq!(bus.peek_reg(greg::OPT_CTRL_CFG), 0x0000_0008);
-            // Verify RMW on 0x030251 preserves [29:19]=0xff & [17:14]=4 while setting bit18 per mode & [13:0]=0x7ff
-            assert_eq!(bus.peek_reg(reg::GURX_PON_201), expected_gurx_pon_201);
+            // Verify RMW on 0x030251 preserves [29:19]=0xff & [17:14]=4 while setting bit18=1 & [13:0]=0x7ff
+            assert_eq!(bus.peek_reg(reg::GURX_PON_201), 0x07fd_07ff);
             assert_eq!(bus.peek_reg(pub_fabric::BRIDGE_XMAC1_TX_SHORT_BYTENUM), 17);
             assert_eq!(bus.peek_reg(pub_fabric::BRIDGE_XMAC1_RX_SHORT_BYTENUM), 21);
             assert_eq!(

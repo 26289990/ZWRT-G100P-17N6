@@ -321,21 +321,19 @@ pub trait Zx279201Bus: Send + Sync {
         0
     }
 
-    /// Checks hardware readback of the dual-register TXDisable interlock (`0x004400` + `0x030400`).
-    /// Returns `true` when laser emission is safely disabled (either register asserts TXDisable=1).
+    /// Checks hardware readback of the FPP TXDisable interlock (`0x030400` bit 0, `pondis_soft`).
+    /// Legacy `0x004400` aliases TOP CRM `0x000000` (`0x40104051` on stock with laser ON) on
+    /// ZX279201 (`0x201d`) and is not a TXDisable gate.
     /// Rejects `0xffff_ffff` all-ones SPI bus-hang sentinel values instead of treating bit 0 as safe.
     fn is_laser_disabled_hw(&self) -> Result<bool> {
-        let legacy = self.read32(top::REG_MINIOLT_TX_DIS)?;
         let gpon_tx = self.read32(gpon::GDTX_TX_CFG)?;
-        if legacy == 0xffff_ffff || gpon_tx == 0xffff_ffff {
+        if gpon_tx == 0xffff_ffff {
             return Err(OltError::Bus(format!(
-                "读取硬件激光关断状态寄存器异常 (0x{:06x}=0x{legacy:08x}, 0x{:06x}=0x{gpon_tx:08x})，疑似 SPI 总线挂死",
-                top::REG_MINIOLT_TX_DIS,
+                "读取硬件激光关断状态寄存器异常 (0x{:06x}=0x{gpon_tx:08x})，疑似 SPI 总线挂死",
                 gpon::GDTX_TX_CFG
             )));
         }
-        Ok((legacy & top::MINIOLT_TX_DIS_BIT) != 0
-            || (gpon_tx & gpon::GDTX_TX_CFG_PONDIS_SOFT) != 0)
+        Ok((gpon_tx & gpon::GDTX_TX_CFG_PONDIS_SOFT) != 0)
     }
 }
 
@@ -1078,8 +1076,8 @@ impl InMemoryBus {
         // Active-low UX3326S GPIO6 reset held LOW on cold boot; inner link up.
         st.regs.insert(top::REG_GPIO_DIR_OUT, 0x0000_0000);
         st.regs.insert(top::REG_INNER_LINK, 0x0000_0003);
-        // Fail-safe boot defaults: all laser TXDisable bits = 1
-        st.regs.insert(top::REG_MINIOLT_TX_DIS, top::MINIOLT_TX_DIS_BIT);
+        // Legacy 0x004400 aliases TOP CRM 0x000000 (`0x40104051` on stock with laser ON).
+        st.regs.insert(top::REG_MINIOLT_TX_DIS, 0x4010_4051);
         st.regs.insert(gpon::GDTX_TX_CFG, gpon::GDTX_TX_CFG_PONDIS_SOFT);
         st.regs.insert(xgpon::XGDTX_TX_CFG, xgpon::XGDTX_TX_CFG_PONDIS);
         st.regs.insert(regs::pub_fabric::PUB_INIT_DONE, 1);
@@ -1098,14 +1096,15 @@ impl InMemoryBus {
         }
     }
 
-    /// Sets the simulated kernel `zx201_laser_allowed` interlock state and mirrors `0x004400`.
+    /// Sets the simulated kernel `zx201_laser_allowed` interlock state.
+    /// Granting permission leaves `0x030400` bit 0 asserted so calibration still sees
+    /// laser-OFF until `set_tx_enable(true)` clears it; revoking permission re-asserts
+    /// both GPON (`0x030400`) and XG(S)-PON (`0x030800`) disable bits. Legacy `0x004400`
+    /// stays untouched because it aliases TOP CRM `0x000000` (`0x40104051`).
     pub fn set_laser_allowed(&self, allowed: bool) {
         self.laser_allowed.store(allowed, Ordering::SeqCst);
-        let mut st = self.state.lock().unwrap();
-        if allowed {
-            st.regs.insert(top::REG_MINIOLT_TX_DIS, 0);
-        } else {
-            st.regs.insert(top::REG_MINIOLT_TX_DIS, top::MINIOLT_TX_DIS_BIT);
+        if !allowed {
+            let mut st = self.state.lock().unwrap();
             let cur = st.regs.get(&gpon::GDTX_TX_CFG).copied().unwrap_or(0);
             st.regs
                 .insert(gpon::GDTX_TX_CFG, cur | gpon::GDTX_TX_CFG_PONDIS_SOFT);
@@ -2967,25 +2966,6 @@ impl LaserSafetyGuard {
             }
         }
 
-        match self.bus.read32(top::REG_MINIOLT_TX_DIS) {
-            Ok(v) if v == 0xffff_ffff => {
-                first_err.get_or_insert_with(|| {
-                    OltError::Bus("关光后回读主关光位 0x004400 异常 (0xffffffff)".to_string())
-                });
-            }
-            Ok(v) if (v & top::MINIOLT_TX_DIS_BIT) == 0 => {
-                first_err.get_or_insert_with(|| {
-                    OltError::SafetyInterlock(format!(
-                        "关光后主关光位 0x004400 未置 1 (0x{v:08x})"
-                    ))
-                });
-            }
-            Ok(_) => {}
-            Err(e) => {
-                first_err.get_or_insert(e);
-            }
-        }
-
         if let Some(ref status_path) = self.fttr_status_path {
             match read_fttr_sysfs_status(status_path) {
                 Ok(st) if !st.confirms_laser_off() => {
@@ -3051,7 +3031,7 @@ impl LaserSafetyGuard {
 
     /// Requests laser emission ONLY when explicitly authorized by caller AND verified by hardware/sysfs:
     /// - When `fttr_ctrl` is bound: writes `"tx_disable=0\n"`, then MUST read back `laser_allowed=1`
-    ///   (and `tx_disable != 1`) from `fttr_status` sysfs AND `0x004400 bit 0 == 0` via SPI.
+    ///   (and `tx_disable != 1`) from `fttr_status` sysfs AND `0x030400 bit 0 == 0` via SPI.
     /// - Never fakes `laser_allowed=true` if readback fails; immediately forces safe laser OFF.
     pub fn request_laser_on(
         &self,
@@ -3114,15 +3094,15 @@ impl LaserSafetyGuard {
                 )));
             }
 
-            let tx_dis = self.bus.read32(top::REG_MINIOLT_TX_DIS)?;
-            if tx_dis == 0xffff_ffff {
+            let tx_cfg = self.bus.read32(gpon::GDTX_TX_CFG)?;
+            if tx_cfg == 0xffff_ffff {
                 return Err(OltError::Bus(
-                    "读取硬件主关光位 0x004400 返回全 1 异常 (0xffffffff)".to_string(),
+                    "读取硬件 GPON TX 控制寄存器 0x030400 返回全 1 异常 (0xffffffff)".to_string(),
                 ));
             }
-            if (tx_dis & top::MINIOLT_TX_DIS_BIT) != 0 {
+            if (tx_cfg & gpon::GDTX_TX_CFG_PONDIS_SOFT) != 0 {
                 return Err(OltError::SafetyInterlock(
-                    "硬件主关光位 0x004400 仍处于关断状态".to_string(),
+                    "硬件关光位 0x030400 bit 0 仍处于关断状态".to_string(),
                 ));
             }
 
@@ -3148,16 +3128,11 @@ impl LaserSafetyGuard {
             ));
         }
 
-        let tx_dis = self.bus.read32(top::REG_MINIOLT_TX_DIS)?;
-        if tx_dis == 0xffff_ffff {
+        let tx_cfg = self.bus.read32(gpon::GDTX_TX_CFG)?;
+        if tx_cfg == 0xffff_ffff {
             return Err(OltError::Bus(
-                "读取硬件主关光位 0x004400 返回全 1 异常 (0xffffffff)，拒绝解除 MAC 激光静默"
+                "读取硬件 GPON TX 控制寄存器 0x030400 返回全 1 异常 (0xffffffff)，拒绝解除 MAC 激光静默"
                     .to_string(),
-            ));
-        }
-        if (tx_dis & top::MINIOLT_TX_DIS_BIT) != 0 {
-            return Err(OltError::SafetyInterlock(
-                "硬件主关光位仍处于关断状态，拒绝解除 MAC 激光静默".to_string(),
             ));
         }
 
@@ -3337,14 +3312,17 @@ mod tests {
             assert!(!bus.is_laser_allowed());
             assert_eq!(fs::read_to_string(&tmp_ctrl).unwrap(), "tx_disable=1\n");
 
-            // Kernel reports full complete fttr_status with laser_allowed=1 AND tx_disable=0, AND 0x004400 cleared -> succeeds!
+            // Kernel reports full complete fttr_status with laser_allowed=1 AND tx_disable=0, AND 0x030400 bit 0 cleared -> succeeds!
             xcvr.initialize(bus.as_ref(), false).unwrap();
             fs::write(
                 &tmp_status,
                 "ready=1 chip_id=0x201d0000 pon_abs=0 bob_reset_n=1 tx_disable=0 fttr_ctrl_en=1 pon_configured=1 compat_active=1 laser_allowed=1\n",
             )
             .unwrap();
-            bus.seed_reg(top::REG_MINIOLT_TX_DIS, 0);
+            bus.seed_reg(
+                gpon::GDTX_TX_CFG,
+                bus.peek_reg(gpon::GDTX_TX_CFG) & !gpon::GDTX_TX_CFG_PONDIS_SOFT,
+            );
             guard.request_laser_on(true, &mut xcvr).unwrap();
             assert!(guard.is_laser_active());
             assert!(bus.is_laser_allowed());
@@ -3409,7 +3387,6 @@ mod tests {
             // If fttr_status falsely has tx_disable=1 alongside laser_allowed=1 -> MUST reject!
             let mut xcvr = calibrated_xcvr(&bus);
             fs::write(&tmp_status, "pon_abs=0 bob_reset_n=1 tx_disable=1 laser_allowed=1\n").unwrap();
-            bus.seed_reg(top::REG_MINIOLT_TX_DIS, 0);
             let err = guard.request_laser_on(true, &mut xcvr).unwrap_err().to_string();
             assert!(err.contains("完整回读未确认允许开光"));
             assert!(err.contains("安全关光校验失败"));
@@ -3744,7 +3721,7 @@ mod tests {
 
         // All-ones SPI sentinel on TXDisable / indirect status must fail as Bus error
         let dead_bus = Arc::new(InMemoryBus::new_zx279201());
-        dead_bus.seed_reg(top::REG_MINIOLT_TX_DIS, 0xffff_ffff);
+        dead_bus.seed_reg(gpon::GDTX_TX_CFG, 0xffff_ffff);
         assert!(matches!(
             dead_bus.is_laser_disabled_hw(),
             Err(OltError::Bus(_))

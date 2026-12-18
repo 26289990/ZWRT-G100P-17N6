@@ -407,23 +407,6 @@ fn run_one_shot_laser_off(
                 }
             }
         }
-
-        match linux_bus.read32(top::REG_MINIOLT_TX_DIS) {
-            Ok(v) if v == 0xffff_ffff => {
-                hard_err.get_or_insert_with(|| {
-                    "关光后回读主关光位 0x004400 异常 (0xffffffff)".to_string()
-                });
-            }
-            Ok(v) if (v & top::MINIOLT_TX_DIS_BIT) == 0 => {
-                hard_err.get_or_insert_with(|| {
-                    format!("关光后硬件主关光位 0x004400 未置 1 (0x{v:08x})")
-                });
-            }
-            Ok(_) => {}
-            Err(e) => {
-                hard_err.get_or_insert_with(|| format_olt_error_zh(&e));
-            }
-        }
     }
 
     if let Some(ctrl) = linux_bus.fttr_ctrl_path() {
@@ -1012,7 +995,11 @@ mod integration_tests {
                     "ready=1 chip_id=0x201d0000 pon_abs=0 bob_reset_n=1 tx_disable=0 fttr_ctrl_en=1 pon_configured=1 compat_active=1 laser_allowed=1\n",
                 )
                 .unwrap();
-                self.bus.seed_reg(crate::regs::top::REG_MINIOLT_TX_DIS, 0);
+                let cur = self.bus.peek_reg(crate::regs::gpon::GDTX_TX_CFG);
+                self.bus.seed_reg(
+                    crate::regs::gpon::GDTX_TX_CFG,
+                    cur & !crate::regs::gpon::GDTX_TX_CFG_PONDIS_SOFT,
+                );
             }
             Ok(())
         }
@@ -1461,7 +1448,11 @@ mod integration_tests {
                     "ready=1 chip_id=0x201d0000 pon_abs=0 bob_reset_n=1 tx_disable=0 fttr_ctrl_en=1 pon_configured=1 compat_active=1 laser_allowed=1\n",
                 )
                 .unwrap();
-                bus.seed_reg(crate::regs::top::REG_MINIOLT_TX_DIS, 0);
+                let cur = bus.peek_reg(crate::regs::gpon::GDTX_TX_CFG);
+                bus.seed_reg(
+                    crate::regs::gpon::GDTX_TX_CFG,
+                    cur & !crate::regs::gpon::GDTX_TX_CFG_PONDIS_SOFT,
+                );
                 guard.request_laser_on(true, &mut xcvr).unwrap();
                 let last_cmd = fs::read_to_string(&ctrl).unwrap();
                 assert!(

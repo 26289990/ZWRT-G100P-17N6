@@ -15,8 +15,10 @@ use crate::hal::{
     grant_flags, ControlMsg, GemRoute, GrantEntry, OltError, OnuSerial, OnuState, PonFamily,
     PonMacHal, RangingMeta, Result,
 };
+#[cfg(test)]
+use crate::regs::top;
 use crate::regs::{
-    self, epon as reg, gpon as gpon_reg, top, EponDynamicCfgEntry, EponLlidCfgEntry,
+    self, epon as reg, gpon as gpon_reg, EponDynamicCfgEntry, EponLlidCfgEntry,
     EponLocalTlvEntry, EponSsaGrantEntry, IndirBase,
 };
 
@@ -463,12 +465,6 @@ impl PonMacHal for EponMacHal {
                 }
                 return Err(OltError::SafetyInterlock(
                     "EPON 激光安全联锁未解锁，禁止开启光发射".to_string(),
-                ));
-            }
-            let legacy_dis = self.bus.read32(top::REG_MINIOLT_TX_DIS)?;
-            if (legacy_dis & top::MINIOLT_TX_DIS_BIT) != 0 {
-                return Err(OltError::SafetyInterlock(
-                    "硬件主关光位处于关断状态，禁止开启 EPON 下行激光".to_string(),
                 ));
             }
         }

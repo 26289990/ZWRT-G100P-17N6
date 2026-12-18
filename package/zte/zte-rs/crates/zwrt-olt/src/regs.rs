@@ -141,8 +141,10 @@ pub mod top {
     /// Expected upper 16 bits (`val >> 16`) of `REG_CHIP_ID` for ZX279201 silicon.
     pub const CHIP_ID_ZX279201: u16 = 0x201d;
 
-    /// Legacy hardware laser TXDisable register (bit 0 = 1 forces 1490nm laser OFF).
-    /// Read-only via `/dev/peripheral` ioctl; controlled via kernel `fttr_ctrl` sysfs.
+    /// Legacy XPP TXDisable offset (`0x004400`).
+    /// On ZX279201 (`0x201d`), this address aliases TOP CRM `0x000000` (live stock reads
+    /// `0x40104051` even with laser ON at `0x030400 = 0x36`). Retained read-only for
+    /// diagnostics; the authoritative TXDisable bit is `gpon::GDTX_TX_CFG` (`0x030400` bit 0).
     pub const REG_MINIOLT_TX_DIS: u32 = 0x004400;
     pub const MINIOLT_TX_DIS_BIT: u32 = 1 << 0;
 
@@ -323,14 +325,13 @@ pub mod greg {
     /// `ponmac_rx_en[24], oversampling_sel[11], gpon_sym_sel[10], gpon_bcdr_ratesel[9],
     /// bit_order_en[8], xgpon_bcdr_set_pol[6:2], xgpon_bcdr_pol[1], xgpon_sel[0]`.
     ///
-    /// Verified from `xpondrvARM32.bin` (`g_ponmac_greg_xgpon_sel_reg` at `0x005b2200`, `fpp_dev_init`
-    /// at `0x151f8..0x15258`):
-    /// - Asymmetric 1.244G GPON (`PonFamily::Gpon`): `0x0000_0954` (`oversampling_sel=1`,
-    ///   `gpon_sym_sel=0`, `gpon_bcdr_ratesel=0`, `bit_order_en=1`, `xgpon_bcdr_set_pol=0x15`).
-    /// - Symmetric 2.488G FTTR (`PonFamily::GponSym`): `0x0000_0f54` (`oversampling_sel=1`,
-    ///   `gpon_sym_sel=1`, `gpon_bcdr_ratesel=1`, `bit_order_en=1`, `xgpon_bcdr_set_pol=0x15`).
+    /// Verified from `xpondrvARM32.bin` (`fpp_dev_init` `0x0f54` on both 17N3 and 17N6),
+    /// `plat_132.ko` `mode_gpon_syn_cfg_201` (`0x060048 = 0x0f1ceb2a`), and live stock
+    /// G100S-17N3 (`vid=14`) hardware (`0x03004a = 0x00000f54`, `0x030251 = 0x07fd07ff`):
+    /// ZX279201 runs the PON SerDes in 2.488G symmetric mode with 2x oversampling (`0x0f54`)
+    /// for both `PonFamily::Gpon` and `PonFamily::GponSym`.
     pub const XGPON_SEL: u32 = 0x03004a;
-    pub const XGPON_SEL_GPON_DEFAULT: u32 = 0x0000_0954;
+    pub const XGPON_SEL_GPON_DEFAULT: u32 = 0x0000_0f54;
     pub const XGPON_SEL_GPON_SYM_DEFAULT: u32 = 0x0000_0f54;
     pub const XGPON_SEL_XGPON_DEFAULT: u32 = 0x0000_0f55;
     pub const XGPON_SEL_BIT_ORDER_EN: u32 = 1 << 8;

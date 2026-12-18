@@ -131,21 +131,15 @@ pub fn init_stage_a(bus: &dyn Zx279201Bus, pon: u8, family: PonFamily) -> Result
     )?;
 
     // 4. Mode mux (`0x03004a` `xgpon_sel` + XEPON mode selector for 10G-EPON).
-    // NOTE: Verified from `xpondrvARM32.bin` (`fpp_dev_init`):
-    // - `PonFamily::Gpon` (1.244G US asymmetric GPON): `0x0954` (oversampling_sel=1, gpon_sym_sel=0, gpon_bcdr_ratesel=0).
-    // - `PonFamily::GponSym` (2.488G US symmetric FTTR): `0x0f54` (oversampling_sel=1, gpon_sym_sel=1, gpon_bcdr_ratesel=1).
-    // NEVER write `0x030018` (`EPON_GPON_CFG`).
+    // NOTE: Verified from stock G100S-17N3 (vid=14) hardware (`0x03004a = 0x0f54`,
+    // `0x060048 = 0x0f1ceb2a`) and `xpondrvARM32.bin` (`fpp_dev_init`): ZX279201 always
+    // writes `0x0f54` (2.488G symmetric SerDes + 2x oversampling) for both GPON and
+    // GPON-SYM. NEVER write `0x030018` (`EPON_GPON_CFG`).
     match family {
-        PonFamily::Gpon => {
+        PonFamily::Gpon | PonFamily::GponSym => {
             bus.write32(
                 regs::pon_reg(greg::XGPON_SEL, pon),
                 greg::XGPON_SEL_GPON_DEFAULT,
-            )?;
-        }
-        PonFamily::GponSym => {
-            bus.write32(
-                regs::pon_reg(greg::XGPON_SEL, pon),
-                greg::XGPON_SEL_GPON_SYM_DEFAULT,
             )?;
         }
         PonFamily::XgPon | PonFamily::XgsPon => {
@@ -334,13 +328,8 @@ mod tests {
                 bus.peek_reg(greg::PONMAC_CLK_GATING_CTRL),
                 family.clock_gate_reg_val()
             );
-            if family == PonFamily::Gpon {
+            if matches!(family, PonFamily::Gpon | PonFamily::GponSym) {
                 assert_eq!(bus.peek_reg(greg::XGPON_SEL), greg::XGPON_SEL_GPON_DEFAULT);
-            } else if family == PonFamily::GponSym {
-                assert_eq!(
-                    bus.peek_reg(greg::XGPON_SEL),
-                    greg::XGPON_SEL_GPON_SYM_DEFAULT
-                );
             }
             assert_eq!(bus.peek_reg(pub_fabric::MOPC_EN), 1);
             assert_eq!(

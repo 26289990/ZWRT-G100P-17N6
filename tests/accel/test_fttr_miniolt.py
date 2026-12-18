@@ -338,30 +338,28 @@ int main(void)
     assert(!zx201_miniolt_reg_allowed(0x0a0000U, true));
     assert(!zx201_miniolt_reg_allowed(0x0b0036U, true));
 
-    /* Fail-safe dual-register assertion even when legacy write fails */
+    /* Fail-safe FPP TXDisable (0x030400 bit 0) without touching legacy alias 0x004400 */
     struct regmap m1 = { 0 };
+    m1.saw_legacy = 0x40104051U; /* aliases TOP CRM 0x000000 */
     zx201_laser_allowed = true;
     assert(zx201_assert_laser_off_locked(&m1) == 0);
     assert(!zx201_laser_allowed);
-    assert(m1.saw_legacy == ZX201_MINIOLT_TX_DIS_BIT);
+    assert(m1.saw_legacy == 0x40104051U);
     assert(m1.saw_gpon == ZX201_GPON_DTX_PONDIS_SOFT);
 
-    struct regmap m2 = { .fail_legacy = -5, .fail_gpon = 0 };
+    struct regmap m2 = { .saw_legacy = 0x40104051U, .fail_legacy = -5, .fail_gpon = -5 };
     zx201_laser_allowed = true;
     assert(zx201_assert_laser_off_locked(&m2) == -5);
     assert(zx201_laser_allowed && zx201_shutdown_failed);
-    assert(m2.saw_legacy == ZX201_MINIOLT_TX_DIS_BIT);
+    assert(m2.saw_legacy == 0x40104051U);
     assert(m2.saw_gpon == ZX201_GPON_DTX_PONDIS_SOFT);
     struct zx201_interlock st;
     assert(!zx201_read_interlock_locked(&m2, &st));
-    m2.fail_legacy = 0;
-    m2.fail_gpon = -5;
-    assert(zx201_assert_laser_off_locked(&m2) == -5);
-    assert(zx201_laser_allowed && !zx201_read_interlock_locked(&m2, &st));
     m2.fail_gpon = 0;
     assert(zx201_assert_laser_off_locked(&m2) == 0);
+    assert(!zx201_laser_allowed && !zx201_shutdown_failed);
     assert(zx201_read_interlock_locked(&m2, &st) && st.tx_disable);
-    unsigned int regs[] = { ZX201_REG_MINIOLT_TX_DIS, ZX201_REG_GPON_DTX_TX_CFG,
+    unsigned int regs[] = { ZX201_REG_GPON_DTX_TX_CFG,
                             ZX201_REG_GPIO_DIR_OUT, ZX201_REG_GPIO_IN };
     for (unsigned int i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
         m2.fail_read = regs[i];
@@ -371,11 +369,10 @@ int main(void)
         assert(!zx201_read_interlock_locked(&m2, &st));
         m2.invalid_read = 0;
     }
+    /* Laser ON at 0x030400 while 0x004400 remains 0x40104051 (bit 0 = 1) must succeed */
     m2.saw_gpon = 0;
-    assert(!zx201_read_interlock_locked(&m2, &st));
-    m2.saw_legacy = 0;
     assert(zx201_read_interlock_locked(&m2, &st) && !st.tx_disable);
-    m2.fail_legacy = m2.fail_gpon = -5;
+    m2.fail_gpon = -5;
     m2.fail_read = ZX201_REG_GPON_DTX_TX_CFG;
     assert(zx201_assert_laser_off_locked(&m2) == -5);
     assert(!zx201_laser_allowed && !zx201_read_interlock_locked(&m2, &st));
@@ -392,6 +389,7 @@ int main(void)
 
         base_prof = src[src.index('static const struct reg_sequence zx201_pon_gpon_profile[] = {'):
                         src.index('/* The CPU-facing 10GBASE-R UNI profile')]
+        gpio_init_fn = extract_func(src, 'static int zx201_init_fttr_gpios_locked(')
         poff_fn = extract_func(src, 'static void zx201_pon_power_off_locked(')
         pon_fn = extract_func(src, 'static int zx201_pon_power_on_locked(')
         pshow_fn = extract_func(src, 'static ssize_t miniolt_power_show(')
@@ -421,7 +419,10 @@ typedef long ssize_t;
 #define ZX201_PON_PLL_STATUS 0x060054U
 #define ZX201_PON_PLL_LOCK BIT(0)
 #define ZX201_GPIO_OUT_REG 0x000038U
+#define ZX201_REG_GPIO_DIR_OUT ZX201_GPIO_OUT_REG
+#define ZX201_GPIO_DATA_BIT(pin) BIT((pin) & 0x7U)
 #define ZX201_UX3326_RST_N_BIT BIT(6)
+#define ZX201_GPIO_G100_STOCK_INIT 0xffa70018U
 #define ZX201_REG_MINIOLT_TX_DIS 0x004400U
 #define ZX201_MINIOLT_TX_DIS_BIT BIT(0)
 #define ZX201_REG_GPON_DTX_TX_CFG 0x030400U
@@ -433,7 +434,7 @@ struct device_node { int unused; };
 struct device { struct device_node *of_node; void *drvdata; };
 struct device_attribute { int unused; };
 struct regmap {
-    u32 r_48, r_4c, r_c0;
+    u32 r_38, r_48, r_4c, r_c0;
     unsigned int pon_enabled, power_offs, writes_total, laser_off_calls;
 };
 
@@ -452,6 +453,15 @@ static int reg_calls;
 #define mutex_lock(l) assert(!(*(l))++)
 #define mutex_unlock(l) assert(!(--(*(l))))
 #define lockdep_assert_held(l) assert(*(l) == 1)
+static const char *mock_machine = "zte,g100s-17n3";
+static bool of_machine_is_compatible(const char *compat) {
+    return mock_machine && !strcmp(mock_machine, compat);
+}
+static int regmap_update_bits(struct regmap *map, unsigned int reg, unsigned int mask, unsigned int val) {
+    if (reg == ZX201_REG_GPIO_DIR_OUT)
+        map->r_38 = (map->r_38 & ~mask) | (val & mask);
+    return 0;
+}
 #define of_property_read_bool(np, k) ((void)(np), (void)(k), false)
 #define of_property_present(np, k) ((void)(np), (void)(k), false)
 #define dev_info(...) ((void)0)
@@ -510,7 +520,7 @@ static int regmap_clear_bits(struct regmap *map, unsigned int reg, unsigned int 
 #define regmap_read_poll_timeout(map, reg, val, cond, us, to) \
     ((void)(map), (void)(reg), (void)(us), (void)(to), (val) = ZX201_PON_PLL_LOCK, (cond) ? 0 : -ETIMEDOUT)
 
-''' + base_prof + '\n' + poff_fn + '\n' + pon_fn + '\n' + pshow_fn + '\n' + pstore_fn + '\n' + fstore_fn + '''
+''' + base_prof + '\n' + gpio_init_fn + '\n' + poff_fn + '\n' + pon_fn + '\n' + pshow_fn + '\n' + pstore_fn + '\n' + fstore_fn + '''
 int main(void) {
     struct regmap map = {0};
     struct device dev = { .drvdata = &map };
@@ -521,6 +531,7 @@ int main(void) {
     assert(miniolt_power_store(&dev, &attr, "gpon\\n", 5) == 5);
     assert(zx201_pon_serdes_enabled && !zx201_pon_serdes_gpon_sym);
     assert(map.pon_enabled && !zx201_laser_allowed && map.laser_off_calls == 1);
+    assert(map.r_38 == 0xffa70018U);
     assert(map.r_48 == 0x071ceb2aU && map.r_4c == 0x62002200U && map.r_c0 == 0x0091e048U);
     miniolt_power_show(&dev, &attr, buf);
     assert(!strcmp(buf, "1\\n"));
@@ -540,6 +551,7 @@ int main(void) {
     /* 4. Switching back via fttr_ctrl "enable=gpon" power-cycles cleanly to 1.244G */
     assert(fttr_ctrl_store(&dev, &attr, "enable=gpon\\n", 12) == 12);
     assert(map.power_offs == 2 && !zx201_pon_serdes_gpon_sym);
+    assert(map.r_38 == 0xffa70018U);
     assert(map.r_48 == 0x071ceb2aU && map.r_4c == 0x62002200U && map.r_c0 == 0x0091e048U);
 
     /* 5. Power off ("0") and legacy "1" -> 2.488G GPON-SYM */
@@ -556,6 +568,19 @@ int main(void) {
     miniolt_serdes = 0;
     assert(miniolt_power_store(&dev, &attr, "gpon\\n", 5) == -ENODEV);
     assert(miniolt_power_store(&dev, &attr, "badmode\\n", 8) == -EINVAL);
+
+    /* 7. Preserve GPIO6=1 on G100P-17N3 and skip 0x000038 init on non-G100 boards */
+    miniolt_serdes = -1;
+    mock_machine = "zte,g100p-17n3-256m";
+    map.r_38 = 0x00000040U;
+    assert(miniolt_power_store(&dev, &attr, "0\\n", 2) == 2);
+    assert(miniolt_power_store(&dev, &attr, "gpon-sym\\n", 9) == 9);
+    assert(map.r_38 == 0xffa70058U);
+    mock_machine = "zte,g7615av5";
+    map.r_38 = 0x00000000U;
+    assert(miniolt_power_store(&dev, &attr, "0\\n", 2) == 2);
+    assert(miniolt_power_store(&dev, &attr, "gpon-sym\\n", 9) == 9);
+    assert(map.r_38 == 0x00000000U);
     return 0;
 }
 ''')
