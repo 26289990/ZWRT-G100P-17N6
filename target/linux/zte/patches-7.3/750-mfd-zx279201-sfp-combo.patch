@@ -16,9 +16,14 @@ an SGM7300AN 2:1 mux to either the SFP cage or the RTL8221B copper PHY.
   active/link/speed to npu.ko through
   symbol_get(zx279133_companion_lan_set_sfp_state), and invalidate the
   RJ45 target cache when switching back so rj45_sync_work always re-arms
-  XMAC3 for the copper PHY.
-- Override lan1 carrier/ethtool state while the SFP path owns the combo
-  port and restore the RJ45 target when control returns to copper.
+  XMAC3 for the copper PHY. If the mux release I2C write fails, keep the
+  SFP path active and retry instead of prematurely handing link state to
+  the copper PHY.
+- Serialize SFP state/carrier updates with rtnl_lock + phydev->lock and
+  have adjust_link restore the SFP carrier after phylib's phy_link_change
+  toggles it for copper link changes while the cage owns lan1.
+- Override lan1 ethtool state while the SFP path owns the combo port and
+  restore the RJ45 target when control returns to copper.
 - MFD_ZX279201 now uses the I2C core, so depend on I2C in Kconfig.
 
 diff --git a/drivers/mfd/Kconfig b/drivers/mfd/Kconfig
@@ -35,7 +40,7 @@ index f0bb459..cd92e92 100644
  	help
  	  SPI register management, 10GBASE-R/2500BASE-X SerDes/PCS setup,
 diff --git a/drivers/mfd/zx279201.c b/drivers/mfd/zx279201.c
-index 09c28cc..3945eef 100644
+index 09c28cc..bbe2bee 100644
 --- a/drivers/mfd/zx279201.c
 +++ b/drivers/mfd/zx279201.c
 @@ -7,6 +7,8 @@
@@ -63,7 +68,7 @@ index 09c28cc..3945eef 100644
  #define ZX201_IOC_READ	0x35
  #define ZX201_IOC_WRITE	0x36
  
-@@ -1622,10 +1633,358 @@ out_unlock:
+@@ -1622,10 +1633,380 @@ out_unlock:
  	return ret;
  }
  
@@ -309,14 +314,35 @@ index 09c28cc..3945eef 100644
 +		notify_active = true;
 +		notify_speed = target_speed;
 +	} else if (was_active) {
++		ret = zx201_sfp_set_mux(bus, false);
++		if (ret) {
++			unsigned int st = 0;
++
++			/*
++			 * The mux write failed, so the cage may still own the
++			 * high-speed lanes. Keep reporting the SFP side and
++			 * retry on the next poll instead of handing carrier
++			 * and ethtool state to the copper PHY prematurely.
++			 */
++			dev_warn_ratelimited(dev,
++				"failed to switch combo mux back to RJ45: %d\n",
++				ret);
++			if (!regmap_read(map, ZX201_INNERPORT_STATUS, &st)) {
++				link = !!(st & ZX201_INNERPORT_XMAC3_LINK);
++				if (link != bus->sfp_link_up) {
++					bus->sfp_link_up = link;
++					bus->sfp_notified = false;
++				}
++			}
++			notify = !bus->sfp_notified;
++			notify_active = true;
++			notify_speed = bus->sfp_speed_1g ? SPEED_1000 :
++							   SPEED_2500;
++			goto poll_unlock;
++		}
 +		bus->sfp_active = false;
 +		bus->sfp_link_up = false;
 +		bus->sfp_retry_cnt = 0;
-+		ret = zx201_sfp_set_mux(bus, false);
-+		if (ret)
-+			dev_warn(dev,
-+				 "failed to switch combo mux back to RJ45: %d\n",
-+				 ret);
 +		/*
 +		 * XMAC3 was reprogrammed for the SFP SerDes rate. Invalidate the
 +		 * cached RJ45 target so rj45_sync_work always re-arms XMAC3 for
@@ -337,6 +363,7 @@ index 09c28cc..3945eef 100644
 +		notify = true;
 +		notify_active = false;
 +	}
++poll_unlock:
 +	mutex_unlock(&bus->rj45_lock);
 +
 +	if (present_changed)
@@ -422,7 +449,7 @@ index 09c28cc..3945eef 100644
  	unsigned int cpu_pll, cpu_rx, rj45_pll, pcs_ctrl2 = 0, speed = 0;
  	bool full_duplex = false, is_2500x;
  	u32 rj45_lock_mask;
-@@ -1657,6 +2016,18 @@ static ssize_t ethernet_links_show(struct device *dev,
+@@ -1657,6 +2038,18 @@ static ssize_t ethernet_links_show(struct device *dev,
  		"innerport_status=%#x innerport_xmac0_link=%u rj45_xmac3_link=%u\n",
  		cpu_pll, !!(cpu_pll & BIT(0)), !!(cpu_pll & BIT(1)));
  
@@ -441,7 +468,7 @@ index 09c28cc..3945eef 100644
  	ret = zx201_rj45_phy_status(dev, &speed, &full_duplex);
  	if (ret < 0)
  		return len + sysfs_emit_at(buf, len, "rj45_phy_error=%d\n", ret);
-@@ -1698,6 +2069,7 @@ static DEVICE_ATTR_RO(ethernet_counters);
+@@ -1698,6 +2091,7 @@ static DEVICE_ATTR_RO(ethernet_counters);
  static struct attribute *zx201_status_attrs[] = {
  	&dev_attr_ethernet_links.attr,
  	&dev_attr_ethernet_counters.attr,
@@ -449,7 +476,7 @@ index 09c28cc..3945eef 100644
  	&dev_attr_miniolt_power.attr,
  	&dev_attr_miniolt_serdes.attr,
  	&dev_attr_miniolt_gpon.attr,
-@@ -1712,22 +2084,6 @@ static const struct attribute_group zx201_status_group = {
+@@ -1712,22 +2106,6 @@ static const struct attribute_group zx201_status_group = {
  	.attrs = zx201_status_attrs,
  };
  
@@ -472,7 +499,7 @@ index 09c28cc..3945eef 100644
  /* The address and read data phases require separate chip-select cycles. */
  static int zx201_reg_read(void *context, unsigned int reg, unsigned int *value)
  {
-@@ -1933,7 +2289,7 @@ static void zx201_rj45_sync_work_fn(struct work_struct *work)
+@@ -1933,7 +2311,7 @@ static void zx201_rj45_sync_work_fn(struct work_struct *work)
  	int speed, duplex, target_speed, target_duplex, ret;
  	bool link, sgmii_an, changed, dropped;
  
@@ -481,7 +508,7 @@ index 09c28cc..3945eef 100644
  		return;
  
  	phydev = of_phy_find_device(bus->rj45_phy_np);
-@@ -1978,6 +2334,10 @@ static void zx201_rj45_sync_work_fn(struct work_struct *work)
+@@ -1978,6 +2356,10 @@ static void zx201_rj45_sync_work_fn(struct work_struct *work)
  	}
  
  	mutex_lock(&bus->rj45_lock);
@@ -492,7 +519,7 @@ index 09c28cc..3945eef 100644
  	changed = (target_iface != bus->rj45_cur_iface ||
  		   target_speed != bus->rj45_cur_speed ||
  		   target_duplex != bus->rj45_cur_duplex ||
-@@ -2067,11 +2427,33 @@ static void zx201_cleanup_rj45_notifier(void *context)
+@@ -2067,11 +2449,33 @@ static void zx201_cleanup_rj45_notifier(void *context)
  	bus->rj45_phy_np = NULL;
  }
  
@@ -526,7 +553,7 @@ index 09c28cc..3945eef 100644
  	unsigned int id;
  	bool dt_miniolt, en_serdes, en_compat;
  	int ret;
-@@ -2082,6 +2464,7 @@ static int zx201_probe(struct spi_device *spi)
+@@ -2082,6 +2486,7 @@ static int zx201_probe(struct spi_device *spi)
  	bus->spi = spi;
  	mutex_init(&bus->rj45_lock);
  	INIT_WORK(&bus->rj45_sync_work, zx201_rj45_sync_work_fn);
@@ -534,7 +561,7 @@ index 09c28cc..3945eef 100644
  	bus->split_write = of_property_read_bool(spi->dev.of_node, "zte,split-write");
  	of_property_read_u32(spi->dev.of_node, "zte,frame-gap-us", &bus->frame_gap_us);
  	if (bus->frame_gap_us > 1000)
-@@ -2182,10 +2565,61 @@ static int zx201_probe(struct spi_device *spi)
+@@ -2182,10 +2587,61 @@ static int zx201_probe(struct spi_device *spi)
  	if (ret)
  		return dev_err_probe(&spi->dev, ret, "GPIO controller setup failed\n");
  
@@ -597,7 +624,7 @@ index 09c28cc..3945eef 100644
  }
  
 diff --git a/drivers/net/ethernet/zte/zx279133-netdev.c b/drivers/net/ethernet/zte/zx279133-netdev.c
-index 9775bae..b53d5ea 100644
+index 9775bae..b23dda9 100644
 --- a/drivers/net/ethernet/zte/zx279133-netdev.c
 +++ b/drivers/net/ethernet/zte/zx279133-netdev.c
 @@ -45,6 +45,19 @@ module_param(companion_fttr_netdev, bool, 0444);
@@ -620,40 +647,66 @@ index 9775bae..b53d5ea 100644
  u32 zx279133_tx_pon_control = 0x080003ff;
  EXPORT_SYMBOL_GPL(zx279133_tx_pon_control);
  module_param_named(tx_pon_control, zx279133_tx_pon_control, uint, 0644);
-@@ -3323,6 +3336,8 @@ static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
+@@ -3321,8 +3334,27 @@ static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
+ {
+ 	struct zx279133_eth *eth = *(struct zx279133_eth **)netdev_priv(ndev);
  	struct phy_device *phydev = ndev->phydev;
- 	bool was_up;
+-	bool was_up;
++	bool was_up, sfp_up;
  
-+	if (READ_ONCE(zx279133_sfp_active))
++	/*
++	 * phylib's phy_link_change() already toggled carrier for the copper
++	 * PHY before calling adjust_link(). While the combo mux owns lan1
++	 * with the SFP cage, restore the carrier state reported by the SFP
++	 * poll worker so copper link changes cannot override it.
++	 */
++	if (READ_ONCE(zx279133_sfp_active)) {
++		sfp_up = READ_ONCE(zx279133_sfp_link);
++		was_up = netif_carrier_ok(ndev);
++		if (sfp_up) {
++			netif_carrier_on(ndev);
++			netif_tx_wake_all_queues(ndev);
++		} else {
++			netif_carrier_off(ndev);
++		}
++		if (was_up != sfp_up)
++			zx279133_wan_port_schedule_sync(eth);
 +		return;
++	}
  	if (!phydev)
  		return;
  
-@@ -3344,6 +3359,49 @@ static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
+@@ -3344,6 +3376,57 @@ static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
  		zx279133_wan_port_schedule_sync(eth);
  }
  
 +void zx279133_companion_lan_set_sfp_state(bool active, bool link, int speed)
 +{
 +	struct net_device *ndev;
++	struct phy_device *phydev;
 +	struct zx279133_eth *eth;
 +	bool was_up, now_up;
 +
++	rtnl_lock();
++	ndev = READ_ONCE(zx279133_sfp_ndev);
++	phydev = ndev ? ndev->phydev : NULL;
++	if (phydev)
++		mutex_lock(&phydev->lock);
 +	WRITE_ONCE(zx279133_sfp_active, active);
 +	WRITE_ONCE(zx279133_sfp_link, link);
 +	WRITE_ONCE(zx279133_sfp_speed, speed);
-+
-+	rtnl_lock();
-+	ndev = READ_ONCE(zx279133_sfp_ndev);
-+	if (!ndev || !netif_running(ndev))
++	if (!ndev || !netif_running(ndev)) {
++		if (phydev)
++			mutex_unlock(&phydev->lock);
 +		goto out_unlock;
++	}
 +
 +	eth = *(struct zx279133_eth **)netdev_priv(ndev);
 +	was_up = netif_carrier_ok(ndev);
 +	if (active)
 +		now_up = link;
 +	else
-+		now_up = ndev->phydev ? !!ndev->phydev->link : false;
++		now_up = phydev ? !!phydev->link : false;
 +
 +	if (now_up) {
 +		netif_carrier_on(ndev);
@@ -661,13 +714,15 @@ index 9775bae..b53d5ea 100644
 +		if (!was_up)
 +			netdev_info(ndev, "Link is Up - %dMbps/Full (%s)\n",
 +				    active ? speed :
-+				    (ndev->phydev ? ndev->phydev->speed : speed),
++				    (phydev ? phydev->speed : speed),
 +				    active ? "SFP" : "RJ45");
 +	} else {
 +		netif_carrier_off(ndev);
 +		if (was_up)
 +			netdev_info(ndev, "Link is Down\n");
 +	}
++	if (phydev)
++		mutex_unlock(&phydev->lock);
 +	if (was_up != now_up)
 +		zx279133_wan_port_schedule_sync(eth);
 +
@@ -679,7 +734,7 @@ index 9775bae..b53d5ea 100644
  static int zx279133_companion_lan_bind_phy(struct net_device *ndev)
  {
  	struct zx279133_eth *eth = *(struct zx279133_eth **)netdev_priv(ndev);
-@@ -3399,6 +3457,10 @@ static int zx279133_companion_lan_open(struct net_device *ndev)
+@@ -3399,6 +3482,10 @@ static int zx279133_companion_lan_open(struct net_device *ndev)
  	phy_start(ndev->phydev);
  	phy_start_aneg(ndev->phydev);
  	netif_tx_start_all_queues(ndev);
@@ -690,7 +745,7 @@ index 9775bae..b53d5ea 100644
  	return 0;
  }
  
-@@ -3526,6 +3588,23 @@ static int zx279133_companion_lan_vlan_rx_kill_vid(struct net_device *ndev,
+@@ -3526,6 +3613,23 @@ static int zx279133_companion_lan_vlan_rx_kill_vid(struct net_device *ndev,
  static int zx279133_companion_lan_get_link_ksettings(struct net_device *ndev,
  						     struct ethtool_link_ksettings *cmd)
  {
@@ -714,7 +769,7 @@ index 9775bae..b53d5ea 100644
  	if (!ndev->phydev)
  		return -ENODEV;
  	return phy_ethtool_get_link_ksettings(ndev, cmd);
-@@ -3534,6 +3613,8 @@ static int zx279133_companion_lan_get_link_ksettings(struct net_device *ndev,
+@@ -3534,6 +3638,8 @@ static int zx279133_companion_lan_get_link_ksettings(struct net_device *ndev,
  static int zx279133_companion_lan_set_link_ksettings(struct net_device *ndev,
  						     const struct ethtool_link_ksettings *cmd)
  {
@@ -723,7 +778,7 @@ index 9775bae..b53d5ea 100644
  	if (!ndev->phydev)
  		return -ENODEV;
  	return phy_ethtool_set_link_ksettings(ndev, cmd);
-@@ -3541,6 +3622,8 @@ static int zx279133_companion_lan_set_link_ksettings(struct net_device *ndev,
+@@ -3541,6 +3647,8 @@ static int zx279133_companion_lan_set_link_ksettings(struct net_device *ndev,
  
  static int zx279133_companion_lan_nway_reset(struct net_device *ndev)
  {
@@ -732,7 +787,7 @@ index 9775bae..b53d5ea 100644
  	if (!ndev->phydev)
  		return -ENODEV;
  	return phy_ethtool_nway_reset(ndev);
-@@ -3548,6 +3631,8 @@ static int zx279133_companion_lan_nway_reset(struct net_device *ndev)
+@@ -3548,6 +3656,8 @@ static int zx279133_companion_lan_nway_reset(struct net_device *ndev)
  
  static u32 zx279133_companion_lan_get_link(struct net_device *ndev)
  {
@@ -741,7 +796,7 @@ index 9775bae..b53d5ea 100644
  	return ndev->phydev ? ndev->phydev->link : 0;
  }
  
-@@ -3595,6 +3680,7 @@ static void zx279133_companion_lan_unregister(void *data)
+@@ -3595,6 +3705,7 @@ static void zx279133_companion_lan_unregister(void *data)
  	mutex_lock(&eth->datapath_lock);
  	zx279133_qos_forget_dev(eth, ndev);
  	mutex_unlock(&eth->datapath_lock);
@@ -749,7 +804,7 @@ index 9775bae..b53d5ea 100644
  	RCU_INIT_POINTER(eth->companion_lan_ndev, NULL);
  	synchronize_net();
  	unregister_netdev(ndev);
-@@ -3654,6 +3740,7 @@ int zx279133_companion_lan_register(struct zx279133_eth *eth)
+@@ -3654,6 +3765,7 @@ int zx279133_companion_lan_register(struct zx279133_eth *eth)
  	ret = register_netdev(ndev);
  	if (ret)
  		return ret;

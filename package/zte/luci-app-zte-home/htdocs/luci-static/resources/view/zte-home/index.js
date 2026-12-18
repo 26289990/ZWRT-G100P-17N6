@@ -2002,13 +2002,15 @@ return view.extend({
 			var wifiUp5 = wifi.ap5_up === true;
 			var wifiUp24 = wifi.ap24_up === true;
 			var wifiAny = wifiUp5 || wifiUp24;
+			var wifiReported = typeof wifi.ap5_up === 'boolean' || typeof wifi.ap24_up === 'boolean';
 			var wifiStas = wifi.stas != null && isFinite(Number(wifi.stas)) ? Number(wifi.stas) : null;
-			refs.glanceWifiVal.textContent = wifiAny
-				? (wifiUp5 && wifiUp24 ? 'Wi-Fi 正常' : '部分无线开启')
-				: '无线未开启';
-			refs.glanceWifiSub.textContent = '5GHz ' + (wifiUp5 ? '已开' : '未开') +
-				' · 2.4GHz ' + (wifiUp24 ? '已开' : '未开') +
-				(wifiStas != null ? (' · 已连 ' + wifiStas + ' 台') : '');
+			refs.glanceWifiVal.textContent = !wifiReported ? '状态未上报'
+				: (wifiAny ? (wifiUp5 && wifiUp24 ? 'Wi-Fi 正常' : '部分无线开启') : '无线未开启');
+			refs.glanceWifiSub.textContent = wifiReported
+				? ('5GHz ' + (wifiUp5 ? '已开' : '未开') +
+					' · 2.4GHz ' + (wifiUp24 ? '已开' : '未开') +
+					(wifiStas != null ? (' · 已连 ' + wifiStas + ' 台') : ''))
+				: '等待无线状态上报，可稍后刷新';
 
 			var socTemp = therm.soc_c != null && isFinite(Number(therm.soc_c)) ? Number(therm.soc_c) : null;
 			var cpuPctShow = (pct0 != null || pct1 != null) ? Math.round(Math.max(pct0 || 0, pct1 || 0)) : null;
@@ -2035,9 +2037,9 @@ return view.extend({
 			} else if (wan.ifname && wan.up !== true) {
 				glanceIssues.push('光猫已在线，但宽带拨号未连接：请检查宽带账号和密码；使用多拨时到“多拨上网”查看每条线路');
 			}
-			if (!wifiAny)
+			if (wifiReported && !wifiAny)
 				glanceIssues.push('无线尚未开启：需要手机或 Wi-Fi 设备上网，请到“Wi-Fi 设置”开启');
-			else if (!wifiUp5 || !wifiUp24)
+			else if (wifiReported && (!wifiUp5 || !wifiUp24))
 				glanceIssues.push('无线只开启了一部分：可在“Wi-Fi 设置”中同时开启 5GHz 与 2.4GHz');
 			if (socTemp != null && socTemp >= 75)
 				glanceIssues.push('设备温度偏高（' + socTemp.toFixed(1) + '°C）：请保持通风散热，必要时暂停高负载功能');

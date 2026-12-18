@@ -216,11 +216,14 @@ impl MockOnt {
 
     /// Nokia-like ONU advertising ONU-G option 1 (rate controlled): attr4
     /// must point to the serving T-CONT even when ME 277 instances exist.
+    /// Use T-CONT 0x8001 (different from PQ 0x8020) so the test is discriminating.
     pub fn nokia_alcl_rate_controlled() -> Self {
-        Self::nokia_alcl()
+        let mut ont = Self::nokia_alcl()
             .with_full_mib(1)
-            .with_traffic_scheduler(0xff00, 0x8000)
-            .with_priority_queue(0x8020, 0x8000, 7, 0xff00)
+            .with_traffic_scheduler(0xff00, 0x8001)
+            .with_priority_queue(0x8020, 0x8001, 7, 0xff00);
+        ont.tcont_instances = vec![0x8001];
+        ont
     }
 
     /// Non-standard ONU without a usable upstream PQ but accepting ME277 Create.
@@ -2772,8 +2775,8 @@ pub(crate) mod tests {
         let nokia = guard.ont_by_serial(b"ALCL\x4D\x5E\x6F\x70").unwrap();
         assert_eq!(
             nokia.state.gem_ctp_us_tm.values().next().copied(),
-            Some(0x8000),
-            "ONU-G traffic-management option 1 must use the bound T-CONT"
+            Some(0x8001),
+            "ONU-G traffic-management option 1 must use the bound T-CONT 0x8001, not PQ 0x8020"
         );
         assert!(!nokia.state.gem_ctp_us_tm.values().any(|&p| p == 0x8020));
         for ont in &guard.onts {

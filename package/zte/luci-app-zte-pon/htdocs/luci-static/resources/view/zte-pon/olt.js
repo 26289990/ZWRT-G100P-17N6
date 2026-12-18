@@ -814,6 +814,24 @@ return view.extend({
 			api.notify('warning', '密码请输入 1 至 12 个可打印的 ASCII 字符。');
 			return Promise.resolve();
 		}
+		if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+			var changes = [];
+			if (stop)
+				changes.push('停止下联光口服务并请求关闭激光');
+			else if (this.overview && cfg.mode !== this.overview.config.mode)
+				changes.push('把下联 PON 制式从 ' + this.overview.config.mode + ' 改成 ' + cfg.mode);
+			if (!stop && this.overview && cfg.policy_mode !== this.overview.config.policy_mode)
+				changes.push('把组网策略从 ' + policyShortText(this.overview.config.policy_mode) + ' 改成 ' + policyShortText(cfg.policy_mode));
+			if (!stop && this.overview && cfg.auth_mode !== this.overview.config.auth_mode)
+				changes.push('把下挂认证方式从 ' + authModeLabel(this.overview.config.auth_mode) + ' 改成 ' + authModeLabel(cfg.auth_mode));
+			if (changes.length) {
+				var tip = '将发生什么：' + changes.join('；') + '，下挂从光猫会短暂离线。\n' +
+					'如何恢复：保存后如异常，可在本页改回原制式/策略/认证方式并点击“保存并应用”，或关闭再开启下联光口。\n' +
+					'确认继续？';
+				if (!window.confirm(tip))
+					return Promise.resolve();
+			}
+		}
 		this.setBusy(true);
 		r.loidPassword.value = '';
 		var request = stop ? callOltApply(0, nextMode, nextPolicy)

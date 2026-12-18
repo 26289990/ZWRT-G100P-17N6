@@ -548,6 +548,7 @@ struct BwmapGrantPlan {
     data_onus: usize,
     total_slots: usize,
     frame_bytes: u32,
+    fixed_bytes: u32,
     clamped: bool,
 }
 
@@ -2147,8 +2148,8 @@ impl OltEngine {
         };
         let auto_probe = self.auth.me.is_none();
         let mut unsupported = 0;
-        let mut first_negative = None;
-        for (candidate_index, &me) in candidates.iter().enumerate() {
+        let mut first_negative: Option<(u8, Option<LoidMe>, String)> = None;
+        for &me in candidates {
             let raw = match self.omci_master.get_loid(transport, family, onu_id, me) {
                 Ok(Some(raw)) => raw,
                 Ok(None) => {
@@ -2219,7 +2220,7 @@ impl OltEngine {
                 Err(OltError::Protocol(_) | OltError::Timeout(_)) => status,
                 Err(e) => return Err(e),
             };
-            if outcome == 1 || !auto_probe || candidate_index + 1 == candidates.len() {
+            if outcome == 1 || !auto_probe {
                 return Ok(outcome);
             }
             // Auto mode: a valid LM response with wrong credentials on the
@@ -2227,10 +2228,15 @@ impl OltEngine {
             // Huawei/Fiberhome-style devices. Try the remaining standard ME,
             // preserving the first negative status if none succeeds.
             if first_negative.is_none() {
-                first_negative = Some(outcome);
+                let rec = &self.onus[&onu_id];
+                first_negative = Some((outcome, rec.auth_me, rec.loid.clone()));
             }
         }
-        if let Some(status) = first_negative {
+        if let Some((status, me, loid)) = first_negative {
+            if let Some(rec) = self.onus.get_mut(&onu_id) {
+                rec.auth_me = me;
+                rec.loid = loid;
+            }
             return Ok(status);
         }
         // A timeout, malformed reply or a single forced ME is not evidence
@@ -2841,14 +2847,28 @@ impl OltEngine {
             }
         }
         if frame_bytes == 0 || total_slots == 0 {
+            // EPON has no fixed 125 µs GTC frame; EDBA stores each grant in an
+            // 18-bit length field. Keep a conservative per-family cap instead
+            // of dividing by a nonexistent frame length.
+            let epon_cap = match family {
+                PonFamily::Epon1G => 7_812,
+                PonFamily::Epon10G => 78_125,
+                _ => 0,
+            };
+            let effective = if frame_bytes == 0 && data_onus > 0 {
+                requested.min(epon_cap)
+            } else {
+                requested
+            };
             return BwmapGrantPlan {
                 requested,
-                effective: requested,
+                effective,
                 max_per_data: None,
                 data_onus,
                 total_slots,
                 frame_bytes,
-                clamped: false,
+                fixed_bytes: 0,
+                clamped: frame_bytes == 0 && data_onus > 0 && effective < requested,
             };
         }
         let fixed = 128u32
@@ -2875,6 +2895,7 @@ impl OltEngine {
             data_onus,
             total_slots,
             frame_bytes,
+            fixed_bytes: fixed,
             clamped: data_onus > 0 && effective < requested,
         }
     }
@@ -2921,7 +2942,13 @@ impl OltEngine {
         let guard_gap: u32 = 64;
 
         let plan = self.bwmap_grant_plan();
-        if plan.data_onus > 0 && plan.frame_bytes > 0 && plan.effective == 0 {
+        if plan.frame_bytes > 0 && plan.total_slots > 0 && plan.fixed_bytes > plan.frame_bytes {
+            return Err(OltError::InvalidArg(format!(
+                "上行BWmap时隙预算不足: {}个时隙需{}B，单帧仅{}B（含OMCI与guard）",
+                plan.total_slots, plan.fixed_bytes, plan.frame_bytes
+            )));
+        }
+        if plan.data_onus > 0 && plan.effective == 0 {
             return Err(OltError::InvalidArg(format!(
                 "上行BWmap授权预算不足: {}个ONU占{}时隙，单帧{}B无法为{}个数据ONU分配业务grant",
                 self.onus.len(),
@@ -5165,5 +5192,84 @@ mod auth_tests {
             assert!(bus.alloc_bindings.contains_key(&alloc));
         }
         assert_eq!(gems.gem_list_snapshot(), vec![256, 257, 258]);
+    }
+
+    #[test]
+    fn auto_fallback_preserves_first_negative_status_and_me() {
+        let ont = MockOnt::zte_zteg()
+            .with_loid(Ctc, b"other", b"0000000000")
+            .with_loid(Itu, b"subGateway", b"wrong");
+        let rig = discover(PonFamily::Gpon, "auth_mode=loid_pw", vec![ont]);
+        assert_data(&rig, 1, false);
+        let rec = rig.0.onu(1).unwrap();
+        assert_eq!(rec.state, OnuState::Rejected);
+        assert_eq!(rec.auth_status, 2, "first CTC ME negative status wins");
+        assert_eq!(rec.auth_me, Some(Ctc));
+        assert_eq!(rec.loid, "other");
+        let bus = rig.1.lock().unwrap();
+        // Both MEs were attempted; the last on-wire SET was the ITU status 3.
+        assert_eq!(bus.onts[0].auth_status, Some((Itu, 3)));
+        assert!(bus.onts[0].auth_requests.iter().any(|&(m, _)| m == Ctc));
+        assert!(bus.onts[0].auth_requests.iter().any(|&(m, _)| m == Itu));
+    }
+
+    #[test]
+    fn epon_data_grant_is_capped_without_dividing_by_zero() {
+        for (family, expected, clamped) in [
+            (PonFamily::Epon1G, 7_812u32, true),
+            (PonFamily::Epon10G, 19_120u32, false),
+        ] {
+            let mut cfg = PolicyConfig::transparent();
+            cfg.data_grant_bytes = Some(19_120);
+            let (mut engine, _bus, _) =
+                make_engine(family, vec![MockOnt::zte_zteg()], cfg);
+            engine.start(true).unwrap();
+            engine.trigger_discovery().unwrap();
+            for t in 1..=5 {
+                engine.tick(t).unwrap();
+            }
+            assert_eq!(engine.online_onu_count(), 1, "{family:?}");
+            let plan = engine.bwmap_grant_plan();
+            assert_eq!(plan.frame_bytes, 0);
+            assert_eq!(plan.effective, expected, "{family:?}");
+            assert_eq!(plan.clamped, clamped, "{family:?}");
+        }
+    }
+
+    #[test]
+    fn gpon_auth_pending_only_budget_rejects_overflow_without_touching_bwmap() {
+        let (mut engine, bus, _) = make_engine(
+            PonFamily::Gpon,
+            vec![MockOnt::zte_zteg()],
+            PolicyConfig::transparent(),
+        );
+        engine.start(true).unwrap();
+        engine.trigger_discovery().unwrap();
+        engine.tick(1).unwrap();
+        let template = engine.onu(1).unwrap().clone();
+        engine.onus.get_mut(&1).unwrap().state = OnuState::AuthPending;
+        for id in 2..=75u16 {
+            let mut rec = template.clone();
+            rec.onu_id = id;
+            rec.state = OnuState::AuthPending;
+            engine.onus.insert(id, rec);
+        }
+        let plan = engine.bwmap_grant_plan();
+        assert_eq!(plan.total_slots, 75);
+        assert_eq!(plan.data_onus, 0);
+        assert_eq!(plan.fixed_bytes, 19_264);
+        assert!(plan.fixed_bytes <= plan.frame_bytes);
+        engine.refresh_bwmap_and_gems().unwrap();
+        let before = bus.lock().unwrap().last_bwmap.clone();
+
+        let mut overflow = template;
+        overflow.onu_id = 76;
+        overflow.state = OnuState::AuthPending;
+        engine.onus.insert(76, overflow);
+        assert!(matches!(
+            engine.refresh_bwmap_and_gems(),
+            Err(OltError::InvalidArg(message)) if message.contains("时隙预算不足")
+        ));
+        assert_eq!(bus.lock().unwrap().last_bwmap, before);
     }
 }

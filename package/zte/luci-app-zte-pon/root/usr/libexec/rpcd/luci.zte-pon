@@ -1427,6 +1427,14 @@ md_reload_services() {
 	return 0
 }
 
+md_revert_staged() {
+	# Discard only uncommitted UCI deltas created by this request. When a
+	# partial commit already happened, the caller reports that honestly.
+	"$UCI_BIN" -q revert multidial 2>/dev/null || true
+	"$UCI_BIN" -q revert network 2>/dev/null || true
+	"$UCI_BIN" -q revert firewall 2>/dev/null || true
+}
+
 md_read_counter() {
 	local path="$1" val
 	if [ ! -r "$path" ]; then
@@ -1670,8 +1678,12 @@ md_handle_apply() {
 					break
 				fi
 				# Strip the trailing newline emitted by uci get.
-				tr -d '\r\n' < "$tmpdir/password" > "$tmpdir/password.clean" || failed=1
-				mv "$tmpdir/password.clean" "$tmpdir/password"
+				if ! tr -d '\r\n' < "$tmpdir/password" > "$tmpdir/password.clean" ||
+				   ! mv "$tmpdir/password.clean" "$tmpdir/password"; then
+					failed=1
+					err_msg="第 $i 路读取已保存密码失败，请重新填写"
+					break
+				fi
 				raw_password="$(cat "$tmpdir/password")"
 				if ! md_valid_ascii "$raw_password" 64; then
 					err_msg="第 $i 路已保存密码格式异常，请重新填写"
@@ -1707,7 +1719,8 @@ md_handle_apply() {
 			printf '%s' "$device" > "$tmpdir/l$i.device"
 			i=$((i + 1))
 		done
-		if [ -n "$err_msg" ]; then
+		if [ -n "$err_msg" ] || [ "$failed" = 1 ]; then
+			[ -n "$err_msg" ] || err_msg='线路字段校验失败'
 			rm -rf "$tmpdir"; trap - EXIT INT TERM
 			md_fail_json "$err_msg"
 			return 0
@@ -1724,12 +1737,14 @@ md_handle_apply() {
 	if [ "$enabled" = "1" ]; then
 		# Prepare the WAN suspension record; network.wan itself is not removed.
 		if ! md_wan_suspend "$already"; then
+			md_revert_staged
 			rm -rf "$tmpdir"; trap - EXIT INT TERM
 			md_fail_json '无法保存现有 WAN 的恢复信息'
 			return 0
 		fi
 	else
 		md_wan_restore || {
+			md_revert_staged
 			rm -rf "$tmpdir"; trap - EXIT INT TERM
 			md_fail_json '无法恢复现有 WAN 配置'
 			return 0
@@ -1738,6 +1753,7 @@ md_handle_apply() {
 
 	md_network_cleanup
 	md_fw_cleanup "$zone" || {
+		md_revert_staged
 		rm -rf "$tmpdir"; trap - EXIT INT TERM
 		md_fail_json '无法清理旧的多拨防火墙规则'
 		return 0
@@ -1826,7 +1842,8 @@ md_handle_apply() {
 	rm -rf "$tmpdir"; trap - EXIT INT TERM
 
 	if [ "$failed" = 1 ]; then
-		md_fail_json '保存多拨配置失败，请检查 UCI 配置和系统日志'
+		md_revert_staged
+		md_fail_json '保存多拨配置失败，已尝试撤销未提交更改；部分配置可能已写入，请刷新状态核对 UCI 配置和系统日志'
 		return 0
 	fi
 	if [ -n "$err_msg" ]; then

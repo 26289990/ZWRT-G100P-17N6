@@ -324,10 +324,17 @@ return view.extend({
 
 	refreshStatus: function(syncForm, silent) {
 		var self = this;
-		if (this.inFlight) return Promise.resolve();
+		if (this.inFlight) {
+			if (!syncForm) return Promise.resolve();
+			// An explicit post-apply refresh must not be dropped by a poll that
+			// happened to be in flight. Wait for it, then read the new state.
+			return (this.inFlightPromise || Promise.resolve()).then(function() {
+				return self.refreshStatus(syncForm, silent);
+			});
+		}
 		this.inFlight = true;
 		if (!silent) this.setBusy(true);
-		return callMultidialStatus().then(function(res) {
+		var request = callMultidialStatus().then(function(res) {
 			self.status = normalizeStatus(res);
 			self.initialError = '';
 			self.updateTrafficRates(self.status.lines);
@@ -343,8 +350,11 @@ return view.extend({
 				api.notify('error', '刷新多拨状态失败：' + self.initialError);
 		}).then(function() {
 			self.inFlight = false;
+			self.inFlightPromise = null;
 			if (!silent) self.setBusy(false);
 		});
+		this.inFlightPromise = request;
+		return request;
 	},
 
 	pollStatus: function() {

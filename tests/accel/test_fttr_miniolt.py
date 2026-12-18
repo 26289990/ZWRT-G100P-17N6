@@ -119,7 +119,7 @@ start() { start_service; }
         args = invoke('start_service')
         self.assertEqual(args[args.index('--auth-config') + 1], str(auth))
         self.assertEqual(auth.read_text(), 'auth_mode=legacy\nauth_me=auto\nauth_profile=ct_fttr\n'
-                         'loid=\nloid_password=\n')
+                         'loid=\nloid_password=\nallow_shared_loid=0\n')
         (self.root / 'running').touch()
         gems.write_text('1024\n')
         invoke('reload_service')
@@ -127,12 +127,12 @@ start() { start_service; }
         self.assertFalse((self.root / 'signals').exists())
         for key, value in [('auth_mode', 'loid_pw'), ('auth_me', 'itu_256'),
                            ('auth_profile', 'custom'), ('loid', '012345678901234567890123'),
-                           ('loid_password', '000000000000')]:
+                           ('loid_password', '000000000000'), ('allow_shared_loid', '1')]:
             set_option(key, value)
         self.assertEqual(invoke('reload_service'), args)
         self.assertEqual((self.root / 'signals').read_text(), 'TERM\n')
         self.assertEqual(gems.read_text(), '\n')
-        self.assertTrue(auth.read_text().endswith('loid_password=000000000000\n'))
+        self.assertTrue(auth.read_text().endswith('loid_password=000000000000\nallow_shared_loid=1\n'))
         (self.root / 'running').touch()
         (run / 'state.json').write_text('{"running":true}\n')
         set_option('loid_password', secret)
@@ -141,7 +141,7 @@ start() { start_service; }
         self.assertFalse((run / 'state.json').exists())
         self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
         self.assertEqual(auth.read_text(), 'auth_mode=loid_pw\nauth_me=itu_256\nauth_profile=custom\n'
-                         'loid=012345678901234567890123\nloid_password=' + secret + '\n')
+                         'loid=012345678901234567890123\nloid_password=' + secret + '\nallow_shared_loid=1\n')
         owner = subprocess.run(args, cwd=self.root, env=env, capture_output=True, text=True, timeout=10)
         self.assertNotEqual(owner.returncode, 0)
         self.assertFalse(auth.exists())
