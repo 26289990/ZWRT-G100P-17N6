@@ -302,7 +302,7 @@ overrides (0x060048/0x06004c/0x0600c0) alongside 2.488G GPON-SYM (#12).
 +	 * preserving GPIO 6 (UX3326S RST_N) output state until bob_reset=1.
 +	 */
 +	return regmap_update_bits(map, ZX201_REG_GPIO_DIR_OUT,
-+				  ~ZX201_GPIO_DATA_BIT(ZX201_GPIO_BOB_CHIP_RESET),
++				  ~(u32)ZX201_GPIO_DATA_BIT(ZX201_GPIO_BOB_CHIP_RESET),
 +				  ZX201_GPIO_G100_STOCK_INIT);
 +}
 +
