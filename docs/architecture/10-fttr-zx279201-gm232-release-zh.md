@@ -74,4 +74,16 @@
 
 ## 8. 吞吐/极限性能测试（t9）
 
-见后续追加：LAN 客户端经 GM232→GEM257→主猫 HTTP/TCP 大流量测试结果与瓶颈结论。
+工具：跳板机 netns macvlan 客户端 `192.168.10.224/24`→GM232 路由/NAT→GEM257→主猫→跳板机 host `192.168.100.100:5203` 的 Python3 TCP 长流（256KiB chunk，SOCKBUF=4MB）；跳板机 host 回环基线 U37.95Gbps/D43.21Gbps 排除工具/CPU 瓶颈。原始日志与表见 `fttr-gm232-nbif3/evidence/t9_perf_summary_20261218.md` 及 `perf_*.log`、`main_perf_multi_1hz.log`、`gm232_perf_multi_1hz.log`。
+
+| 场景 | 时长 | 字节 | goodput | 主猫 CPU busy | GM232 CPU busy |
+|---|---:|---:|---:|---:|---:|
+| 单流上行 LAN→GM232→主猫→LAN | 30s | 233.3MB | **62.19Mbps / 7.77MB/s** | 19.5% avg（dataplane） | ~基线+sys/softirq |
+| 单流下行 主猫→GM232→LAN | 30s | 356.8MB | **94.12Mbps / 11.77MB/s** | 24.9% avg | — |
+| 4 流并发上行 | 30s | 254.0MB | **合计67.30Mbps**（45.0+7.0+7.0+8.3） | 26.8% | 51.3%（sys25.7/softirq15） |
+| 4 流并发下行 | 30s | 381.7MB | **合计94.83Mbps**（26.0+13.2+20.0+35.6） | 21.9% | 33.1%（≈基线） |
+| 双向同时 4U+4D | 20s | U140.5MB+D254.8MB | **U56.08 + D91.66 = 147.73Mbps** | 27.9% | 35.1% |
+
+- 主猫 `fttr0 rx_errors=0`、`tx_dropped=54`（基线不变），loadavg 0.1–0.18；GM232 loadavg 8.0–8.6（基线量级）、`own-address` 计数151–172无暴增、无风暴；主猫 URSM reg24/1e/1f 与 fttr0 字节一致（dataplane 1Hz）。
+- **ONU 干净直连基准（不经 eth3/NAT，GM232 本机 nbif3→主猫→LAN）**：下载 128MiB/8.603s=**124.81Mbps**、GM232 CPU busy **100%**（user15.4/sys37.4/softirq47.2），gem257 rx_frames+93520/discard0；上传 98.72MB/15s=**52.65Mbps**、CPU busy **96.7%**（sys55.7/softirq31.1），gem257 tx_frames+68746/discard0；空闲 CPU busy25.2%。GM232 单核 Cortex-A9 ~994MHz（仅CPU0 online），eth3 活动口协商 100M full-duplex。
+- **瓶颈结论**：① 下行 LAN ~94–95Mbps 为 **GM232 eth3 100BASE-TX 线速上限**（约100Mbps L2 的理论 TCP goodput≈94Mbps），单流/多流/双向D均封顶且主猫CPU仅22%、GM232 CPU33%≈基线；绕过 eth3 的直连下载可到124.8Mbps 但 GM232 CPU已100%，说明 LAN 客户端下行受 eth3 物理限制。② 上行 LAN ~62–67Mbps 主要受 **GM232 单核 CPU（sys+softirq）**限制：直连上传52.65Mbps 已 CPU96.7%，LAN NAT 多流不提升（GM232 busy均51%、峰值80–100%，主猫CPU~27%）；同时主猫当前 GPON 上行 T-CONT 授权约1024B/125µs≈**65.5Mbps L2 上限**与之叠加（t1 entry1 start320 stop1343）。③ 双向同时 U56.1+D91.7=147.7Mbps 聚合，各自受上述独立上限约束。④ **未达1GbE(~940Mbps)**：需 GM232 eth3 升至千兆并提升 GM232 单核CPU/硬件offload 能力、同时增大 GPON 上行授权；主猫CPU远未饱和，flow offload不能绕过 eth3 物理上限，本次未擅自修改。测试后 t3 已手动 rollback（ROLLBACK_OK reason=manual）并复核 GM232 preflight PASS/ip_forward0/无地址/br0成员不变，主猫仍3.0.5 v2健康 online1/bridged1/无fault；证据 `gm232_rollback_after_t9_20261218.txt`、`main_health_after_t9_rollback_20261218.txt`、onu `T9-GM232-PERF-PROFILE.md`。
