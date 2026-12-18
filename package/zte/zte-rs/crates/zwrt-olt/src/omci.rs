@@ -1122,10 +1122,11 @@ impl OmciMaster {
     ) -> Result<()> {
         let mut contents = Vec::with_capacity(9);
         contents.extend_from_slice(&gem_ctp_ptr.to_be_bytes()); // Attr 1: GEM CTP pointer
-        contents.push(5); // Attr 2: Interworking option = 5 (MAC Bridge LAN)
+        contents.push(1); // Attr 2: Interworking option = 1 (MAC bridged LAN, G.988 clause 9.2.4)
         contents.extend_from_slice(&bridge_service_ptr.to_be_bytes()); // Attr 3: Service profile ptr
         contents.extend_from_slice(&0x0000u16.to_be_bytes()); // Attr 4: ITP pointer
         contents.extend_from_slice(&gal_profile_ptr.to_be_bytes()); // Attr 7: GAL profile pointer
+        contents.push(0); // Attr 8: GAL loopback configuration = 0 (no loopback)
 
         let req = OmciMessage::new_request(
             self.alloc_tci(),
