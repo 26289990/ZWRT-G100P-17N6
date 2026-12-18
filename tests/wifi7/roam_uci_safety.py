@@ -365,7 +365,10 @@ load_config
         js_path = LUCI_ROAM / 'htdocs/luci-static/resources/view/network/zte-roam.js'
         js_src = js_path.read_text()
 
-        self.assertEqual(menu['admin/ont']['title'], '光猫管理')
+        # admin/ont parent is defined once in luci-app-zte-pon.json; this package
+        # only contributes its child route (avoids duplicate parent declarations).
+        self.assertNotIn('admin/ont', menu)
+        self.assertEqual(menu['admin/ont/roam']['title'], '全光无缝漫游')
         self.assertEqual(menu['admin/ont/roam']['order'], 30)
         self.assertEqual(menu['admin/ont/roam']['action']['path'], 'network/zte-roam')
         self.assertEqual(ucitrack, {'config': 'zte_roam', 'init': 'usteer'})

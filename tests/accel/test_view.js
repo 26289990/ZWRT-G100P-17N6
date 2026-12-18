@@ -441,11 +441,16 @@ const text = node => JSON.stringify(node);
 		cpu_isolated: true, irq_isolated: true, mlo_heals: 0, updated_at: 1765890000
 	};
 	data = {
-		system: {},
+		system: {
+			cpu_gov: 'performance', cpu_saved_gov: 'performance', cpu_configurable: true,
+			cpu_avail_govs: 'performance schedutil', cpu_avail_freqs: '688128 1200000',
+			cpu_min_khz: 688128, cpu_saved_min: '688128', cpu_max_khz: 1200000, cpu_saved_max: '1200000'
+		},
 		offload: {
 			flow_offloading: true, flow_offloading_hw: true, ready: true, flowtable_hw: true,
 			fullcone: 2, fullcone_active: true, zcam_used: 142, zcam_capacity: 5120,
-			mcast_offload: true, mcast_active_groups: 3, mcast_active_acls: 6
+			mcast_offload: true, mcast_active_groups: 3, mcast_active_acls: 6,
+			tcp_cc: 'bbr', tcp_available: 'reno cubic bbr'
 		}
 	};
 	hostHints = {
@@ -625,45 +630,42 @@ const text = node => JSON.stringify(node);
 	assert.equal(v3Page.diagRunning, false);
 	assert.match(v3Page.diagError, /probe timeout/);
 
-	// Simple/advanced split: advanced controls live in the advanced tab; safe preset only touches intended fields.
-	assert.ok(fields._apply_family_preset, 'family safe preset button exists');
-	assert.ok(fields._reset_advanced_safe, 'advanced safe-reset button exists');
-	let checkedAdvanced = 0;
-	for (const k of ['_npu_tcp_cc', '_npu_cpu_gov', '_npu_cpu_min', '_npu_cpu_max', '_lowlat_aql_mode', 'profile', 'wan_weights', 'ds_bt_mode', 'strict_q0', 'trust_dscp', 'whitelist_ip']) {
-		if (!fields[k]) continue;
-		assert.equal(fields[k].tab, 'advanced', k + ' must be in advanced tab');
-		checkedAdvanced++;
+	// 3.0.5 layout restored: four visible tabs, no simplified/advanced mode switch or family presets.
+	assert.equal(fields._apply_family_preset, undefined, '3.0.6 family preset button must be gone');
+	assert.equal(fields._reset_advanced_safe, undefined, '3.0.6 advanced safe-reset button must be gone');
+	assert.equal(v3Page.applySqmViewMode, undefined, '3.0.6 view mode switcher must be gone');
+	assert.equal(v3Page.advancedMode, undefined, '3.0.6 advanced mode state must be gone');
+	const visibleTabs = [...new Set(Object.values(fields).map(f => f.tab))].sort();
+	assert.deepEqual(visibleTabs, ['accel', 'advanced', 'autorate', 'basic'], 'all four tabs must remain visible');
+	for (const k of ['_npu_tcp_cc', '_npu_cpu_gov', '_npu_cpu_min', '_npu_cpu_max', '_lowlat_aql_mode']) {
+		assert.ok(fields[k], k + ' must exist');
+		assert.equal(fields[k].tab, 'accel', k + ' must be back on the accel tab');
 	}
-	assert.ok(checkedAdvanced >= 6, 'advanced fields must be present in fixture');
-	config = { _npu_offload: '0', _npu_fullcone: '0', _lowlat_aql_mode: 'gaming', strict_q0: '1', trust_dscp: '2', wash_dscp_down: '1', wan_weights: 'custom-weights', profile: 'custom-profile' };
-	fields._apply_family_preset.onclick({}, 'wan');
-	assert.equal(config._npu_offload, '1');
-	assert.equal(config._npu_fullcone, '2');
-	assert.equal(config._lowlat_aql_mode, 'auto');
-	assert.equal(config.wan_weights, 'custom-weights', 'family preset must preserve user weights');
-	assert.equal(config.profile, 'custom-profile', 'family preset must preserve user scheduling choice');
-	fields._reset_advanced_safe.onclick({}, 'wan');
-	assert.equal(config.strict_q0, '0');
-	assert.equal(config.trust_dscp, '1');
-	assert.equal(config.wash_dscp_down, '0');
-	assert.equal(config.wan_weights, 'custom-weights', 'advanced safe reset must preserve user weights');
-	assert.equal(config.profile, 'custom-profile', 'advanced safe reset must preserve user scheduling choice');
-	const fakeItems = [
-		{ getAttribute: () => 'accel', style: {}, className: 'active', querySelector: () => ({ click() {} }) },
-		{ getAttribute: () => 'advanced', style: {}, className: '' },
-		{ getAttribute: () => 'autorate', style: {}, className: '' }
-	];
-	const fakeMap = { querySelectorAll: () => fakeItems };
-	v3Page.advancedMode = false;
-	v3Page.applySqmViewMode(fakeMap);
-	assert.equal(fakeItems[1].style.display, 'none');
-	assert.equal(fakeItems[2].style.display, 'none');
-	assert.match(v3Page.sqmModeNote.textContent, /简洁模式/);
-	v3Page.advancedMode = true;
-	v3Page.applySqmViewMode(fakeMap);
-	assert.equal(fakeItems[1].style.display, '');
-	assert.equal(fakeItems[2].style.display, '');
-	assert.match(v3Page.sqmModeNote.textContent, /高级模式已展开/);
+	for (const k of ['profile', 'wan_weights', 'ds_bt_mode']) {
+		assert.ok(fields[k], k + ' must exist');
+		assert.equal(fields[k].tab, 'basic', k + ' must be back on the basic SQM tab');
+	}
+
+	// 3.0.5 game preset button: changes scheduling/AQL fields but preserves bandwidth and whitelist/policy.
+	assert.equal(fields._apply_game_preset.tab, 'basic');
+	assert.equal(typeof fields._apply_game_preset.onclick, 'function');
+	config = {
+		profile: 'balanced', wan_weights: 'custom-weights', ds_bt_mode: 'off', _lowlat_aql_mode: 'throughput',
+		download: '500000', upload: '100000', whitelist_ip: '192.168.1.10', strict_q0: '1',
+		trust_dscp: '2', wash_dscp_down: '1'
+	};
+	fields._apply_game_preset.onclick({}, 'wan');
+	assert.equal(config.profile, 'smart', 'game preset uses smart scheduling');
+	assert.equal(config.wan_weights, '262143 131072 65536 16384 16384 8192 3072 1536', 'game preset uses esports weights');
+	assert.equal(config.ds_bt_mode, 'auto', 'game preset resets BT suppression to auto');
+	assert.equal(config._lowlat_aql_mode, 'auto', 'game preset selects automatic AQL');
+	assert.equal(config.download, '500000', 'game preset must preserve download bandwidth');
+	assert.equal(config.upload, '100000', 'game preset must preserve upload bandwidth');
+	assert.equal(config.whitelist_ip, '192.168.1.10', 'game preset must preserve whitelist');
+	assert.equal(config.strict_q0, '1', 'game preset must preserve strict priority policy');
+	assert.equal(config.trust_dscp, '2', 'game preset must preserve DSCP trust policy');
+	assert.equal(config.wash_dscp_down, '1', 'game preset must preserve DSCP washing policy');
+	assert.equal(notices.at(-1)[0], 'info');
 
 	console.log('LuCI status, save, error, AQL, Auto-VIP, 5s diag and readback fixtures passed');
 })().catch(err => { console.error(err); process.exitCode = 1; });

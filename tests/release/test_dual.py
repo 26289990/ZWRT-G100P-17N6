@@ -294,7 +294,6 @@ class ReleaseTests(unittest.TestCase):
         files["usr/libexec/rpcd/luci.zwrt-ttyd"] += b"apply_action listener_available port_conflict\n"
         files["etc/config/ttyd"] = b"config ttyd\n\toption interface '@lan'\n\toption command '/bin/login'\n"
         files["usr/share/ucitrack/zwrt-ttyd.json"] = b'{"config":"ttyd","exec":"/usr/libexec/zwrt-ttyd-reload"}\n'
-        files["usr/share/luci/menu.d/luci-app-ttyd.json"] = b'{"admin/services/ttyd":{"title":"Terminal"}}\n'
         files["usr/share/luci/menu.d/zwrt-ttyd.json"] = (
             b'{"admin/services/ttyd/ttyd":{"action":{"type":"view","path":"ttyd/zwrt-term"}},'
             b'"admin/services/ttyd/config":{"action":{"type":"view","path":"ttyd/zwrt-config"}}}\n'
@@ -397,6 +396,11 @@ class ReleaseTests(unittest.TestCase):
         with self.subTest(case="wildcard_zwrt_ttyd_acl"), self.assertRaisesRegex(ValueError, "wildcard"):
             check(listing, {**files, "usr/share/rpcd/acl.d/zwrt-ttyd.json":
                             b'{"zwrt-ttyd":{"read":{"ubus":{"*":["*"]}}}}'}.__getitem__)
+        with self.subTest(case="stock_ttyd_menu_present"), self.assertRaisesRegex(
+                ValueError, "menu registration must be removed"):
+            check(listing + "\n-rw-r--r-- 0/0 100 1970-01-01 00:00 "
+                  "squashfs-root/usr/share/luci/menu.d/luci-app-ttyd.json",
+                  files.__getitem__)
         files[VERIFY["CORE"]] += b"\nssid=example-MLO"
         with self.assertRaises(ValueError):
             check(listing, files.__getitem__)

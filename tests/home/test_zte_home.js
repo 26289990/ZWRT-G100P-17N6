@@ -758,21 +758,14 @@ async function runLiveRenderSuite() {
 	assert.equal(root.querySelector('.device small').textContent, 'iStoreOS 25.12');
 	assert.equal(root.querySelector('[data-nav="clients"] small').textContent, '9');
 
-	// Plain-language glance first screen + folded engineering/advanced cards
-	assert.equal(root.querySelector('#glanceBadge').textContent, '全部正常', 'healthy home glance badge');
-	assert.match(root.querySelector('#glanceAlert').textContent, /网络运行正常/, 'normal state gives plain-language health hint');
-	var glanceText = root.querySelector('.glance').textContent;
-	assert.match(glanceText, /已联网/);
-	assert.match(glanceText, /9 台/);
-	assert.match(glanceText, /Wi-Fi 正常/);
-	assert.match(glanceText, /运行稳定/);
-	var advancedDlg = root.querySelector('details.home-advanced-drawer');
-	assert.ok(advancedDlg, 'engineering cards are folded into advanced details');
-	assert.equal(advancedDlg.open, false, 'advanced details starts collapsed');
-	assert.match(advancedDlg.querySelector('summary').textContent, /高级状态与排障/);
-	assert.ok(advancedDlg.querySelector('.topology'), 'topology remains available in advanced area');
-	assert.ok(advancedDlg.querySelector('.system'), 'hardware cards remain available in advanced area');
-	assert.ok(advancedDlg.querySelector('.chassis'), 'physical ports remain available in advanced area');
+	// 3.0.5 dashboard restored: no 3.0.6 plain-language glance card and no folded advanced drawer.
+	assert.equal(root.querySelector('#glanceBadge'), null, '3.0.6 glance badge must be gone');
+	assert.equal(root.querySelector('#glanceAlert'), null, '3.0.6 glance alert must be gone');
+	assert.equal(root.querySelector('.glance'), null, '3.0.6 glance card must be gone');
+	assert.equal(root.querySelector('details.home-advanced-drawer'), null, '3.0.6 advanced details drawer must be gone');
+	assert.ok(root.querySelector('.topology'), 'topology card must be visible directly');
+	assert.ok(root.querySelector('.system'), 'hardware cards must be visible directly');
+	assert.ok(root.querySelector('.chassis'), 'physical ports must be visible directly');
 	assert.ok(root.querySelector('[data-nav="multidial"]'), 'home navigation exposes multi-dial entry');
 
 	// Assert Topology live hydration (including real hardware "O5 (Operation)" -> "O5 在线")

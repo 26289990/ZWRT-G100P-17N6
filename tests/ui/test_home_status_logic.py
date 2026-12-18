@@ -30,7 +30,9 @@ class HomeConnectivityLogic(unittest.TestCase):
 
     def test_netOk_defined_once_and_reused(self):
         self.assertEqual(self.text.count("var netOk = "), 1)
-        self.assertIn("refs.glanceNetVal.textContent = netOk ? '已联网' : '未联网';", self.text)
+        self.assertIn("if (netOk) {", self.text)
+        # The 3.0.5 dashboard has no 3.0.6 glance summary row; connectivity is shown in the header pill.
+        self.assertNotIn('glanceNetVal', self.text)
 
 
 if __name__ == "__main__":

@@ -154,10 +154,13 @@ async function testDetailPage() {
 
 	assert.equal(walk(page).some(n => n.tag === 'img'), false, 'XSS escaped');
 	assert.equal(/\bQ[0-7]\b|队列|VIP 优先|流控与 VIP 策略/.test(fullTxt), false, 'ZERO Q0..Q7 / 队列 / SQM policy clutter');
-	assert.ok(walk(page).some(n => n.tag === 'details' && String(n.className).includes('zsa-more-details')), 'detailed charts/table are folded for ordinary users');
-	assert.match(textOf(mod.simpleSummaryEl), /应用流量简介（普通用户看这里）/, 'plain-language summary is shown first');
-	assert.match(textOf(mod.simpleSummaryEl), /流量较多的应用/, 'summary lists top apps in plain language');
-	assert.match(textOf(mod.simpleSummaryEl), /只读，不会改动网络设置/, 'summary explains read-only behavior');
+	// 3.0.5 UI restored: charts and the per-device table are visible directly; the 3.0.6 folded
+	// details wrapper and verbose "普通用户看这里" summary block are gone.
+	assert.equal(walk(page).some(n => n.tag === 'details' && String(n.className).includes('zsa-more-details')), false, '3.0.6 folded detail drawer must be gone');
+	assert.equal(mod.simpleSummaryEl, undefined, '3.0.6 plain-language summary element must be gone');
+	assert.equal(/应用流量简介（普通用户看这里）|普通用户看这里|只读，不会改动网络设置/.test(fullTxt), false, '3.0.6 verbose summary copy must be gone');
+	assert.ok(mod.chartsEl && walk(mod.chartsEl).length > 1, 'charts must be rendered directly on the page');
+	assert.ok(walk(mod.tableWrapEl).some(n => n.tag === 'table'), 'per-device table must be visible without expanding a fold');
 
 	// Verify canonical merging & generic + app_id<=0 exclusion:
 	// - 微信 + 微信生态服务 merged into 1 single 微信 (bytes = 500000, active_sec = 500)
