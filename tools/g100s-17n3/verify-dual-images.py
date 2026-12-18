@@ -400,6 +400,7 @@ def transit_info(data, board):
     off = 0
     while True:
         require(cpio[off:off+6] == b"070701", "Expected newc initrd")
+        mode = int(cpio[off+14:off+22], 16)
         size = int(cpio[off+54:off+62], 16)
         count = int(cpio[off+94:off+102], 16)
         off += 110
@@ -409,10 +410,15 @@ def transit_info(data, board):
         require(off + size <= len(cpio), "Invalid cpio payload")
         if name == "TRAILER!!!":
             break
+        if name in ("init", "sbin/sysupgrade", "usr/sbin/nandwrite", "usr/bin/usign",
+                    "usr/sbin/zwrt-env-init-cfg", "usr/sbin/zwrt-boot-main",
+                    "usr/sbin/zwrt-boot-rescue", "usr/sbin/zwrt-boot-stock",
+                    "etc/init.d/g100s-boot-confirm"):
+            require((mode & 0o111) == 0o111, f"Transit file not executable: {name} ({oct(mode & 0o7777)})")
         if size:
             files[name] = cpio[off:off+size]
         off = (off + size + 3) & ~3
-    for name in ("init", "sbin/sysupgrade", "usr/sbin/nandwrite", KEY):
+    for name in ("init", "sbin/sysupgrade", "usr/sbin/nandwrite", "usr/bin/usign", "rom/" + OTA_KEY, KEY):
         require(name in files, f"Missing transit {name}")
     return files[KEY], files, parts["kernel_digest"]
 
@@ -818,10 +824,9 @@ def check_board_gates(board, read, files):
     caldata = read("etc/hotplug.d/firmware/11-mt76-caldata")
     require(all(s in caldata for s in (identity, b"mount_jffs2_ro", b"/caldata", b"7680", b"9379")),
             f"Missing {board} factory EEPROM extraction")
-    if board == "zte_g100p-17n6":
-        require(files.get("rom/" + OTA_KEY) == read(OTA_KEY) and
-                files.get("usr/bin/usign", b"").startswith(b"\x7fELF"),
-                "N6 transit signature verification unavailable")
+    require(files.get("rom/" + OTA_KEY) == read(OTA_KEY) and
+            files.get("usr/bin/usign", b"").startswith(b"\x7fELF"),
+            f"{board} transit signature verification unavailable")
 
 
 def check_board(directory, board, public=None, expected_build=None, signed=False):

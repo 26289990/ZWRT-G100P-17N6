@@ -102,10 +102,8 @@ RESCUE_PKGS=(
 	kmod-zte-npu
 	kmod-zte-direct-ge
 	kmod-zte-zx279201
+	usign
 )
-if [[ $G100_VARIANT == 17n6 ]]; then
-	RESCUE_PKGS+=(usign)
-fi
 
 echo "[INFO] Installing ${#RESCUE_PKGS[@]} minimal rescue packages into $ROOT..."
 IPKG_INSTROOT="$ROOT" "${HOST_BIN}/fakeroot" "${HOST_BIN}/apk" \
@@ -147,12 +145,15 @@ cp -a "${TOPDIR}/target/linux/generic/other-files/init" "$ROOT/init"
 chmod 0755 "$ROOT/init"
 
 # RAM transit has no squashfs mount. Pin the same public key at the path
-# consumed by g100_verify_signature; never take a key from the upgrade tar.
-if [[ $G100_VARIANT == 17n6 ]]; then
-	key=usr/share/zte-ota/keys/release-current.pub
-	install -Dm0644 "$TOPDIR/package/zte/zte-core/files/$key" "$ROOT/rom/$key"
-	test -x "$ROOT/usr/bin/usign"
-fi
+# consumed by g100_verify_signature on every board; never take a key from the upgrade tar.
+key=usr/share/zte-ota/keys/release-current.pub
+install -Dm0644 "$TOPDIR/package/zte/zte-core/files/$key" "$ROOT/rom/$key"
+chmod 0755 \
+	"$ROOT/usr/sbin/zwrt-env-init-cfg" \
+	"$ROOT/usr/sbin/zwrt-boot-main" \
+	"$ROOT/usr/sbin/zwrt-boot-rescue" \
+	"$ROOT/usr/sbin/zwrt-boot-stock" \
+	"$ROOT/etc/init.d/g100s-boot-confirm"
 
 # Clean transient build artifacts from rootfs
 rm -rf "$ROOT/boot" "$ROOT/tmp"/* "$ROOT/lib/apk/db"/*.post-install* "$ROOT/var/lock"/*.lock
@@ -162,14 +163,22 @@ for req in \
 	init sbin/init bin/sh \
 	usr/sbin/dropbear usr/lib/sftp-server usr/sbin/dnsmasq \
 	sbin/sysupgrade sbin/mtd usr/sbin/flash_erase usr/sbin/nandwrite usr/sbin/nanddump \
-	usr/sbin/ubiformat usr/sbin/fw_setenv usr/sbin/fw_printenv \
-	usr/sbin/zwrt-env-init-cfg usr/sbin/zwrt-boot-main usr/sbin/zwrt-boot-rescue \
+	usr/sbin/ubiformat usr/sbin/fw_setenv usr/sbin/fw_printenv usr/bin/usign \
+	usr/sbin/zwrt-env-init-cfg usr/sbin/zwrt-boot-main usr/sbin/zwrt-boot-rescue usr/sbin/zwrt-boot-stock \
+	etc/init.d/g100s-boot-confirm \
+	"rom/usr/share/zte-ota/keys/release-current.pub" \
 	etc/board.d/02_network \
 	etc/modules.d/29-zte-zx279201 etc/modules-boot.d/29-zte-zx279201 \
 	"lib/modules/${LINUX_VER}/spi-zx279133-ssp.ko" \
 	"lib/modules/${LINUX_VER}/zx279201.ko" \
 	"lib/modules/${LINUX_VER}/npu.ko"; do
 	[ -e "$ROOT/$req" ] || { echo "[ERROR] Missing required rescue file: /$req" >&2; exit 1; }
+done
+for exe in \
+	init sbin/init bin/sh sbin/sysupgrade usr/bin/usign \
+	usr/sbin/zwrt-env-init-cfg usr/sbin/zwrt-boot-main usr/sbin/zwrt-boot-rescue usr/sbin/zwrt-boot-stock \
+	etc/init.d/g100s-boot-confirm; do
+	[ -x "$ROOT/$exe" ] || { echo "[ERROR] Rescue file not executable: /$exe" >&2; exit 1; }
 done
 ls "$ROOT/etc/rc.d"/S*dropbear* "$ROOT/etc/rc.d"/S*network* "$ROOT/etc/rc.d"/S*dnsmasq* >/dev/null
 
