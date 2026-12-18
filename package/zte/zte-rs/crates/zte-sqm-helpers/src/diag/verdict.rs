@@ -525,8 +525,23 @@ pub fn classify_verdict(rep: &DiagReport) -> (VerdictKind, Vec<DiagSuggestion>) 
         .fold(0.0_f64, f64::max);
     let dns_clean = (rep.probes.dns_ali.ok || rep.probes.dns_dnspod.ok) && dns_p95 < 25.0 && dns_loss < 2.0;
 
-    let evening_congestion = rep.wifi.radio5g_busy_pct.unwrap_or(0.0) >= 20.0
-        || (gw_clean && (dns_p95 >= 35.0 || dns_loss >= 5.0));
+    /*
+     * `iw survey` busy time is cumulative since the 5 GHz interface came up
+     * and also counts management/beacon airtime, so a moderate reading is not
+     * congestion evidence: a healthy 2 ms gateway / 7 ms game UDP path with
+     * ~20% busy must stay "optimal".  Only treat RF busy as a congestion
+     * signal when it is genuinely high (>=80%), or >=50% and corroborated by
+     * degraded gateway/DNS latency or loss.  Skipped probes (for example
+     * `game_udp` with no active game flow) never force a congestion verdict.
+     */
+    let rf_busy_pct = rep.wifi.radio5g_busy_pct.unwrap_or(0.0);
+    let gw_probe_bad = !rep.probes.pppoe_gw.ok
+        || rep.probes.pppoe_gw.p95_ms.unwrap_or(0.0) >= 20.0
+        || rep.probes.pppoe_gw.loss_pct.unwrap_or(0.0) >= 2.0;
+    let dns_probe_bad = dns_p95 >= 25.0 || dns_loss >= 2.0;
+    let evening_congestion = (gw_clean && (dns_p95 >= 35.0 || dns_loss >= 5.0))
+        || rf_busy_pct >= 80.0
+        || (rf_busy_pct >= 50.0 && (gw_probe_bad || dns_probe_bad));
     if evening_congestion {
         push_sug(DiagSuggestion {
             id: "evening_congestion_tip",
@@ -642,10 +657,39 @@ mod tests {
         };
         assert_eq!(classify_verdict(&r).0, VerdictKind::IspCrossProvince);
 
-        // 2. Evening congestion
+        // 2. Evening congestion: only with strong RF saturation (>=80%) or
+        // >=50% busy corroborated by degraded latency/loss.
+        let mut r = base.clone();
+        r.wifi.radio5g_busy_pct = Some(82.0);
+        assert_eq!(classify_verdict(&r).0, VerdictKind::EveningCongestion);
+
         let mut r = base.clone();
         r.wifi.radio5g_busy_pct = Some(28.5);
+        assert_eq!(classify_verdict(&r).0, VerdictKind::Optimal);
+
+        let mut r = base.clone();
+        r.wifi.radio5g_busy_pct = Some(65.0);
+        r.probes.dns_ali.p95_ms = Some(30.0);
         assert_eq!(classify_verdict(&r).0, VerdictKind::EveningCongestion);
+
+        let mut r = base.clone();
+        r.wifi.radio5g_busy_pct = Some(65.0);
+        assert_eq!(classify_verdict(&r).0, VerdictKind::Optimal);
+
+        // 2b. Field regression: healthy probes + ~21% 5 GHz busy + skipped
+        // game_udp probe must stay optimal with no warnings.
+        let mut r = base.clone();
+        r.wifi.radio5g_busy_pct = Some(20.9);
+        r.probes.pppoe_gw.p50_ms = Some(2.0);
+        r.probes.pppoe_gw.p95_ms = Some(2.0);
+        r.probes.dns_ali.p50_ms = Some(6.0);
+        r.probes.dns_ali.p95_ms = Some(6.0);
+        r.probes.dns_dnspod.p50_ms = Some(8.0);
+        r.probes.dns_dnspod.p95_ms = Some(8.0);
+        r.probes.game_udp = ProbeResult::default();
+        let (v, sugs) = classify_verdict(&r);
+        assert_eq!(v, VerdictKind::Optimal);
+        assert!(sugs.is_empty(), "healthy line must not emit warnings: {sugs:?}");
 
         // 3. SQM standby
         let mut r = base.clone();
