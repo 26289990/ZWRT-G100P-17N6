@@ -515,8 +515,7 @@ return view.extend({
 			]);
 		};
 
-		var noticeText = '下联光口的启停、PON 制式、认证方式、桥接业务与激光安全由 zwrt-olt 统一管理；请勿同时启用原厂兼容服务，相关操作请前往专门页面。';
-		var notice = E('div', { 'class': 'zont-context-bar' }, noticeText);
+		var notice = '';
 		if (ov && ov.ok === false && typeof ov.error === 'string' && ov.error)
 			notice = E('div', { 'class': 'alert-message error' }, '下联光口状态读取异常：' + ov.error);
 
@@ -555,7 +554,6 @@ return view.extend({
 			notice,
 			content,
 			E('div', { 'class': 'zont-card-foot' }, [
-				E('span', { 'class': 'zont-mono' }, '下联状态与认证信息由 zwrt-olt 提供'),
 				E('a', {
 					'href': L.url('admin', 'ont', 'olt'),
 					'class': 'zont-btn-outline',
@@ -580,32 +578,10 @@ return view.extend({
 			E('div', { 'class': 'zont-header-left' }, [
 				E('div', { 'class': 'zont-header-icon' }, [ api.svgIcon('wrench', 20) ]),
 				E('div', {}, [
-					E('h2', { 'class': 'zont-header-title' }, '诊断维护'),
-					E('div', { 'class': 'zont-header-sub' }, '排障先看运行事件与抓包；重启、校准、停用光口等操作放在页面底部折叠区')
+					E('h2', { 'class': 'zont-header-title' }, '诊断维护')
 				])
 			])
 		]);
-		var introEl = E('div', { 'class': 'zont-context-bar' }, [
-			E('strong', {}, '普通用户请先看下面：'),
-			'“运行事件”和“OMCI 抓包”用于定位无法上网或业务不下发；重启光猫、重新校准、停用光口和分区备份属于进阶维护，会短暂影响上网，已折叠到页面底部，操作前会再次确认。'
-		]);
-		var confirmMaintenance = function(title, what, recover, btn, cmd, label, danger) {
-			ui.showModal(title, [
-				E('p', {}, '当前模式：内置光猫驱动（zte-pond）直接管理上联光口。'),
-				E('p', {}, '将发生什么：' + what),
-				E('p', {}, '如何恢复：' + recover),
-				E('div', { 'class': 'button-row right' }, [
-					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-neutral', 'click': ui.hideModal }, '取消'),
-					' ',
-					E('button', {
-						'type': 'button',
-						'class': 'cbi-button ' + (danger ? 'cbi-button-negative' : 'cbi-button-neutral'),
-						'click': function() { ui.hideModal(); self.runAction(btn, cmd, label); }
-					}, danger ? '确认停用' : '确认执行')
-				])
-			], 'cbi-modal');
-		};
-
 		var actionCard = E('div', { 'class': 'zont-card' }, [
 			E('div', { 'class': 'zont-card-head' }, [
 				E('div', { 'class': 'zont-card-head-left' }, [
@@ -621,10 +597,7 @@ return view.extend({
 						'type': 'button',
 						'class': 'cbi-button cbi-button-action',
 						'click': function(ev) {
-							confirmMaintenance('确认重新注册光猫',
-								'向局端重新发起光口注册，期间会短暂中断宽带连接（通常数十秒）。',
-								'注册完成后通常会自动恢复上网；若未恢复，请稍候重试或重新插拔光纤，仍失败请查看运行事件和系统日志。',
-								ev.currentTarget, 'register', '重新注册光猫', false);
+							self.runAction(ev.currentTarget, 'register', '重新注册光猫');
 						}
 					}, '重新注册')),
 				actionRow('重载配置', '将当前光猫配置重新同步至底层驱动与管理服务。',
@@ -632,10 +605,7 @@ return view.extend({
 						'type': 'button',
 						'class': 'cbi-button cbi-button-neutral',
 						'click': function(ev) {
-							confirmMaintenance('确认重载光猫配置',
-								'把当前光猫配置重新同步到驱动与管理服务，会短暂影响宽带连接。',
-								'重载完成后自动恢复；若仍异常，可回到“光猫配置”重新保存并应用，或重启设备。',
-								ev.currentTarget, 'apply', '重载光猫配置', false);
+							self.runAction(ev.currentTarget, 'apply', '重载光猫配置');
 						}
 					}, '重载配置')),
 				actionRow('重新校准光模块', '从原厂校准分区重新加载光功率校准参数。',
@@ -643,10 +613,7 @@ return view.extend({
 						'type': 'button',
 						'class': 'cbi-button cbi-button-neutral',
 						'click': function(ev) {
-							confirmMaintenance('确认重新校准光模块',
-								'从原厂校准分区重新加载光功率校准参数，期间会短暂中断业务。',
-								'完成后通常自动恢复；若校准失败，可重启设备，并在“光猫配置 → 高级调优”保持“开机自动加载 BOSA 校准表”开启后保存应用。',
-								ev.currentTarget, 'calibrate', '光模块校准', false);
+							self.runAction(ev.currentTarget, 'calibrate', '光模块校准');
 						}
 					}, '执行校准')),
 				actionRow('临时停用光口', '临时停止光口与拨号服务（不修改开机配置，可能断网）。',
@@ -654,10 +621,15 @@ return view.extend({
 						'type': 'button',
 						'class': 'cbi-button cbi-button-negative',
 						'click': function(ev) {
-							confirmMaintenance('确认临时停用光口',
-								'停止光口与拨号服务，宽带会立即中断；驱动回执不能证明激光器已停止发光。',
-								'这是临时停用，不修改开机配置；重新在“光猫配置”点击“保存并应用”或重启设备即可恢复。',
-								ev.currentTarget, 'stop', '停用光口', true);
+							var btn = ev.currentTarget;
+							ui.showModal('确认停用光口', [
+								E('p', {}, '请求停用光口可能中断宽带。驱动回执不能证明激光器已停止发光，确定继续？'),
+								E('div', { 'class': 'button-row right' }, [
+									E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-neutral', 'click': ui.hideModal }, '取消'),
+									' ',
+									E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-negative', 'click': function() { ui.hideModal(); self.runAction(btn, 'stop', '停用光口'); } }, '确认停用')
+								])
+							], 'cbi-modal');
 						}
 					}, '停用光口'))
 			])
@@ -684,8 +656,7 @@ return view.extend({
 						'click': function(ev) {
 							var btn = ev.currentTarget;
 							ui.showModal('确认导出参数分区', [
-								E('p', {}, '参数分区可能包含宽带账号、光猫注册信息、Wi-Fi 与网络配置等敏感内容；文件只在本机下载，不会上传，但请妥善保管，不要公开分享。'),
-								E('p', {}, '将发生什么：读取当前参数分区并生成浏览器下载文件，不会修改设备配置。如何取消：点击“取消”即可，不会产生下载。'),
+								E('p', {}, '参数分区含宽带账号、光猫注册信息等敏感内容，仅在本机下载，请妥善保管，不要公开分享。'),
 								E('div', { 'class': 'button-row right' }, [
 									E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-neutral', 'click': ui.hideModal }, '取消'),
 									' ',
@@ -701,7 +672,7 @@ return view.extend({
 						'click': function(ev) {
 							var btn = ev.currentTarget;
 							ui.showModal('确认导出校准分区', [
-								E('p', {}, '校准分区用于恢复光模块光功率校准参数；文件只在本机下载，不会修改设备配置。请妥善保管，不要公开分享。'),
+								E('p', {}, '校准分区用于恢复光模块光功率校准参数，仅在本机下载，请妥善保管。'),
 								E('div', { 'class': 'button-row right' }, [
 									E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-neutral', 'click': ui.hideModal }, '取消'),
 									' ',
@@ -717,8 +688,7 @@ return view.extend({
 						'click': function(ev) {
 							var btn = ev.currentTarget;
 							ui.showModal('确认导出诊断包', [
-								E('p', {}, '诊断包可能包含出厂 SN、MAC、运行事件、网络配置与运营商账号等身份信息；仅用于排障，只在本机下载，请妥善保管，不要公开分享。'),
-								E('p', {}, '将发生什么：收集当前运行快照并生成下载文件，不会修改设备配置。如何取消：点击“取消”即可。'),
+								E('p', {}, '诊断包含 SN、MAC、运行事件、网络配置与账号信息，仅用于排障，请妥善保管，不要公开分享。'),
 								E('div', { 'class': 'button-row right' }, [
 									E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-neutral', 'click': ui.hideModal }, '取消'),
 									' ',
@@ -968,27 +938,12 @@ return view.extend({
 			this.consoleWrapEl
 		]);
 
-		var advancedCard = E('details', { 'class': 'zont-drawer' }, [
-			E('summary', {}, [
-				E('span', { 'style': 'display:inline-flex; align-items:center; gap:7px;' }, [
-					api.svgIcon('wrench', 16),
-					E('span', {}, '光路维护与备份（进阶，会短暂影响上网；点击展开）')
-				])
-			]),
-			E('div', { 'class': 'zont-drawer-body' }, [
-				E('div', { 'class': 'zont-context-bar', 'style': 'margin-bottom:14px;' },
-					'当前操作会影响正在使用的光猫：重新注册/停用光口会断网，重新校准会短暂中断业务，备份分区含设备身份信息请妥善保管。每项操作前都会弹出确认。'),
-				E('div', { 'class': 'zont-grid-2', 'style': 'margin-bottom:0;' }, [ actionCard, backupCard ])
-			])
-		]);
-
 		return E('div', { 'class': 'zont-page' }, [
 			headerEl,
-			introEl,
 			this.loadError ? E('div', { 'class': 'alert-message error' }, '设备信息读取异常：' + this.loadError) : '',
+			E('div', { 'class': 'zont-grid-2' }, [ actionCard, backupCard ]),
 			this.renderMiniOltControlCard(fttr, oltOverview),
-			diagCard,
-			advancedCard
+			diagCard
 		]);
 	},
 

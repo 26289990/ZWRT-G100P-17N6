@@ -210,6 +210,29 @@ function getRequestPath() {
 	return [];
 }
 
+/*
+ * Single-entry consolidation: the custom pages are the canonical entry for
+ * these functions, so the fully overlapping iStoreOS/LuCI stock pages are not
+ * shown again in the sidebar or the quick search.  The menu tree itself is
+ * left untouched, which keeps the breadcrumb and direct URLs working.
+ *
+ *   admin/zwrt-home (网络总览)     canonical, hides admin/status/overview
+ *   admin/ont/roam  (全光无缝漫游) canonical, hides admin/network/usteer
+ *
+ * admin/network/network (接口) and admin/network/diagnostics (网络诊断) stay
+ * visible: they are the only UI for LAN/br-lan settings and IPv4 ping/traceroute.
+ */
+var HIDDEN_MENU_PATHS = {
+	'admin/status/overview': true,
+	'admin/network/usteer': true
+};
+
+function isHiddenMenuPath(parts) {
+	if (!parts || !parts.length)
+		return false;
+	return HIDDEN_MENU_PATHS[parts.join('/')] === true;
+}
+
 function enforceLightTheme() {
 	if (typeof document !== 'undefined') {
 		if (document.documentElement) {
@@ -348,6 +371,8 @@ return baseclass.extend({
 			var item = topItems[i];
 			if (!item || !item.name)
 				continue;
+			if (isHiddenMenuPath([ modeUrl, item.name ]))
+				continue;
 
 			var subItems = ui.menu.getChildren(item);
 			var iconKey = iconKeyForSlug(item.name);
@@ -378,6 +403,8 @@ return baseclass.extend({
 				var sub = subItems[j];
 				if (!sub || !sub.name)
 					continue;
+				if (isHiddenMenuPath([ modeUrl, item.name, sub.name ]))
+					continue;
 				var isSubActive = isTopActive && (subSlug === sub.name);
 				var subLink = el('a', {
 					'class': 'zwrt-nav-sublink' + (isSubActive ? ' is-active' : ''),
@@ -390,6 +417,8 @@ return baseclass.extend({
 				]);
 				subList.appendChild(el('li', {}, [ subLink ]));
 			}
+			if (!subList.children.length)
+				continue;
 
 			var trigger = el('button', {
 				type: 'button',
@@ -530,6 +559,8 @@ return baseclass.extend({
 			for (var i = 0; i < children.length; i++) {
 				var item = children[i];
 				if (!item || !item.name || item.satisfied === false || item.name === 'logout')
+					continue;
+				if (isHiddenMenuPath(pathParts.concat([ item.name ])))
 					continue;
 				var itemTitle = tr(item.title || item.name);
 				var iconKey = inheritedIcon || iconKeyForSlug(item.name);

@@ -3,15 +3,30 @@
 # Bake fail-closed logical-interface resolution and zwrt-ttyd-reload guard into
 # feeds/packages/utils/ttyd/files/ttyd.init at build time so the squashfs ROM
 # /etc/init.d/ttyd is fail-closed even on a read-only overlay with zero APK
-# file ownership conflicts. Idempotent; refuses unexpected upstream layout.
+# file ownership conflicts. Also drop the stock luci-app-ttyd menu descriptor
+# from its feed package so only the base-files zwrt-ttyd.json is installed.
+# Idempotent; refuses unexpected upstream layout.
 set -eu
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 target="${1:-$repo/feeds/packages/utils/ttyd/files/ttyd.init}"
+menu="$repo/feeds/luci/applications/luci-app-ttyd/root/usr/share/luci/menu.d/luci-app-ttyd.json"
 
 test -f "$target" && test ! -L "$target" || {
 	echo "Install packages feed first ($target missing or symlink)." >&2
 	exit 1
 }
+
+if [ -e "$menu" ] || [ -L "$menu" ]; then
+	test -f "$menu" && test ! -L "$menu" || {
+		echo "Unexpected stock luci-app-ttyd menu descriptor: $menu" >&2
+		exit 1
+	}
+	grep -q '"admin/services/ttyd"' "$menu" || {
+		echo "Unexpected stock luci-app-ttyd menu content: $menu" >&2
+		exit 1
+	}
+	rm -f "$menu"
+fi
 
 ttyd_lookup() {
 	awk -v verify="$2" '

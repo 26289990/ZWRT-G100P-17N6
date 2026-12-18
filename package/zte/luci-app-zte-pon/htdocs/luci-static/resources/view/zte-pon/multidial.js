@@ -31,11 +31,11 @@ var callMultidialApply = rpc.declare({
 var MODE_INFO = {
 	failover: {
 		title: '主备容灾（推荐）',
-		desc: '前面的线路优先上网；它掉线后自动切换到下一条。最稳定，适合大多数家庭和远程管理。'
+		desc: '前面的线路优先，掉线后自动切换到下一条。'
 	},
 	balanced: {
 		title: '并发多拨（进阶）',
-		desc: '多条线路同时拨号，由系统默认路由分流；运营商不保证叠加带宽，未安装 mwan3 时不会按权重调度。'
+		desc: '多条线路同时拨号，按系统默认路由分流。'
 	}
 };
 
@@ -310,8 +310,8 @@ return view.extend({
 			lr.card.style.display = i < st.count ? '' : 'none';
 			setText(lr.title, '线路 ' + (i + 1) + (i === 0 && st.mode === 'failover' ? '（首选主线路）' : ''));
 			setText(lr.roleHint, st.mode === 'balanced'
-				? '并发模式：所有在线线路共同承载，优先级/权重仅作记录，不按权重调度。'
-				: '主备模式：数字越小越优先；前一条掉线后由下一条接管。');
+				? '并发模式：按系统默认路由分流。'
+				: '主备模式：数字越小越优先，掉线自动切换。');
 			if (resetInputs) {
 				lr.name.value = line.name || '';
 				lr.username.value = line.username || '';
@@ -389,7 +389,7 @@ return view.extend({
 
 	renderLinesTable: function(lines) {
 		if (!lines || !lines.length)
-			return E('div', { 'class': 'zont-empty' }, '尚未配置多拨线路。请先在上方填写账号、密码和 VLAN，然后保存并应用。');
+			return E('div', { 'class': 'zont-empty' }, '尚未配置多拨线路。');
 		var self = this;
 		var mode = (this.status && this.status.config) ? this.status.config.mode : 'failover';
 		var rows = lines.map(function(line) {
@@ -468,23 +468,22 @@ return view.extend({
 			} else if (!cfg.enabled) {
 				r.statusBanner.style.display = '';
 				r.statusBanner.className = 'ont_olt_notice';
-				setText(r.statusBanner, '多拨未启用：当前互联网由原有宽带拨号提供。填写下方线路后点击“保存并应用”即可启用；停用不影响原有单拨配置。');
+				setText(r.statusBanner, '多拨未启用：当前由原有宽带拨号上网。');
 			} else if (upCount === 0) {
 				r.statusBanner.style.display = '';
 				r.statusBanner.className = 'ont_olt_notice is-warn';
-				setText(r.statusBanner, '多拨配置已生效，但还没有线路拨通。请检查宽带账号、密码与 VLAN；稍后可点“刷新状态”。如需恢复原单拨，请点击“停用多拨”。');
+				setText(r.statusBanner, '多拨配置已生效，但还没有线路拨通。请检查宽带账号、密码与 VLAN。');
 			} else {
 				r.statusBanner.style.display = '';
 				r.statusBanner.className = 'ont_olt_notice';
-				setText(r.statusBanner, '多拨运行中：' + upCount + ' / ' + lines.length + ' 条线路已连接（' + modeTitle(cfg.mode) + '）。' +
-					(cfg.mode === 'balanced' ? '未安装 mwan3 时由系统默认路由分流，不按权重调度。' : '前序线路掉线会自动切换到后续线路。'));
+				setText(r.statusBanner, '多拨运行中：' + upCount + ' / ' + lines.length + ' 条线路已连接（' + modeTitle(cfg.mode) + '）。');
 			}
 		}
 		if (r.capNotice) {
 			var capParts = [];
-			if (!st.available.vlan) capParts.push('内核未启用 802.1Q VLAN，VLAN 栏请留空（只能使用 pon 直连）');
-			if (!st.available.mwan3) capParts.push('未安装 mwan3：并发模式按系统默认路由分流、权重不生效；主备模式按优先级切换');
-			if (st.available.vlan && st.available.mwan3) capParts.push('VLAN 与 mwan3 均已就绪；本页使用原生 PPPoE 多接口，不修改 mwan3 现有策略');
+			if (!st.available.vlan) capParts.push('内核未启用 802.1Q VLAN（只能使用 pon 直连）');
+			if (!st.available.mwan3) capParts.push('未安装 mwan3（并发模式按系统默认路由分流）');
+			if (st.available.vlan && st.available.mwan3) capParts.push('VLAN 与 mwan3 均已就绪');
 			r.capNotice.style.display = capParts.length ? '' : 'none';
 			setText(r.capNotice, '能力提示：' + capParts.join('；') + '。');
 		}
@@ -526,8 +525,7 @@ return view.extend({
 					'检测到现有单拨 WAN：' + (st.existing_wan.proto || '未配置') +
 					(st.existing_wan.device ? ' · 绑定 ' + st.existing_wan.device : '') +
 					(st.existing_wan.username ? ' · 账号 ' + st.existing_wan.username : '') +
-					(cfg.enabled ? '（多拨启用期间已暂停自动启动，停用后恢复）' : '') +
-					'。可点击“导入现有宽带账号”自动填入第 1 路（密码需重新输入）。');
+					(cfg.enabled ? '（多拨启用期间已暂停，停用后恢复）' : '') + '。');
 			} else {
 				r.existingWanBar.style.display = 'none';
 			}
@@ -581,13 +579,13 @@ return view.extend({
 				binds.push((line.name || ('线路 ' + (j + 1))) + ' → ' + (vlan === '0' ? (st.base_ifname || 'pon') : ((st.base_ifname || 'pon') + '.' + vlan)));
 			}
 			confirmMsg = '当前模式：' + modeTitle(st.mode) + '\n' +
-				'将发生什么：暂时停用现有单拨 WAN（network.wan）的自动启动，创建 ' + st.count + ' 条 PPPoE 线路并重新加载网络与防火墙；管理 LAN 不会被修改，但当前上网会短暂中断。\n' +
+				'将发生什么：暂时停用现有单拨 WAN，创建 ' + st.count + ' 条 PPPoE 线路并重新加载网络，上网会短暂中断。\n' +
 				'线路安排：' + binds.join('；') + '\n' +
-				'如何恢复：保存后如拨号失败或想回退，点击“停用多拨”，会删除多拨线路并恢复原有单拨 WAN 自动启动。\n' +
+				'如何恢复：保存后如拨号失败或想回退，点击“停用多拨”，会删除多拨线路并恢复原有单拨 WAN。\n' +
 				'确认保存并应用？';
 		} else {
-			confirmMsg = '将发生什么：停用并删除所有多拨线路，重新加载网络；当前多拨连接会断开。\n' +
-				'如何恢复：原有单拨 WAN 自动启动会恢复；配置会保留，重新开启多拨时会再次载入。\n确认停用多拨？';
+			confirmMsg = '将发生什么：停用并删除所有多拨线路，当前多拨连接会断开。\n' +
+				'如何恢复：原有单拨 WAN 自动启动会恢复，配置保留，重新开启时会再次载入。\n确认停用多拨？';
 		}
 		if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(confirmMsg))
 			return Promise.resolve();
@@ -604,7 +602,7 @@ return view.extend({
 				return;
 			}
 			api.notify('info', enabling
-				? '多拨配置已保存，网络正在重新拨号；下方状态每 3 秒自动刷新，也可点“刷新状态”。'
+				? '多拨配置已保存，网络正在重新拨号。'
 				: '多拨已停用，原有单拨 WAN 自动启动已恢复。');
 			return self.refreshStatus(true);
 		}).catch(function(err) {
@@ -636,7 +634,7 @@ return view.extend({
 			lr.password.placeholder = '请输入原宽带密码';
 		}
 		this.syncControls(false);
-		api.notify('info', '已导入现有宽带账号到线路 1，请重新输入宽带密码后核对并保存。');
+		api.notify('info', '已导入现有宽带账号到线路 1，请重新输入宽带密码。');
 	},
 
 	fillRecommended: function() {
@@ -656,7 +654,7 @@ return view.extend({
 			if (this.refs.ipv6Input) this.refs.ipv6Input.checked = true;
 		}
 		this.syncControls(false);
-		api.notify('info', '已填入推荐值：主备容灾、按线路顺序设置优先级、仅第一路启用 IPv6；账号、密码与 VLAN 未改动，请核对后保存并应用。');
+		api.notify('info', '已填入推荐值（主备容灾、按线路顺序设置优先级、仅第一路启用 IPv6），账号、密码与 VLAN 未改动。');
 	},
 
 	render: function(initialData) {
@@ -674,8 +672,7 @@ return view.extend({
 			E('div', { 'class': 'zont-header-left' }, [
 				E('div', { 'class': 'zont-header-icon' }, [ api.svgIcon('network', 20) ]),
 				E('div', {}, [
-					E('h2', { 'class': 'zont-header-title' }, '多拨上网'),
-					E('div', { 'class': 'zont-header-sub' }, '一条宽带多次拨号：主备更稳，并发按系统路由分流')
+					E('h2', { 'class': 'zont-header-title' }, '多拨上网')
 				])
 			]),
 			E('div', { 'class': 'zont-header-right' }, [ r.hdrStateBadge, r.hdrModeBadge ])
@@ -830,7 +827,7 @@ return view.extend({
 				E('div', { 'class': 'ont_olt_field_label' }, '拨号路数'),
 				E('div', {}, [
 					r.countSelect,
-					E('div', { 'class': 'ont_olt_field_hint' }, '同一宽带支持多会话时再增加；最多 4 路，拨号失败不会破坏原有单拨配置。')
+					E('div', { 'class': 'ont_olt_field_hint' }, '同一宽带支持多会话时再增加，最多 4 路。')
 				])
 			]),
 			E('div', { 'class': 'ont_olt_section_label' }, '多拨模式'),
@@ -846,7 +843,7 @@ return view.extend({
 				E('summary', {}, [
 					E('span', { 'style': 'display:inline-flex; align-items:center; gap:7px;' }, [
 						api.svgIcon('sliders', 16),
-						E('span', {}, '高级选项与系统能力（通常无需修改）')
+						E('span', {}, '高级选项')
 					])
 				]),
 				E('div', { 'class': 'zont-drawer-body' }, [
@@ -854,7 +851,7 @@ return view.extend({
 						E('div', { 'class': 'ont_olt_field_label' }, '上游承载接口'),
 						E('div', {}, [
 							r.baseInput,
-							E('div', { 'class': 'ont_olt_field_hint' }, '默认 pon（光猫自带上联口）。只有特殊板型才需要改；不能填写 lan、br-lan、fttr0 或 pppoe 接口。')
+							E('div', { 'class': 'ont_olt_field_hint' }, '默认 pon（光猫自带上联口）。')
 						])
 					]),
 					E('div', { 'class': 'ont_olt_form_row' }, [
@@ -863,7 +860,7 @@ return view.extend({
 							E('label', { 'style': 'display:inline-flex; align-items:center; gap:8px;' }, [
 								r.ipv6Input, '仅第一条线路协商 IPv6（推荐）'
 							]),
-							E('div', { 'class': 'ont_olt_field_hint' }, '多条 PPPoE 同时申请 IPv6 容易争抢默认路由，因此其余线路只走 IPv4。')
+							E('div', { 'class': 'ont_olt_field_hint' }, '其余线路只走 IPv4。')
 						])
 					]),
 					r.advancedCaps = E('div', { 'class': 'zont-kv-val zont-mono', 'style': 'white-space:normal; line-height:1.7;' }, '')
@@ -900,23 +897,6 @@ return view.extend({
 			r.linesWrap
 		]);
 
-		var faqCard = E('details', { 'class': 'zont-drawer' }, [
-			E('summary', {}, [
-				E('span', { 'style': 'display:inline-flex; align-items:center; gap:7px;' }, [
-					api.svgIcon('shield', 16),
-					E('span', {}, '多拨会不会提速？失败了怎么恢复？（点开查看）')
-				])
-			]),
-			E('div', { 'class': 'zont-drawer-body' }, [
-				E('div', { 'class': 'zont-kv-val', 'style': 'white-space:normal; line-height:1.8;' }, [
-					E('div', {}, '1. 多拨能否成功取决于运营商和局端是否允许同一宽带建立多个 PPPoE 会话；部分线路只允许 1 个会话。'),
-					E('div', {}, '2. 主备容灾最稳定：前面的线路优先，掉线后自动切换；并发多拨不保证带宽叠加，系统未安装 mwan3 时也不会按权重分配。'),
-					E('div', {}, '3. 如果多拨拨不上或想回退：点击“停用多拨”即可删除多拨线路，并恢复原有单拨 WAN 的自动启动。'),
-					E('div', {}, '4. 若上游还接有路由器/光猫拨号，不要同时让两台设备在同一线路拨号，以免互相踢下线。')
-				])
-			])
-		]);
-
 		this.syncControls(true);
 		this.patchDom();
 
@@ -929,8 +909,7 @@ return view.extend({
 			headerEl,
 			r.statusBanner,
 			configCard,
-			statusCard,
-			faqCard
+			statusCard
 		]);
 	},
 

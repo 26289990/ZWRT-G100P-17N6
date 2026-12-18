@@ -812,8 +812,8 @@ var CAT_COLOR = {
 
 var NAV_GROUPS = [
 	{ title: '', items: [ 'home', 'clients' ] },
-	{ title: '上网与光猫', items: [ 'pon', 'multidial', 'accel', 'mesh', 'diag' ] },
-	{ title: '无线、接口与安全', items: [ 'wifi', 'wan', 'firewall' ] },
+	{ title: '光猫管理', items: [ 'pon', 'multidial', 'accel', 'mesh', 'diag' ] },
+	{ title: '网络设置', items: [ 'wifi', 'wan', 'firewall' ] },
 	{ title: '应用与系统', items: [ 'store', 'share', 'apps', 'os' ] }
 ];
 
@@ -822,17 +822,17 @@ var ROUTE_META = {
 	clients:  { title: '终端设备',     icon: 'clients',  route: null,                      modal: true, words: '在线 客户端 设备 DHCP 租约' },
 	pon:      { title: '光猫配置',     icon: 'pon',      route: 'admin/ont/config',        words: 'SN LOID 认证 光口 XG-PON GPON EPON' },
 	multidial:{ title: '多拨上网',     icon: 'world',    route: 'admin/ont/multidial',     words: '多拨 双拨 多账号 PPPoE 并发 主备' },
-	accel:    { title: '加速与流控',   icon: 'bolt',     route: 'admin/ont/npu',           words: 'NPU SQM ZCAM PPU 加速 队列' },
-	mesh:     { title: '全屋漫游',     icon: 'mesh',     route: 'admin/ont/roam',          words: '11k 11v usteer 漫游 MLD FTTR' },
-	diag:     { title: '诊断与维护',   icon: 'diag',     route: 'admin/ont/diagnostics',   words: 'OMCI 抓包 诊断 校准 备份' },
-	wifi:     { title: 'Wi-Fi 设置',   icon: 'wifi',     route: 'admin/network/wireless',  words: 'wifi MLO 无线设置 5G 2.4G' },
+	accel:    { title: '硬件加速',     icon: 'bolt',     route: 'admin/ont/npu',           words: 'NPU SQM ZCAM PPU 加速 队列' },
+	mesh:     { title: '全光无缝漫游', icon: 'mesh',     route: 'admin/ont/roam',          words: '11k 11v usteer 漫游 MLD FTTR' },
+	diag:     { title: '诊断维护',     icon: 'diag',     route: 'admin/ont/diagnostics',   words: 'OMCI 抓包 诊断 校准 备份' },
+	wifi:     { title: 'Wi-Fi 7 无线', icon: 'wifi',     route: 'admin/network/wireless',  words: 'wifi MLO 无线设置 5G 2.4G' },
 	wan:      { title: '接口与拨号',   icon: 'world',    route: 'admin/network/network',   words: 'WAN 网口 上网 PPPoE LAN' },
 	firewall: { title: '防火墙与 IPTV',icon: 'shield',   route: 'admin/network/firewall',  words: 'NAT 防火墙 端口转发 IPTV' },
 	iptv:     { title: 'IPTV 专网',    icon: 'network',  route: 'admin/network/zte-iptv',  words: '组播 机顶盒 专网 IPTV' },
 	store:    { title: 'iStore 商店',  icon: 'store',    route: 'admin/store',             words: '插件 生态 软件中心 商店' },
-	share:    { title: '文件共享',     icon: 'folder',  route: 'admin/services/ksmbd',    words: 'SMB NAS 文件夹 USB 共享' },
-	apps:     { title: '应用流量',     icon: 'stats',    route: 'admin/status/apps',       words: '活跃应用 流量统计 DPI' },
-	os:       { title: '系统与升级',   icon: 'settings', route: null,                      modal: true, words: '系统升级 版本 OTA 固件 刷机' },
+	share:    { title: 'ksmbd 文件共享', icon: 'folder',  route: 'admin/services/ksmbd',    words: 'SMB NAS 文件夹 USB 共享' },
+	apps:     { title: '应用流量统计', icon: 'stats',    route: 'admin/status/apps',       words: '活跃应用 流量统计 DPI' },
+	os:       { title: '系统与固件',   icon: 'settings', route: null,                      modal: true, words: '系统升级 版本 OTA 固件 刷机' },
 	ota:      { title: '固件在线升级', icon: 'download', route: null,                      ota: true, words: 'OTA 在线升级 更新 检查版本' }
 };
 
@@ -1119,41 +1119,6 @@ return view.extend({
 			])
 		]);
 
-		/* Card 0: Plain-language home glance (internet / devices / Wi-Fi / health) */
-		refs.glanceBadge = el('span', { 'class': 'glance-badge', id: 'glanceBadge', text: '读取中' });
-		refs.glanceAlert = el('div', { 'class': 'glance-alert', id: 'glanceAlert', role: 'status', 'aria-live': 'polite' }, '正在读取网络状态…');
-		refs.glanceNetVal = el('strong', { 'class': 'glance-val', text: '连接中…' });
-		refs.glanceNetSub = el('span', { 'class': 'glance-sub', text: '正在读取上网状态' });
-		refs.glanceClientVal = el('strong', { 'class': 'glance-val', text: '-- 台' });
-		refs.glanceClientSub = el('span', { 'class': 'glance-sub', text: '正在统计在线设备' });
-		refs.glanceWifiVal = el('strong', { 'class': 'glance-val', text: '读取中' });
-		refs.glanceWifiSub = el('span', { 'class': 'glance-sub', text: '正在读取无线状态' });
-		refs.glanceHealthVal = el('strong', { 'class': 'glance-val', text: '读取中' });
-		refs.glanceHealthSub = el('span', { 'class': 'glance-sub', text: '正在读取设备状态' });
-		var makeGlanceItem = function(title, valueEl, subEl, moreText, actionAttr) {
-			var attrs = { type: 'button', 'class': 'glance-item', 'aria-label': title + '，' + moreText };
-			attrs[actionAttr.name] = actionAttr.value;
-			return el('button', attrs, [
-				el('span', { 'class': 'glance-k', text: title }),
-				valueEl,
-				subEl,
-				el('span', { 'class': 'glance-more', text: moreText })
-			]);
-		};
-		var glanceCard = el('section', { 'class': 'card glance', 'aria-labelledby': 'glance-h' }, [
-			el('div', { 'class': 'cap' }, [
-				el('h2', { 'class': 'title', id: 'glance-h' }, [ makeIcon('world'), '上网概况' ]),
-				refs.glanceBadge
-			]),
-			refs.glanceAlert,
-			el('div', { 'class': 'glance-grid' }, [
-				makeGlanceItem('上网状态', refs.glanceNetVal, refs.glanceNetSub, '光猫设置 →', { name: 'data-nav', value: 'pon' }),
-				makeGlanceItem('在线设备', refs.glanceClientVal, refs.glanceClientSub, '查看设备 →', { name: 'data-nav', value: 'clients' }),
-				makeGlanceItem('无线状态', refs.glanceWifiVal, refs.glanceWifiSub, 'Wi-Fi 设置 →', { name: 'data-nav', value: 'wifi' }),
-				makeGlanceItem('设备健康', refs.glanceHealthVal, refs.glanceHealthSub, '查看详情 →', { name: 'data-detail', value: 'hardware' })
-			])
-		]);
-
 		/* Card 1: Full-Optical Topology */
 		refs.topoPonMode = el('span', { 'class': 'k', text: 'XG-PON 10G' });
 		refs.topoPonRx = el('b', { text: '--' });
@@ -1405,7 +1370,7 @@ return view.extend({
 		]);
 		var servicesCard = el('section', { 'class': 'card services', 'aria-labelledby': 'apps-h' }, [
 			el('div', { 'class': 'cap' }, [
-				el('h2', { 'class': 'title', id: 'apps-h' }, [ makeIcon('grid'), '当前活跃应用' ]),
+				el('h2', { 'class': 'title', id: 'apps-h' }, [ makeIcon('grid'), '活跃应用' ]),
 				el('button', { type: 'button', 'class': 'btn more', 'data-nav': 'apps' }, [
 					'全部应用', makeIcon('right')
 				])
@@ -1413,29 +1378,10 @@ return view.extend({
 			refs.appsGrid
 		]);
 
-		var visibleGrid = el('div', { 'class': 'grid home-visible-grid' }, [
-			trafficCard,
-			servicesCard
-		]);
-		var advancedGrid = el('div', { 'class': 'grid home-advanced-grid' }, [
-			topologyCard,
-			systemCard,
-			chassisCard
-		]);
-		var advancedDetails = el('details', { 'class': 'home-advanced-drawer' }, [
-			el('summary', { 'class': 'home-advanced-summary' }, [
-				makeIcon('cpu'),
-				el('span', { 'class': 'home-advanced-title', text: '高级状态与排障' }),
-				el('small', { text: '全光拓扑、硬件指标、物理接口（普通上网无需展开）' })
-			]),
-			advancedGrid
-		]);
 		refs.mainEl = el('main', {}, [
 			el('div', { 'class': 'wrap' }, [
 				topHeader,
-				glanceCard,
-				visibleGrid,
-				advancedDetails
+				el('div', { 'class': 'grid' }, [ topologyCard, trafficCard, systemCard, chassisCard, servicesCard ])
 			])
 		]);
 
@@ -1813,22 +1759,6 @@ return view.extend({
 				state.homeErr = (d && d.error) ? String(d.error) : '无法读取设备实时状态';
 				refs.statusWrap.className = 'status is-err';
 				refs.statusText.textContent = '采集异常';
-				if (refs.glanceBadge) {
-					refs.glanceBadge.textContent = '状态异常';
-					refs.glanceBadge.className = 'glance-badge is-err';
-				}
-				if (refs.glanceAlert) {
-					refs.glanceAlert.className = 'glance-alert is-warn';
-					refs.glanceAlert.textContent = '读取设备状态失败：请稍后刷新页面；如果持续失败，可在“诊断与维护”查看运行事件。';
-				}
-				if (refs.glanceNetVal) refs.glanceNetVal.textContent = '状态未知';
-				if (refs.glanceNetSub) refs.glanceNetSub.textContent = '暂时无法读取光猫与宽带状态';
-				if (refs.glanceClientVal) refs.glanceClientVal.textContent = '-- 台';
-				if (refs.glanceClientSub) refs.glanceClientSub.textContent = '稍后刷新可重新统计';
-				if (refs.glanceWifiVal) refs.glanceWifiVal.textContent = '状态未知';
-				if (refs.glanceWifiSub) refs.glanceWifiSub.textContent = '稍后刷新可重新读取';
-				if (refs.glanceHealthVal) refs.glanceHealthVal.textContent = '状态未知';
-				if (refs.glanceHealthSub) refs.glanceHealthSub.textContent = '稍后刷新可重新读取';
 				return;
 			}
 
@@ -1987,77 +1917,6 @@ return view.extend({
 			refs.tempW5.nodeValue = therm.wifi5_c != null && isFinite(Number(therm.wifi5_c)) ? Number(therm.wifi5_c).toFixed(1) : '--';
 			refs.tempW24.nodeValue = therm.wifi24_c != null && isFinite(Number(therm.wifi24_c)) ? Number(therm.wifi24_c).toFixed(1) : '--';
 			refs.tempOpt.nodeValue = therm.optical_c != null && isFinite(Number(therm.optical_c)) ? Number(therm.optical_c).toFixed(1) : '--';
-
-			/* Plain-language glance: internet / devices / Wi-Fi / health, with actionable hints */
-			refs.glanceNetVal.textContent = netOk ? '已联网' : '未联网';
-			var netSub = [];
-			if (pon.present === false)
-				netSub.push('未检测到光猫模块');
-			else if (ponOnline)
-				netSub.push(ponModeText + ' · ' + (ponWayState || '在线'));
-			else
-				netSub.push('光猫' + (ponWayState || '未注册'));
-			if (pon.rx_dbm != null && isFinite(Number(pon.rx_dbm)))
-				netSub.push('收光 ' + fmtSigned(Number(pon.rx_dbm), 2) + ' dBm');
-			if (wan.ifname)
-				netSub.push(wan.ifname + (wan.up === true ? ' 已连接' : ' 未连接'));
-			refs.glanceNetSub.textContent = netSub.join(' · ');
-
-			refs.glanceClientVal.textContent = cTotal != null ? (cTotal + ' 台') : '-- 台';
-			refs.glanceClientSub.textContent = '有线 ' + (cWired != null ? cWired : '--') + ' · 无线 ' + (cWireless != null ? cWireless : '--');
-
-			var wifiUp5 = wifi.ap5_up === true;
-			var wifiUp24 = wifi.ap24_up === true;
-			var wifiAny = wifiUp5 || wifiUp24;
-			var wifiReported = typeof wifi.ap5_up === 'boolean' || typeof wifi.ap24_up === 'boolean';
-			var wifiStas = wifi.stas != null && isFinite(Number(wifi.stas)) ? Number(wifi.stas) : null;
-			refs.glanceWifiVal.textContent = !wifiReported ? '状态未上报'
-				: (wifiAny ? (wifiUp5 && wifiUp24 ? 'Wi-Fi 正常' : '部分无线开启') : '无线未开启');
-			refs.glanceWifiSub.textContent = wifiReported
-				? ('5GHz ' + (wifiUp5 ? '已开' : '未开') +
-					' · 2.4GHz ' + (wifiUp24 ? '已开' : '未开') +
-					(wifiStas != null ? (' · 已连 ' + wifiStas + ' 台') : ''))
-				: '等待无线状态上报，可稍后刷新';
-
-			var socTemp = therm.soc_c != null && isFinite(Number(therm.soc_c)) ? Number(therm.soc_c) : null;
-			var cpuPctShow = (pct0 != null || pct1 != null) ? Math.round(Math.max(pct0 || 0, pct1 || 0)) : null;
-			var memPctShow = memTotalMib != null ? memPct : null;
-			var healthWarn = (socTemp != null && socTemp >= 75) || (memPctShow != null && memPctShow >= 90);
-			var healthUnknown = socTemp == null && memPctShow == null && cpuPctShow == null && !dev.uptime_sec;
-			refs.glanceHealthVal.textContent = healthWarn ? '需要关注' : (healthUnknown ? '等待遥测' : '运行稳定');
-			var healthSub = [];
-			healthSub.push('CPU ' + (cpuPctShow != null ? (cpuPctShow + '%') : '--'));
-			if (memPctShow != null)
-				healthSub.push('内存 ' + memPctShow + '%');
-			if (socTemp != null)
-				healthSub.push('温度 ' + socTemp.toFixed(1) + '°C');
-			refs.glanceHealthSub.textContent = healthSub.join(' · ');
-
-			var glanceIssues = [];
-			if (!netOk) {
-				if (pon.present === false)
-					glanceIssues.push('未检测到光猫模块，请检查硬件连接或联系维护人员');
-				else if (!ponOnline)
-					glanceIssues.push('光猫还没有注册上线（当前 ' + (ponWayState || '未注册') + '）：请检查入户光纤是否插好，或到“光猫配置”核对接入制式与 LOID/密码');
-				if (wan.ifname && wan.up !== true)
-					glanceIssues.push('宽带线路 ' + wan.ifname + ' 未连接：请核对宽带账号和密码');
-			} else if (wan.ifname && wan.up !== true) {
-				glanceIssues.push('光猫已在线，但宽带拨号未连接：请检查宽带账号和密码；使用多拨时到“多拨上网”查看每条线路');
-			}
-			if (wifiReported && !wifiAny)
-				glanceIssues.push('无线尚未开启：需要手机或 Wi-Fi 设备上网，请到“Wi-Fi 设置”开启');
-			else if (wifiReported && (!wifiUp5 || !wifiUp24))
-				glanceIssues.push('无线只开启了一部分：可在“Wi-Fi 设置”中同时开启 5GHz 与 2.4GHz');
-			if (socTemp != null && socTemp >= 75)
-				glanceIssues.push('设备温度偏高（' + socTemp.toFixed(1) + '°C）：请保持通风散热，必要时暂停高负载功能');
-			if (memPctShow != null && memPctShow >= 90)
-				glanceIssues.push('内存占用偏高（' + memPctShow + '%）：可减少插件或重启设备');
-			refs.glanceAlert.textContent = glanceIssues.length
-				? glanceIssues.join('；') + '。'
-				: '网络运行正常，未发现需要处理的问题。需要查看光猫注册细节、硬件指标或物理接口时，展开下方“高级状态与排障”。';
-			refs.glanceAlert.className = 'glance-alert ' + (glanceIssues.length ? 'is-warn' : 'is-ok');
-			refs.glanceBadge.textContent = glanceIssues.length ? (!netOk ? '上网异常' : '需要关注') : '全部正常';
-			refs.glanceBadge.className = 'glance-badge ' + (glanceIssues.length ? (!netOk ? 'is-err' : 'is-warn') : 'is-ok');
 
 			/* Physical Ports Card */
 			renderPorts(d);

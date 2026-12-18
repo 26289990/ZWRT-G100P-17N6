@@ -76,7 +76,6 @@ WORLD_FILES = (
     "usr/share/luci/menu.d/luci-app-zte-pon.json",
     "usr/share/luci/menu.d/luci-app-zte-sqm.json",
     "usr/share/luci/menu.d/luci-app-zte-roam.json",
-    "usr/share/luci/menu.d/luci-app-ttyd.json",
     "usr/share/luci/menu.d/zwrt-ttyd.json",
     "usr/share/rpcd/acl.d/luci-app-zte-home.json",
     "usr/share/rpcd/acl.d/luci-zte-ota.json",
@@ -584,9 +583,9 @@ def check_ui_helpers(listing, read):
     require(ttyd_ucitrack.get("config") == "ttyd" and
             ttyd_ucitrack.get("exec") == "/usr/libexec/zwrt-ttyd-reload",
             "Invalid usr/share/ucitrack/zwrt-ttyd.json trigger registration")
-    ttyd_menu_stock = json.loads(read("usr/share/luci/menu.d/luci-app-ttyd.json").decode("utf-8"))
-    require("admin/services/ttyd" in ttyd_menu_stock,
-            "Missing stock luci-app-ttyd menu registration")
+    require(not any(row.endswith(" squashfs-root/usr/share/luci/menu.d/luci-app-ttyd.json")
+                    for row in listing.splitlines()),
+            "Stock luci-app-ttyd menu registration must be removed (use zwrt-ttyd.json)")
     ttyd_menu_zwrt = json.loads(read("usr/share/luci/menu.d/zwrt-ttyd.json").decode("utf-8"))
     require(ttyd_menu_zwrt.get("admin/services/ttyd/ttyd", {}).get("action") ==
             {"type": "view", "path": "ttyd/zwrt-term"} and

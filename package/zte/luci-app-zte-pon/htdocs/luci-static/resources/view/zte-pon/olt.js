@@ -85,10 +85,10 @@ function authModeLabel(code) {
 
 function authMeGuide(me) {
 	if (me === 'ctc_65530')
-		return '当前固定使用 CTC 65530（0xFFFA）管理实体；从光猫不支持时不会自动回退，可改用“自动”或“国际标准 ONU-G 256”。';
+		return '固定使用 CTC 65530；从光猫不支持时不会自动回退，可改用“自动”或“国际标准 ONU-G 256”。';
 	if (me === 'itu_256')
-		return '当前固定使用国际标准 ONU-G 256（0x0100）管理实体；从光猫不支持时不会自动回退，可改用“自动”或“电信 CTC 65530”。';
-	return '自动模式先尝试 CTC 65530（0xFFFA），不支持时再尝试 ONU-G 256（0x0100）；读取成功后的密码校验与认证回写沿用同一管理实体。';
+		return '固定使用国际标准 ONU-G 256；从光猫不支持时不会自动回退，可改用“自动”或“电信 CTC 65530”。';
+	return '自动模式先试 CTC 65530，不支持时再试 ONU-G 256。';
 }
 
 function authGuideText(cfg) {
@@ -98,18 +98,18 @@ function authGuideText(cfg) {
 	if (mode === 'invalid')
 		return '认证配置无效，请重新选择认证方式与凭据后保存并应用。';
 	if (mode === 'legacy')
-		return '原有接入方式不校验 LOID 或密码，测距完成后直接开通业务并下发桥接。需要按电信 FTTR 认证时，请改为“仅校验 LOID”或“校验 LOID 和密码”。';
+		return '尝试读取 LOID，但不核对。自动模式下也允许不支持 LOID 的光猫接入。';
 	if (mode === 'accept_any')
-		return '不核对 LOID 和密码，仍会尝试探测并回写认证结果；仅当自动探测确认两种管理实体均不支持时，才不识别协议直接放行。' + authMeGuide(cfg.auth_me);
+		return '不核对 LOID 和密码，仍会探测并回写认证结果。' + authMeGuide(cfg.auth_me);
 	if (profile === 'ct_fttr') {
 		var preset = mode === 'loid_pw'
-			? '使用内置电信 FTTR 预设：LOID 为 subGateway，密码为 10 位全零，无需手动填写。'
-			: '使用内置电信 FTTR 预设：仅核对 LOID subGateway，不校验密码。';
+			? '内置电信 FTTR 预设：LOID 为 subGateway，密码为 10 位全零。'
+			: '内置电信 FTTR 预设：LOID 为 subGateway，不校验密码。';
 		return preset + authMeGuide(cfg.auth_me);
 	}
 	var cred = mode === 'loid_pw'
-		? '自定义凭据：LOID 为 1 至 24 个可打印 ASCII 字符，密码为 1 至 12 个可打印 ASCII 字符；已保存密码不回显，留空表示保留。'
-		: '自定义凭据：填写 1 至 24 个可打印 ASCII 字符的 LOID；此模式不校验密码。';
+		? '自定义凭据：LOID 为 1 至 24 个可打印 ASCII 字符，密码为 1 至 12 个可打印 ASCII 字符；已保存密码不回显。'
+		: '自定义凭据：填写 1 至 24 个可打印 ASCII 字符的 LOID。';
 	return cred + authMeGuide(cfg.auth_me);
 }
 
@@ -813,24 +813,6 @@ return view.extend({
 		if (!stop && requirePassword && ((!password && !cfg.loid_password_set) || password.length > 12 || /[^ -~]/.test(password))) {
 			api.notify('warning', '密码请输入 1 至 12 个可打印的 ASCII 字符。');
 			return Promise.resolve();
-		}
-		if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-			var changes = [];
-			if (stop)
-				changes.push('停止下联光口服务并请求关闭激光');
-			else if (this.overview && cfg.mode !== this.overview.config.mode)
-				changes.push('把下联 PON 制式从 ' + this.overview.config.mode + ' 改成 ' + cfg.mode);
-			if (!stop && this.overview && cfg.policy_mode !== this.overview.config.policy_mode)
-				changes.push('把组网策略从 ' + policyShortText(this.overview.config.policy_mode) + ' 改成 ' + policyShortText(cfg.policy_mode));
-			if (!stop && this.overview && cfg.auth_mode !== this.overview.config.auth_mode)
-				changes.push('把下挂认证方式从 ' + authModeLabel(this.overview.config.auth_mode) + ' 改成 ' + authModeLabel(cfg.auth_mode));
-			if (changes.length) {
-				var tip = '将发生什么：' + changes.join('；') + '，下挂从光猫会短暂离线。\n' +
-					'如何恢复：保存后如异常，可在本页改回原制式/策略/认证方式并点击“保存并应用”，或关闭再开启下联光口。\n' +
-					'确认继续？';
-				if (!window.confirm(tip))
-					return Promise.resolve();
-			}
 		}
 		this.setBusy(true);
 		r.loidPassword.value = '';
