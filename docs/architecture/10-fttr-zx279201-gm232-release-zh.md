@@ -163,3 +163,18 @@
 2. **前端/rpcd F5-F10**：F5多拨跨`multidial/network/firewall`三包分别commit非原子，部分commit后失败无法完全恢复（已如实报错，真机多拨未验）；F6 `base_ifname`校验字符集但不验证`/sys/class/net/<name>`存在，拼错会保存无法拨号配置（不破坏LAN）；F7历史遗留旧Mini-OLT/校准/关光ACL file exec条目仍偏宽（UI已移除，建议后续收紧）；F8 IPTV/po部分i18n不一致；F9场景/确认/写失败故障注入覆盖仍以静态/DOM契约为主；F10极端SIGKILL可留root-only `/tmp/zte-multidial.*`临时密码文件至重启（umask077/TTL清理，非明文全局可读）。
 3. **SFP低风险**：`zx201_sfp_set_mux`地址校验到0x3ff但未带I2C_M_TEN，>0x7f会被i2c core拒绝（DT实际0x22）；`sfp_combo_store %15s`容忍尾token，root-only写入口；SFP前端常驻测试仍偏静态，无真实模块验证。
 4. **验证环境**：3项仓库基线macOS `patch`重放失败（非本次）；cargo fmt/clippy未运行；硬件/真机未测项见§11.2。运营者已明确不再等待真机待验项，按上述已知限制正式发布。
+
+## 12. OTA 正式发行与离线签名记录（tag 后 docs-only）
+
+> 本节记录 `v3.0.5-fttr` GA tag 后的公开发行操作；不改写镜像源码、GA tag、RC1/RC2 tag或既有归档。最终在线升级资产以本节哈希与 GitHub Release/gh-pages 实际内容为准。
+
+1. **签名可用性核实**：本地编译的原始GA镜像本身未带 `ZWRT.release/.sig`（仅fwtool/rootfs等，需 `sysupgrade -F`）；发行时确认运营者离线 usign release secret 存在（权限600，不随仓库/归档分发），且与仓库内置 `release-current.pub` 匹配（公钥字节一致、key id `c7b18856f27abe02`，以临时挑战签名/验证确认；PyNaCl后端）。没有把私钥写入仓库、归档或日志。
+2. **离线签名镜像**：对最终审查修复构建的三块板 sysupgrade 镜像离线内嵌签名 descriptor（`schema=zwrt-release/v1`，`version=3.0.6-fttr`，`build_id=d351e62e46303097d9d11dd15e640a5548cc812a`，`release_sequence=306`，expires_at=1813116787）；root/kernel payload哈希保持GA原值，签名后三镜像均通过 `verify_image`+公钥验签。**OTA版本号必须大于已安装 semantic `3.0.5`**，因此 manifest/descriptor使用 `3.0.6-fttr`（`3.0.5-fttr`作为semver prerelease低于3.0.5会被客户端拒绝）；GitHub release tag/URL仍为 `v3.0.5-fttr`（通过 `--base-url`显式映射）。
+3. **GitHub Release 资产更新**：已用 `gh release upload --clobber` 将三镜像及更新后的 `SHA256SUMS.txt`/`SHA256SUMS-464m.txt`/`SHA256SUMS-256m.txt`/`SHA256SUMS-17n6.txt` 替换为OTA签名版本；GitHub API返回25资产且7个替换资产digest/size逐项匹配本地。签名后下载资产哈希：
+   - `G100SP-17N3-512M-sysupgrade.bin` 29399711B：MD5 `4282cf7c1a018fc04cfe0b9d5e4f43a4`，SHA256 `b992a29b856070bcec7f49c3e1faf8e255ffd355030f5a9827eafc0b7ab128a2`
+   - `G100SP-17N3-256M-sysupgrade.bin` 29399445B：MD5 `89bef889770fe9dfccc137a423a17cd4`，SHA256 `137351af33c17b439391fb4c39a53ddf4414d0ac0d77d8fc80c3dcb329894fd5`
+   - `G100SP-17N6-512M-sysupgrade.bin` 29399669B：MD5 `d55820b57a51cd373d20b5546681b083`，SHA256 `6c7a2f158888f79f72972c47a77a500d83f49c17e8dddd489e83d16c30b64344`
+   - 未签名本地GA归档 `v3.0.5-fttr/` 保留为构建归档（512M md5 `f6dc9899…`/sha256 `53cc5526…`）；对外下载/OTA请以签名资产为准。签名补充物保存在 `<RELEASE_ROOT>/v3.0.5-fttr-ota-signed/`。
+4. **gh-pages OTA发布**：新gh-pages提交 `108a6fac7d15c078e0bdefd6d315431ef93b776a` 已push（fast-forward自01bb983197…）。更新 `kmods/v3.0.5/` 为本次GA重建的265个APK + `packages.adb` + `public-key.pem`（APK公钥哈希与旧feed相同，包内容/签名更新；`packages.adb` md5 `dcf44aec9eb8a98a60ceefd431aff04d`），并更新 `ota/latest.json`、`ota/latest.json.sig`（`channels.stable.version=3.0.6-fttr, release_sequence=306, build_id=d351…, generated_at=2026-12-18T16:24:48Z, expires_at=1813116787, beta=null`；三board URL指向 `releases/download/v3.0.5-fttr/…`）。
+5. **线上验收**：GitHub Pages 实际URL `https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json` 与 `.sig` 字节等于发布物；使用仓库 `release-current.pub` 独立验签通过（Ed25519 key id `c7b18856f27abe02`）；manifest三镜像sha256/大小与GitHub Release资产digest一致；线上 `kmods/v3.0.5/packages.adb` md5 `dcf44aec…` 与本地GA feed一致。raw.githubusercontent同commit亦已核对。
+6. **给用户的结论**：OTA签名可用并已正式发布到全部在线客户端（稳定频道seq306 > 前305）；无需用户再提供私钥。注意最终签名资产未在本机再次刷机验证（操作者明确无设备不再测）；升级前请阅读§11已知限制。
