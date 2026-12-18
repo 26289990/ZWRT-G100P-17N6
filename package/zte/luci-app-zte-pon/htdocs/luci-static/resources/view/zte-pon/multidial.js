@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require dom';
+'require rpc';
 'require poll';
 'require zte-pon.api as api';
 
