@@ -111,30 +111,30 @@ stage_olt_auth_config() (
 	umask 077
 	mkdir -p "$ZWRT_OLT_STATE_DIR" || return 1
 	tmp="$(mktemp "$ZWRT_OLT_STATE_DIR/.auth.XXXXXX")" || return 1
-	# Separate the five UCI results with an ASCII record separator. Strip
+	# Separate the six UCI results with an ASCII record separator. Strip
 	# exactly one UCI line ending: embedded/trailing newlines are invalid.
 	if ! {
-		for key in auth_mode auth_me auth_profile loid loid_password; do
+		for key in auth_mode auth_me auth_profile loid loid_password allow_shared_loid; do
 			# A missing pre-upgrade option returns 1. Other failures invalidate the record.
 			"$UCI_BIN" -q get "zwrt-olt.main.$key" 2>/dev/null || [ "$?" = 1 ] || printf '\001'
 			printf '\036'
 		done
 	} | LC_ALL=C awk -v mode="$1" '
-		BEGIN { RS = "\036"; v[1] = "legacy"; v[2] = "auto"; v[3] = "ct_fttr" }
+		BEGIN { RS = "\036"; v[1] = "legacy"; v[2] = "auto"; v[3] = "ct_fttr"; v[6] = "0" }
 		length($0) {
 			sub(/\n$/, "")
 			if (/[^ -~]/) bad = 1
 			v[NR] = $0
 		}
 		END {
-			if (bad || NR != 5 || v[1] !~ /^(legacy|loid|loid_pw|accept_any)$/ ||
+			if (bad || NR != 6 || v[1] !~ /^(legacy|loid|loid_pw|accept_any)$/ ||
 			    v[2] !~ /^(auto|ctc_65530|itu_256)$/ || v[3] !~ /^(ct_fttr|custom)$/ ||
-			    length(v[4]) > 24 || length(v[5]) > 12 ||
+			    length(v[4]) > 24 || length(v[5]) > 12 || v[6] !~ /^(0|1)$/ ||
 			    (mode ~ /^epon-/ && v[1] != "legacy")) exit 1
 			if (v[3] == "custom" && ((v[1] ~ /^loid/ && !length(v[4])) ||
 			    (v[1] == "loid_pw" && !length(v[5])))) exit 1
-			printf "auth_mode=%s\nauth_me=%s\nauth_profile=%s\nloid=%s\nloid_password=%s\n", \
-				v[1], v[2], v[3], v[4], v[5]
+			printf "auth_mode=%s\nauth_me=%s\nauth_profile=%s\nloid=%s\nloid_password=%s\nallow_shared_loid=%s\n", \
+				v[1], v[2], v[3], v[4], v[5], v[6]
 		}
 	' > "$tmp"; then
 		rm -f "$tmp"

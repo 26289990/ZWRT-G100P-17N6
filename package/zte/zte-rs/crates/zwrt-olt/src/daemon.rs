@@ -2188,12 +2188,14 @@ impl OltEngine {
                 2
             } else if !password_ok {
                 3
-            } else if self.onus.values().any(|other| {
-                other.serial != current.serial
-                    && other.carries_data()
-                    && other.auth_status == 1
-                    && other.loid == current.loid
-            }) {
+            } else if !self.auth.allow_shared_loid
+                && self.onus.values().any(|other| {
+                    other.serial != current.serial
+                        && other.carries_data()
+                        && other.auth_status == 1
+                        && other.loid == current.loid
+                })
+            {
                 4
             } else {
                 1
@@ -5054,5 +5056,114 @@ mod auth_tests {
         assert!(status.contains("\"有效字节\":9432"), "{status}");
         assert!(status.contains("\"已裁剪\":true"), "{status}");
         assert!(status.contains("\"数据ONU数\":2"), "{status}");
+    }
+
+    fn shared_loid_onts() -> Vec<MockOnt> {
+        let mut ctc = preset(Ctc);
+        ctc.serial = *b"ZTEG\x01\x02\x03\x04";
+        let mut itu = MockOnt::zte_zteg().with_loid(Itu, b"subGateway", b"0000000000");
+        itu.serial = *b"ZTEG\x11\x22\x33\x44";
+        vec![ctc, itu]
+    }
+
+    fn run_shared_loid_rig(config: &str, onts: Vec<MockOnt>) -> Rig {
+        let (mut engine, bus, gems) =
+            make_engine(PonFamily::Gpon, onts, PolicyConfig::transparent());
+        engine.auth = AuthPolicy::parse(config).unwrap();
+        engine.start(true).unwrap();
+        engine.trigger_discovery().unwrap();
+        for tick in [1u64, 2, 10, 11, 12] {
+            engine.tick(tick).unwrap();
+        }
+        (engine, bus, gems)
+    }
+
+    #[test]
+    fn duplicate_loid_protection_remains_default() {
+        let (engine, bus, gems) = run_shared_loid_rig("auth_mode=loid_pw", shared_loid_onts());
+        assert_eq!(engine.online_onu_count(), 1);
+        let rec1 = engine.onu(1).unwrap();
+        let rec2 = engine.onu(2).unwrap();
+        assert!(matches!(rec1.state, OnuState::OmciProvisioned));
+        assert_eq!(rec1.auth_status, 1);
+        assert_eq!(rec1.auth_me, Some(Ctc));
+        assert_eq!(rec2.state, OnuState::Rejected);
+        assert_eq!(rec2.auth_status, 4);
+        assert_eq!(rec2.auth_me, Some(Itu));
+        let bus = bus.lock().unwrap();
+        assert!(bus.alloc_bindings.contains_key(&256));
+        assert!(!bus.alloc_bindings.contains_key(&257));
+        assert_eq!(gems.gem_list_snapshot(), vec![256]);
+    }
+
+    #[test]
+    fn allow_shared_loid_accepts_distinct_serials_on_their_verified_me() {
+        let (engine, bus, gems) = run_shared_loid_rig(
+            "auth_mode=loid_pw\nallow_shared_loid=1",
+            shared_loid_onts(),
+        );
+        assert_eq!(engine.online_onu_count(), 2);
+        for id in [1u16, 2] {
+            let rec = engine.onu(id).unwrap();
+            assert!(matches!(rec.state, OnuState::OmciProvisioned));
+            assert_eq!(rec.auth_status, 1);
+            assert_eq!(rec.loid, "subGateway");
+        }
+        assert_eq!(engine.onu(1).unwrap().auth_me, Some(Ctc));
+        assert_eq!(engine.onu(2).unwrap().auth_me, Some(Itu));
+        let bus = bus.lock().unwrap();
+        // Distinct serials each get their own Alloc-ID/GEM and BWmap grants.
+        assert_eq!(bus.alloc_bindings.get(&256), Some(&1));
+        assert_eq!(bus.alloc_bindings.get(&257), Some(&2));
+        assert_eq!(bus.gem_ds_bindings.get(&256).copied(), Some((1, false)));
+        assert_eq!(bus.gem_ds_bindings.get(&257).copied(), Some((2, false)));
+        assert_eq!(gems.gem_list_snapshot(), vec![256, 257]);
+        assert!(bus.last_bwmap.iter().any(|g| g.alloc_or_llid == 256));
+        assert!(bus.last_bwmap.iter().any(|g| g.alloc_or_llid == 257));
+        assert_eq!(bus.onts[0].auth_status, Some((Ctc, 1)));
+        assert_eq!(bus.onts[1].auth_status, Some((Itu, 1)));
+    }
+
+    #[test]
+    fn allow_shared_loid_still_rejects_wrong_credentials() {
+        let mut onts = shared_loid_onts();
+        let mut wrong = MockOnt::zte_zteg().with_loid(Itu, b"subGateway", b"wrong");
+        wrong.serial = *b"ZTEG\x21\x22\x23\x24";
+        onts[1] = wrong;
+        let (engine, bus, gems) = run_shared_loid_rig(
+            "auth_mode=loid_pw\nallow_shared_loid=1",
+            onts,
+        );
+        assert_eq!(engine.online_onu_count(), 1);
+        let rec2 = engine.onu(2).unwrap();
+        assert_eq!(rec2.state, OnuState::Rejected);
+        assert_eq!(rec2.auth_status, 3);
+        assert_eq!(rec2.auth_me, Some(Itu));
+        let bus = bus.lock().unwrap();
+        assert!(!bus.alloc_bindings.contains_key(&257));
+        assert_eq!(gems.gem_list_snapshot(), vec![256]);
+    }
+
+    #[test]
+    fn accept_any_allows_openwrt_without_loid_me_alongside_shared_loid_onus() {
+        let mut onts = shared_loid_onts();
+        let mut openwrt = MockOnt::zte_zteg(); // no credentials on either ME -> both unsupported
+        openwrt.serial = *b"ZTEG\x55\x66\x77\x88";
+        onts.push(openwrt);
+        let (engine, bus, gems) = run_shared_loid_rig(
+            "auth_mode=accept_any\nallow_shared_loid=1",
+            onts,
+        );
+        assert_eq!(engine.online_onu_count(), 3);
+        let ow = engine.onu(3).unwrap();
+        assert!(matches!(ow.state, OnuState::OmciProvisioned));
+        assert_eq!(ow.auth_status, 1);
+        assert_eq!(ow.auth_me, None);
+        assert_eq!(ow.loid, "");
+        let bus = bus.lock().unwrap();
+        for alloc in [256u16, 257, 258] {
+            assert!(bus.alloc_bindings.contains_key(&alloc));
+        }
+        assert_eq!(gems.gem_list_snapshot(), vec![256, 257, 258]);
     }
 }

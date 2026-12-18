@@ -30,6 +30,9 @@ pub(crate) struct AuthPolicy {
     profile: Profile,
     pub loid: [u8; 24],
     password: [u8; 12],
+    /// Allow distinct serials to share one LOID after each passes credential
+    /// verification. Defaults to false (legacy duplicate-LOID protection).
+    pub allow_shared_loid: bool,
 }
 
 impl fmt::Debug for AuthPolicy {
@@ -38,6 +41,7 @@ impl fmt::Debug for AuthPolicy {
             .field("mode", &self.mode)
             .field("me", &self.me)
             .field("profile", &self.profile)
+            .field("allow_shared_loid", &self.allow_shared_loid)
             .finish_non_exhaustive()
     }
 }
@@ -146,6 +150,12 @@ impl AuthPolicy {
             "custom" => Profile::Custom,
             _ => return Err(invalid()),
         };
+        let allow_shared_loid = match fields.remove("allow_shared_loid") {
+            None => false,
+            Some("0") => false,
+            Some("1") => true,
+            _ => return Err(invalid()),
+        };
         if !fields.is_empty()
             || (matches!(mode, AuthMode::Loid | AuthMode::LoidPw) && loid[0] == 0)
             || (mode == AuthMode::LoidPw && password[0] == 0)
@@ -158,6 +168,7 @@ impl AuthPolicy {
             profile,
             loid,
             password,
+            allow_shared_loid,
         })
     }
 }
@@ -171,7 +182,17 @@ mod tests {
         let raw = "auth_mode=loid_pw\nauth_profile=custom\nloid= id = \nloid_password=Hidden%09!\n";
         let policy = AuthPolicy::parse(raw).unwrap();
         assert_eq!(&policy.loid[..7], b" id = \0");
+        assert!(!policy.allow_shared_loid);
         assert!(!format!("{policy} {policy:?}").contains("Hidden"));
+        let shared = AuthPolicy::parse(
+            "auth_mode=loid_pw\nauth_profile=custom\nloid=subGateway\nloid_password=0000000000\nallow_shared_loid=1\n",
+        )
+        .unwrap();
+        assert!(shared.allow_shared_loid);
+        assert!(!AuthPolicy::parse("auth_mode=legacy\nallow_shared_loid=0\n")
+            .unwrap()
+            .allow_shared_loid);
+        assert!(AuthPolicy::parse("auth_mode=legacy\nallow_shared_loid=2\n").is_err());
         for bad in [
             "",
             "auth_mode=invalid",

@@ -144,3 +144,27 @@ ux3326::tests::real_factory_mtd_extracts_and_verifies_500_bytes
     cargo test -p zwrt-olt -- --ignored
   ```
 - 本次在本地工作区/VM 未找到 2MiB factory MTD 镜像，因此该测试仍保持 ignored；找到镜像后可按上述命令实跑。
+
+## 5. 多从猫共享 LOID 策略（allow_shared_loid）
+
+- UCI 字段：`zwrt-olt.main.allow_shared_loid`，取值 `0`（默认）/`1`。
+- 默认 `0`：保持旧安全行为——不同 serial 的从猫若使用同一 LOID，后到的从猫认证状态为 4（重复 LOID）并被拒绝。
+- 设为 `1`：仅放宽“重复 LOID”冲突；每台从猫仍必须通过各自 ME 的 LOID/密码校验（`loid`/`loid_pw`）或 `accept_any` 规则，凭证错误的仍按状态 2/3 拒绝。认证通过的不同 serial 从猫同时在线，分别获得独立 Alloc-ID/GEM/BWmap 授权。
+- 适用场景：多台 FTTR 从猫均以默认 `subGateway` 凭证在标准 ITU ONU-G(256) 或 CTC 65530 上认证时，可开启该字段。
+- 配置/回滚命令：
+  ```sh
+  uci set zwrt-olt.main.allow_shared_loid='1'
+  uci commit zwrt-olt
+  /etc/init.d/zwrt-olt restart
+  # 回滚默认安全策略
+  uci set zwrt-olt.main.allow_shared_loid='0'
+  uci commit zwrt-olt
+  /etc/init.d/zwrt-olt restart
+  ```
+- `auth.conf` 新增可选字段 `allow_shared_loid=0|1`；旧五字段 auth.conf 缺省按 `false` 兼容解析。
+- 无 LOID ME 的 OpenWrt 从猫：`auth_mode=accept_any` 已会探测 CTC 65530 与标准 ONU-G 256；若两者均明确不支持，会以 `auth_status=1`、`auth_me=none`、`loid=""` 放行（不需要 LOID 凭证）。在 `loid`/`loid_pw` 模式下无 LOID ME 设备仍会被拒绝是预期安全行为；需要混插此类设备时使用 `accept_any`（或在可信隔离环境用 `legacy`），并注意 `accept_any` 的准入放宽风险。
+- Mock 回归：
+  - `duplicate_loid_protection_remains_default`：默认阻断第二台同 LOID 从猫（status4）。
+  - `allow_shared_loid_accepts_distinct_serials_on_their_verified_me`：GM232 风格 CTC 65530 + 第二台 ITU ONU-G 同 LOID `subGateway`，开启后两台同时 online，alloc/GEM 分别 256/257，均认证通过。
+  - `allow_shared_loid_still_rejects_wrong_credentials`：开启后错误密码仍 status3 被拒。
+  - `accept_any_allows_openwrt_without_loid_me_alongside_shared_loid_onus`：两台共享 LOID + 一台无 LOID ME OpenWrt 在 accept_any 下三台同时在线。
