@@ -1211,6 +1211,23 @@ return view.extend({
 				: '当前已是家庭安全推荐值，无需修改。');
 		};
 
+		o = s.taboption('basic', form.Button, '_apply_game_preset', '一键填入电竞优先（游戏/通话）',
+			'把队列调度设为“智能调度”、队列权重设为“电竞与通话优先”、下行 BT/P2P 抑制设为“自动”、无线空口低延迟 AQL 设为“自动”；只修改当前表单，不自动保存，也不改动带宽上限、流控开关、免限速白名单、DSCP 与动态调速设置。点击“保存并应用”后生效；需要逐项微调时点页面右上角“显示高级模式”。');
+		o.inputtitle = '填入电竞优先';
+		o.inputstyle = 'action';
+		o.onclick = function(ev, sid) {
+			var values = {
+				profile: 'smart',
+				wan_weights: WEIGHT_PRESETS.esports,
+				ds_bt_mode: 'auto',
+				_lowlat_aql_mode: 'auto'
+			};
+			var changed = applyPresetFields(sid, values);
+			notify('info', changed.length
+				? '已填入电竞与通话优先推荐（智能调度 + 电竞权重 + BT 自动抑制 + AQL 自动），未改动带宽、白名单、DSCP 与动态调速；请核对后点击“保存并应用”生效。'
+				: '当前已是电竞与通话优先推荐值，无需修改。');
+		};
+
 		/* =====================================================================
 		 * Tab 2: 智能流控 (SQM)
 		 * ===================================================================== */
