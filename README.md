@@ -4,7 +4,7 @@
 
 **FerroOS（铁核）** 是面向中兴 ZX279133 平台 G100 系列光猫的 Rust 驱动 Wi-Fi 7 & FTTR 光路由社区固件（前身为 ZWRT G100 系列），在 LuCI 中统一管理光纤接入、ZFP V4.0 硬件转发、自适应低延迟无线、无线漫游和下联光口。
 
-> **发布状态：`v3.1.0` 正式版（GA）** — 本版基于 3.0.6 修复 Wi-Fi 状态误报、多拨页面白屏与 3.0.6 引入的游戏体验回退，并合入发版前独立审计的修复。正式镜像由最终发布提交统一构建（三板共用一个 7.3.8 内核），通过编译/单测/打包/签名校验；离线 OTA 签名信息与 SHA-256 以 [GitHub Release v3.1.0][release] 资产及 [OTA 清单][ota]/[签名][ota-sig] 为准。在线 OTA 稳定频道 `release_sequence=310`（固件版本 `3.1.0`）。历史版本已验证范围与已知限制见 [FTTR 正式发布报告](docs/architecture/10-fttr-zx279201-gm232-release-zh.md)。
+> **发布状态：`v3.1.0` 正式版（GA）** — 本版基于 3.0.6 修复 Wi-Fi 状态误报、多拨页面白屏与 3.0.6 引入的游戏体验回退，并合入发版前独立审计的修复。正式镜像由最终发布提交统一构建（三板共用一个 7.3.8 内核），通过编译/单测/打包/签名校验；离线 OTA 签名信息与 SHA-256 以 [GitHub Release v3.1.0][release] 资产及 [OTA 清单][ota]/[签名][ota-sig] 为准。本版轮换 APK 软件包签名密钥（新公钥 DER SHA-256 `73be7917…78bc`，嵌入固件并随 kmods/v3.1.0 发布；OTA 离线签名密钥不变），详见 [APK 签名密钥轮换说明](docs/architecture/14-3.1.0-apk-key-rotation-zh.md)。在线 OTA 稳定频道 `release_sequence=310`（固件版本 `3.1.0`）。历史版本已验证范围与已知限制见 [FTTR 正式发布报告](docs/architecture/10-fttr-zx279201-gm232-release-zh.md)。
 
 **[下载 v3.1.0][release]** · [SHA-256 校验清单][sums] · [安装与迁移](docs/INSTALL_GUIDE_ZH.md) · [OTA 更新清单][ota] · [问题反馈](https://github.com/Heroicus/ZWRT-G100S-17N3/issues)
 

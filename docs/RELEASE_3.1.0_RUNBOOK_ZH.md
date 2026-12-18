@@ -33,11 +33,15 @@ OTA 签名/manifest 也使用同一 `RELEASE_SHA`。
   `build-g100p-256m.sh`（那个脚本只构 256M 单板、输出 `istoreos-` 前缀，已落后于 `ferroos-` 前缀与三镜像流程）。
 - 三个板型：`G100SP-17N3-512M`（zte,g100s-17n3, compat 2.0）、`G100SP-17N3-256M`（zte,g100p-17n3-256m, compat 1.0）、
   `G100SP-17N6-512M`（zte,g100p-17n6, compat 2.0）。
-- 构建阶段需要**官方 APK 签名私钥**（`private-key.pem`，公钥 DER SHA-256 必须为
-  `56b9ce0342b6c975d5223b160d7a9ec4b76953600908d3a165b1a2b680f12f2c`）：
+- 构建阶段需要**3.1.0 版官方 APK 签名私钥**（`private-key.pem`，公钥 DER SHA-256 必须为
+  `73be7917aaf62665e3138886ee50552aa77f6eea3b6c4c1c690172cfaf0278bc`）：
   `make BUILD_KEY_APK_SEC=<key>`；`stage-dual-release.sh` 单参数模式拒绝其他指纹。
-  GitHub 仓库 secret `APK_SIGNING_KEY_PEM` 即该官方私钥；本地 Mac 与 VM 磁盘均未找到官方私钥
-  （VM 的 `~/istoreos/private-key.pem`、`~/zwrt/private-key.pem` 指纹分别为 `35aa...`、`f74e...`，只可用于 local test）。
+  **3.1.0 做了一次 APK 签名密钥轮换**：原密钥只存于 GitHub Actions secret `APK_SIGNING_KEY_PEM`，
+  仓库 Actions 被禁用且本地/VM/反重力工作目录均找不到原私钥；3.1.0 起改用新 EC P-256 密钥
+  （私钥离线备份在 Mac `~/.zwrt-keys/apk-signing-3.1.0.pem`，权限 600；公钥随镜像嵌入
+  `/etc/apk/keys/public-key.pem` 并随 kmods/v3.1.0 feed 发布）。OTA 离线签名密钥（Ed25519
+  `release-current.sec`/`.pub`）不变，3.0.x 设备可经 OTA 升级到 3.1.0 后信任新 APK 密钥。
+  GitHub workflow 中的 `APK_SIGNING_KEY_PEM` secret 需同步更新为新私钥后才能用于 CI。
 - OTA 离线签名私钥：`~/.zwrt-keys/release-current.sec`（600，本机），公钥为仓库
   `package/zte/zte-core/files/usr/share/zte-ota/keys/release-current.pub`；已用 PyNaCl 做挑战签名/验签通过。
   Mac 默认 python 无 PyNaCl、无 usign；临时 venv `/private/tmp/otavenv`（PyNaCl 1.6.2）可用。
@@ -81,7 +85,7 @@ mkdir -p ~/apk-signer && cp -a tools/g100s-17n3/../.. /dev/null 2>/dev/null || t
 # 准备公钥并校验官方指纹
 openssl pkey -in "$BUILD_KEY_APK_SEC" -pubout -out public-key.pem
 fp=$(openssl pkey -pubin -in public-key.pem -outform DER | sha256sum | cut -d' ' -f1)
-[ "$fp" = 56b9ce0342b6c975d5223b160d7a9ec4b76953600908d3a165b1a2b680f12f2c ] || { echo BAD_KEY; exit 1; }
+[ "$fp" = 73be7917aaf62665e3138886ee50552aa77f6eea3b6c4c1c690172cfaf0278bc ] || { echo BAD_KEY; exit 1; }
 chmod 644 public-key.pem
 # 预检
 python3 -B tools/g100s-17n3/verify-dual-images.py --check-source-key
