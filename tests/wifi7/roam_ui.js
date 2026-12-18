@@ -336,6 +336,28 @@ const page = Function(...Object.keys(env), src)(...Object.values(env));
 	// Verify 3 progressive form tabs exist
 	assert.deepEqual(page.formMap.tabs.map(t => t[0]), ['basic', 'thresholds', 'compat']);
 
+	// Simple mode by default: advanced tabs are labelled clearly and can be toggled; status line updates with preset.
+	assert.match(page.refs.modeToggleBtn.textContent, /显示高级设置/);
+	assert.match(page.refs.modeNote.textContent, /推荐保持均衡模式/);
+	page.toggleAdvanced();
+	assert.match(page.refs.modeNote.textContent, /高级设置已展开/);
+	assert.match(page.refs.modeToggleBtn.textContent, /收起高级设置/);
+	page.toggleAdvanced();
+	assert.match(page.refs.modeNote.textContent, /推荐保持均衡模式/);
+
+	// Restore recommended defaults fills balanced profile, clears advanced overrides, and keeps safety flags.
+	page.restoreRecommended();
+	assert.equal(formValues.profile, 'balanced');
+	assert.equal(formValues.enabled, '1');
+	assert.equal(formValues.auto_disassoc_imminent || '', '');
+	assert.equal(formValues.fdb_evict_enabled, '1');
+	assert.equal(formValues.local_mode, '0');
+	assert.equal(formValues.mld_sta_roam, '0');
+	assert.equal(formValues.legacy_sta_roam, '0');
+	for (const k of thresholdKeys)
+		assert.equal(formValues[k] || '', '', k + ' override must be cleared by restore-defaults');
+	assert.match(page.refs.statusLine.textContent, /均衡模式/);
+
 	console.log('PASS: FTTR Seamless Roaming UI (KPI, topology, client/event filters, preset non-shadowing, XSS safety)');
 })().catch(err => {
 	console.error(err);

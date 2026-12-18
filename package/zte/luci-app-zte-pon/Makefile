@@ -12,6 +12,7 @@ PKG_LICENSE:=GPL-2.0-only
 
 define Package/luci-app-zte-pon/conffiles
 /etc/config/zwrt-olt
+/etc/config/multidial
 endef
 
 define Build/Prepare/luci-app-zte-pon

@@ -2791,7 +2791,12 @@ impl OltEngine {
                             | grant_flags::PLOAM_EN
                             | grant_flags::DBR_EN,
                     });
-                    cursor = cursor.saturating_add(omci_size + 16);
+                    // Both allocations belong to the same ONU common burst (FOB on the
+                    // OMCI grant, LOB on the data grant). They MUST be byte-contiguous:
+                    // a hole between stop_time and the next start_time leaves GURX unable
+                    // to parse the GEM frames in the data allocation (upstream stalls with
+                    // fttr0 rx=0 even though the ONU transmits them in its alloc grant).
+                    cursor = cursor.saturating_add(omci_size);
 
                     // 业务 T-CONT 数据授权
                     grants.push(GrantEntry {
@@ -4644,5 +4649,43 @@ mod auth_tests {
         assert!(matches!(engine.start(true), Err(OltError::InvalidArg(_))));
         assert!(!bus.lock().unwrap().laser_on);
         assert!(gems.gem_list_snapshot().is_empty());
+    }
+
+    #[test]
+    fn gpon_data_grant_is_contiguous_with_omci_grant_in_common_burst() {
+        let rig = discover(PonFamily::Gpon, "", vec![MockOnt::zte_zteg()]);
+        assert_data(&rig, 1, true);
+        let bus = rig.1.lock().unwrap();
+        let omci_idx = bus
+            .last_bwmap
+            .iter()
+            .position(|g| g.alloc_or_llid == 1)
+            .expect("OMCI grant present");
+        let data_idx = bus
+            .last_bwmap
+            .iter()
+            .position(|g| g.alloc_or_llid == 256)
+            .expect("traffic grant present");
+        assert_eq!(data_idx, omci_idx + 1, "traffic grant follows OMCI grant");
+        let omci = &bus.last_bwmap[omci_idx];
+        let data = &bus.last_bwmap[data_idx];
+        assert_eq!(omci.grant_size, 192);
+        assert_eq!(omci.start_time, 128);
+        assert_eq!(
+            data.start_time,
+            omci.start_time + omci.grant_size,
+            "common-burst allocations must be contiguous (no 16-byte hole)"
+        );
+        assert_eq!(data.start_time, 320);
+        assert_ne!(omci.flags & grant_flags::FIRST_OF_BURST, 0);
+        assert_eq!(omci.flags & grant_flags::LAST_OF_BURST, 0);
+        assert_eq!(data.flags & grant_flags::FIRST_OF_BURST, 0);
+        assert_ne!(data.flags & grant_flags::LAST_OF_BURST, 0);
+        assert_ne!(data.flags & grant_flags::END_OF_FRAME, 0);
+        assert_eq!(
+            bus.onts[0].state.gem_ctp_us_tm.get(&0x0100),
+            Some(&0x8000),
+            "GEM CTP must reference the ONU default upstream priority-queue ME"
+        );
     }
 }

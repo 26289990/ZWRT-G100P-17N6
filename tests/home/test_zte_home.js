@@ -758,6 +758,23 @@ async function runLiveRenderSuite() {
 	assert.equal(root.querySelector('.device small').textContent, 'iStoreOS 25.12');
 	assert.equal(root.querySelector('[data-nav="clients"] small').textContent, '9');
 
+	// Plain-language glance first screen + folded engineering/advanced cards
+	assert.equal(root.querySelector('#glanceBadge').textContent, '全部正常', 'healthy home glance badge');
+	assert.match(root.querySelector('#glanceAlert').textContent, /网络运行正常/, 'normal state gives plain-language health hint');
+	var glanceText = root.querySelector('.glance').textContent;
+	assert.match(glanceText, /已联网/);
+	assert.match(glanceText, /9 台/);
+	assert.match(glanceText, /Wi-Fi 正常/);
+	assert.match(glanceText, /运行稳定/);
+	var advancedDlg = root.querySelector('details.home-advanced-drawer');
+	assert.ok(advancedDlg, 'engineering cards are folded into advanced details');
+	assert.equal(advancedDlg.open, false, 'advanced details starts collapsed');
+	assert.match(advancedDlg.querySelector('summary').textContent, /高级状态与排障/);
+	assert.ok(advancedDlg.querySelector('.topology'), 'topology remains available in advanced area');
+	assert.ok(advancedDlg.querySelector('.system'), 'hardware cards remain available in advanced area');
+	assert.ok(advancedDlg.querySelector('.chassis'), 'physical ports remain available in advanced area');
+	assert.ok(root.querySelector('[data-nav="multidial"]'), 'home navigation exposes multi-dial entry');
+
 	// Assert Topology live hydration (including real hardware "O5 (Operation)" -> "O5 在线")
 	const nodes = root.querySelectorAll('.node');
 	assert.equal(nodes[0].querySelector('.k').textContent, 'XG-PON 10G');

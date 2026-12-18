@@ -1602,6 +1602,25 @@ return view.extend({
 		this.syncTheme();
 		this.updateStatusPill(vm);
 		this.renderActiveFilterTags();
+		if (this.simpleSummaryEl) {
+			if (!vm || !vm.available) {
+				dom.content(this.simpleSummaryEl, E('div', { 'class': 'zsa-simple-summary', 'style': 'margin-top:12px;padding:12px 14px;border:1px solid var(--zsa-border,#dce4f2);border-radius:12px;background:var(--zsa-soft,#f4f7fb);line-height:1.6;' }, [
+					E('strong', { 'style': 'display:block;margin-bottom:4px;' }, '应用流量简介'),
+					E('span', {}, vm && vm.error ? ('读取失败：' + vm.error + '。请稍后重试，或确认应用流量统计服务已启用。') : '正在读取应用流量，首次采样需要几秒钟；下方详细统计无需展开。')
+				]));
+			} else {
+				var topNames = (vm.topApps || []).slice(0, 3).map(function(a) { return a.app_name; }).filter(Boolean);
+				var p2pDevices = (vm.clients || []).filter(function(c) { return c && (c.is_p2p === true || c.p2p === true); }).length;
+				var summaryText = '当前 ' + (vm.clients ? vm.clients.length : 0) + ' 台设备中约 ' + (vm.activeCount || 0) + ' 台活跃' +
+					(topNames.length ? '；流量较多的应用：' + topNames.join('、') : '') + '。' +
+					(p2pDevices ? ('检测到 ' + p2pDevices + ' 台设备有 P2P 流量，可能影响其他设备上网。') : '未发现明显 P2P 流量。');
+				dom.content(this.simpleSummaryEl, E('div', { 'class': 'zsa-simple-summary', 'style': 'margin-top:12px;padding:12px 14px;border:1px solid var(--zsa-border,#dce4f2);border-radius:12px;background:var(--zsa-soft,#f4f7fb);line-height:1.65;' }, [
+					E('strong', { 'style': 'display:block;margin-bottom:4px;' }, '应用流量简介（普通用户看这里）'),
+					E('div', {}, summaryText + ' 需要按设备、按应用查看明细时，再展开下方“查看详细统计”。'),
+					E('div', { 'style': 'font-size:12px;opacity:.78;margin-top:4px;' }, '说明：显示的是路由器识别到的应用流量估算，个别加密或新应用可能归为“其他流量”；本页只读，不会改动网络设置。')
+				]));
+			}
+		}
 		if (this.kpiEl) dom.content(this.kpiEl, this.buildKpiStrip(vm));
 		if (this.wallEl) dom.content(this.wallEl, this.buildSpecificAppsWall(vm));
 		if (this.chartsEl) {
@@ -1645,6 +1664,7 @@ return view.extend({
 
 		this.kpiEl = E('div', {});
 		this.wallEl = E('div', {});
+		this.simpleSummaryEl = E('div', {});
 		this.chartsEl = E('div', {});
 		this.trendEl = E('div', {});
 		this.activeTagWrapEl = E('span', { 'style': 'display:inline-flex;gap:6px;flex-wrap:wrap;' });
@@ -1684,6 +1704,15 @@ return view.extend({
 			})
 		);
 
+		this.detailsEl = E('details', { 'class': 'zsa-more-details', 'style': 'margin-top:12px;' }, [
+			E('summary', { 'style': 'cursor:pointer;font-weight:600;padding:10px 0;' }, '查看详细统计（应用占比、24 小时趋势、每台设备明细）'),
+			E('div', { 'class': 'zsa-muted', 'style': 'font-size:12.5px;line-height:1.6;margin:4px 0 8px;' }, '以下为进阶统计图表和每台设备明细；普通用户看上方总览即可，展开不会修改任何网络设置。'),
+			this.chartsEl,
+			this.trendEl,
+			E('div', { 'class': 'zsa-toolbar' }, toolbarItems),
+			this.tableWrapEl
+		]);
+
 		this.pageEl = E('section', { 'class': 'zsa-page', 'aria-label': '应用流量详情' }, [
 			E('div', { 'class': 'zsa-header', role: 'banner' }, [
 				E('div', { 'class': 'zsa-title-wrap' }, [
@@ -1697,10 +1726,8 @@ return view.extend({
 			]),
 			this.kpiEl,
 			this.wallEl,
-			this.chartsEl,
-			this.trendEl,
-			E('div', { 'class': 'zsa-toolbar' }, toolbarItems),
-			this.tableWrapEl
+			this.simpleSummaryEl,
+			this.detailsEl
 		]);
 
 		var vm = this.processSnapshot(snap || {}, Date.now());

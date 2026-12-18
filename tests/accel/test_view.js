@@ -71,14 +71,24 @@ const form = {
 				tab() {},
 				taboption(tab, type, name) {
 					return fields[name] = {
+						tab,
 						option: name,
 						choices: {},
 						value(k, v) { this.choices[k] = v; },
-						formvalue() { return config[name]; }
+						formvalue() { return config[name]; },
+						getUIElement() {
+							return {
+								node: {},
+								getValue: () => config[name],
+								setValue: v => { config[name] = v; },
+								triggerValidation() {}
+							};
+						}
 					};
 				}
 			};
 		}
+		lookupOption(name, sid) { return fields[name] ? [fields[name], sid] : null; }
 		async render() { return { tag: 'div', children: [] }; }
 		async save(cb) {
 			for (const key in edits) fields[key].write('wan', edits[key]);
@@ -614,6 +624,46 @@ const text = node => JSON.stringify(node);
 	await v3Page.runLatencyDiag();
 	assert.equal(v3Page.diagRunning, false);
 	assert.match(v3Page.diagError, /probe timeout/);
+
+	// Simple/advanced split: advanced controls live in the advanced tab; safe preset only touches intended fields.
+	assert.ok(fields._apply_family_preset, 'family safe preset button exists');
+	assert.ok(fields._reset_advanced_safe, 'advanced safe-reset button exists');
+	let checkedAdvanced = 0;
+	for (const k of ['_npu_tcp_cc', '_npu_cpu_gov', '_npu_cpu_min', '_npu_cpu_max', '_lowlat_aql_mode', 'profile', 'wan_weights', 'ds_bt_mode', 'strict_q0', 'trust_dscp', 'whitelist_ip']) {
+		if (!fields[k]) continue;
+		assert.equal(fields[k].tab, 'advanced', k + ' must be in advanced tab');
+		checkedAdvanced++;
+	}
+	assert.ok(checkedAdvanced >= 6, 'advanced fields must be present in fixture');
+	config = { _npu_offload: '0', _npu_fullcone: '0', _lowlat_aql_mode: 'gaming', strict_q0: '1', trust_dscp: '2', wash_dscp_down: '1', wan_weights: 'custom-weights', profile: 'custom-profile' };
+	fields._apply_family_preset.onclick({}, 'wan');
+	assert.equal(config._npu_offload, '1');
+	assert.equal(config._npu_fullcone, '2');
+	assert.equal(config._lowlat_aql_mode, 'auto');
+	assert.equal(config.wan_weights, 'custom-weights', 'family preset must preserve user weights');
+	assert.equal(config.profile, 'custom-profile', 'family preset must preserve user scheduling choice');
+	fields._reset_advanced_safe.onclick({}, 'wan');
+	assert.equal(config.strict_q0, '0');
+	assert.equal(config.trust_dscp, '1');
+	assert.equal(config.wash_dscp_down, '0');
+	assert.equal(config.wan_weights, 'custom-weights', 'advanced safe reset must preserve user weights');
+	assert.equal(config.profile, 'custom-profile', 'advanced safe reset must preserve user scheduling choice');
+	const fakeItems = [
+		{ getAttribute: () => 'accel', style: {}, className: 'active', querySelector: () => ({ click() {} }) },
+		{ getAttribute: () => 'advanced', style: {}, className: '' },
+		{ getAttribute: () => 'autorate', style: {}, className: '' }
+	];
+	const fakeMap = { querySelectorAll: () => fakeItems };
+	v3Page.advancedMode = false;
+	v3Page.applySqmViewMode(fakeMap);
+	assert.equal(fakeItems[1].style.display, 'none');
+	assert.equal(fakeItems[2].style.display, 'none');
+	assert.match(v3Page.sqmModeNote.textContent, /简洁模式/);
+	v3Page.advancedMode = true;
+	v3Page.applySqmViewMode(fakeMap);
+	assert.equal(fakeItems[1].style.display, '');
+	assert.equal(fakeItems[2].style.display, '');
+	assert.match(v3Page.sqmModeNote.textContent, /高级模式已展开/);
 
 	console.log('LuCI status, save, error, AQL, Auto-VIP, 5s diag and readback fixtures passed');
 })().catch(err => { console.error(err); process.exitCode = 1; });

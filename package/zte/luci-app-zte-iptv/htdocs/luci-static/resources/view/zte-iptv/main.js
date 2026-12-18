@@ -1349,6 +1349,26 @@ return view.extend({
 		var self = this;
 		if (!mapObj || this.busyAction)
 			return Promise.resolve();
+		ui.showModal(_('确认应用专网配置'), [
+			E('p', {}, _('当前模式：%s。').format(ctlSubcmd === 'apply-omc' ? _('组播代理') : (ctlSubcmd === 'apply-msd' ? _('单播转换') : _('专网桥连与路由')))),
+			E('p', {}, _('将发生什么：') + modalBody + _(' 应用期间相关专网服务会重新加载，机顶盒/电视可能短暂中断。')),
+			E('p', {}, _('如何恢复：若电视无法观看，请点击对应页签底部的“停用组播代理 / 停用单播转换 / 停用专网并归还端口”，配置会还原为本页保存前的状态；也可重新选择推荐预设后应用。')),
+			E('div', { 'class': 'button-row right', 'style': 'display:flex;justify-content:flex-end;gap:8px;' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral', 'click': function() { ui.hideModal(); } }, _('取消')),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-apply',
+					'click': function() { ui.hideModal(); self.doMapApply(mapObj, pkgName, ctlSubcmd, modalTitle, modalBody, okMsg); }
+				}, _('确认应用'))
+			])
+		], 'cbi-modal');
+		return Promise.resolve();
+	},
+
+	doMapApply: function(mapObj, pkgName, ctlSubcmd, modalTitle, modalBody, okMsg) {
+		var self = this;
+		if (!mapObj || this.busyAction)
+			return Promise.resolve();
 
 		this.busyAction = true;
 		return mapObj.save(function() {
@@ -1408,6 +1428,26 @@ return view.extend({
 	},
 
 	handleRouterSingleCablePreset: function() {
+		var self = this;
+		if (this.busyAction)
+			return Promise.resolve();
+		ui.showModal(_('确认单线复用（组播代理）'), [
+			E('p', {}, _('当前模式：光猫负责宽带拨号，IPTV 组播代理复用主宽带线路。')),
+			E('p', {}, _('将发生什么：把主宽带 WAN 设为组播上游、br-lan 设为下游，启用 IGMPv2 快速离组与网桥 Snooping，并重新加载 zte-iptv-omcproxy；电视/机顶盒可能短暂中断。')),
+			E('p', {}, _('如何恢复：应用后若电视无法观看，在“组播代理”页签底部点击“停用组播代理”即可恢复；原有宽带 WAN 配置不会被删除。')),
+			E('div', { 'class': 'button-row right', 'style': 'display:flex;justify-content:flex-end;gap:8px;' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral', 'click': function() { ui.hideModal(); } }, _('取消')),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-apply',
+					'click': function() { ui.hideModal(); self.doRouterSingleCablePreset(); }
+				}, _('确认应用'))
+			])
+		], 'cbi-modal');
+		return Promise.resolve();
+	},
+
+	doRouterSingleCablePreset: function() {
 		var self = this;
 		if (this.busyAction)
 			return Promise.resolve();
@@ -1533,6 +1573,80 @@ return view.extend({
 				}, _('确认停用并归还端口'))
 			])
 		], 'cbi-modal');
+	},
+
+	setOptionValue: function(mapObj, name, value, sid) {
+		if (!mapObj || typeof mapObj.lookupOption !== 'function') return false;
+		var opt = mapObj.lookupOption(name, sid || 'main');
+		var widget = opt && opt[0] && opt[0].getUIElement ? opt[0].getUIElement(sid || 'main') : null;
+		if (!widget || typeof widget.setValue !== 'function') return false;
+		if (typeof widget.getValue === 'function' && String(widget.getValue()) === String(value)) return true;
+		widget.setValue(value);
+		if (typeof widget.triggerValidation === 'function') widget.triggerValidation();
+		return true;
+	},
+
+	getOptionValue: function(mapObj, name, sid) {
+		if (mapObj && typeof mapObj.lookupOption === 'function') {
+			var opt = mapObj.lookupOption(name, sid || 'main');
+			var widget = opt && opt[0] && opt[0].getUIElement ? opt[0].getUIElement(sid || 'main') : null;
+			if (widget && typeof widget.getValue === 'function') {
+				var v = widget.getValue();
+				if (v != null && String(v) !== '') return String(v);
+			}
+		}
+		return String(uci.get('zte_iptv', sid || 'main', name) || '');
+	},
+
+	renderScenarioCard: function() {
+		var self = this;
+		var cardStyle = 'background:var(--ziptv-card,#fff);border:1px solid var(--ziptv-border,#dce4f2);border-radius:14px;padding:14px 16px;margin-bottom:14px;';
+		var btnStyle = 'margin:0;';
+		var btn = function(key, label, desc) {
+			return E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-neutral',
+				'style': btnStyle + 'text-align:left;white-space:normal;height:auto;padding:10px 12px;',
+				'click': function() { self.applyScenarioPreset(key); }
+			}, [ E('strong', { 'style': 'display:block;margin-bottom:4px;' }, label), E('small', {}, desc) ]);
+		};
+		return E('section', { 'class': 'ziptv-scenario-card', 'style': cardStyle, 'aria-label': _('IPTV 常见场景推荐') }, [
+			E('div', { 'style': 'font-weight:700;margin-bottom:6px;' }, _('常见场景（一键填入推荐结构）')),
+			E('div', { 'class': 'zont-muted', 'style': 'font-size:12.5px;line-height:1.6;margin-bottom:10px;' },
+				_('普通用户先选一个最接近的场景：只调整接入结构和安全选项，不覆盖你已经填写的 VLAN、LAN 口、账号或自定义参数；VLAN 与账号仍以当地运营商为准。应用前会再次确认，失败可在页签底部停用并恢复。')),
+			E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;' }, [
+				btn('bridge_tv', _('机顶盒直连光猫电视口（纯桥接，推荐）'), _('只把指定 LAN 口透传给机顶盒，不占用路由器 IPoE；不会改你的 VLAN 和端口。')),
+				btn('router_tv', _('机顶盒接路由器（IPoE 路由 + 端口绑定）'), _('由路由器通过专网 VLAN 获取 IP，再把指定 LAN 口给机顶盒；不会改你的 VLAN、账号和端口。')),
+				btn('single_cable', _('光猫拨号、单线复用（组播代理）'), _('复用主宽带 WAN 转发 IPTV 组播到 br-lan；适合光猫负责拨号的家庭，不需要手动填 VLAN。'))
+			])
+		]);
+	},
+
+	applyScenarioPreset: function(key) {
+		var self = this;
+		if (this.busyAction) return;
+		if (key === 'single_cable') {
+			this.handleRouterSingleCablePreset();
+			return;
+		}
+		if (key === 'bridge_tv' || key === 'router_tv') {
+			var bridgeMode = key === 'bridge_tv' ? 'ipoe_bridge' : 'ipoe_route';
+			this.setOptionValue(this.bridgeMap, 'mode', bridgeMode, 'main');
+			if (key === 'bridge_tv') {
+				this.setOptionValue(this.bridgeMap, 'bridge_router_ipoe', '0', 'main');
+				this.setOptionValue(this.bridgeMap, 'bridge_igmp_snooping', '0', 'main');
+			}
+			this.switchTab('bridge');
+			var vlan = this.getOptionValue(this.bridgeMap, 'vlan_id', 'main');
+			if (!vlan) {
+				this.notifyNotice(_('已填入推荐结构；请先在“运营商专网（高级）→ 基础拓扑与 VLAN”填写运营商提供的 IPTV VLAN，并勾选要绑定的 LAN 口，再点击“应用专网桥连”。'), 4500);
+				return;
+			}
+			this.runMapApply(this.bridgeMap, 'zte_iptv', 'apply',
+				_('正在应用专网桥连配置'),
+				_('正在编排上游 VLAN、网桥端口与独立路由表 108，请稍候...'),
+				key === 'bridge_tv' ? _('已应用“机顶盒直连光猫（纯桥接）”场景。') : _('已应用“机顶盒接路由器（IPoE 路由）”场景。'));
+		}
 	},
 
 	buildBridgeMap: function(st) {
@@ -1985,12 +2099,22 @@ return view.extend({
 			self.bridgeStatusEl = E('div', {}, initTab === 'bridge' ? [ self.renderBridgeStatusCard(st) ] : []);
 			self.omcStatusEl = E('div', {}, initTab === 'omcproxy' ? [ self.renderOmcStatusCard(st) ] : []);
 			self.msdStatusEl = E('div', {}, initTab === 'msd' ? [ self.renderMsdStatusCard(st) ] : []);
+			self.scenarioEl = self.renderScenarioCard(st);
+			var wrapAdvanced = function(title, note, slot) {
+				return E('details', { 'class': 'ziptv-advanced-details', 'style': 'margin:8px 0 12px;' }, [
+					E('summary', { 'style': 'cursor:pointer;font-weight:600;padding:8px 0;' }, title),
+					E('div', { 'class': 'zont-muted', 'style': 'font-size:12.5px;line-height:1.6;margin:4px 0 8px;' }, note),
+					slot
+				]);
+			};
 
 			var bridgePanel = E('div', {
 				'class': 'ziptv-panel' + (self.activeTab === 'bridge' ? ' is-active' : '')
 			}, [
 				self.bridgeStatusEl,
-				self._tabMapSlots.bridge,
+				wrapAdvanced(_('运营商专网（高级）：手动调整桥接、VLAN、IPoE 认证（Option 60 等）'),
+					_('这里包含桥接、VLAN、Option 60、路由表等运营商专网参数；改错会导致机顶盒黑屏或无法上网。普通用户请优先用上方常见场景。原配置会保留在页面中，应用失败可重新选择场景，或在底部点击“停用专网并归还端口”恢复。'),
+					self._tabMapSlots.bridge),
 				E('div', { 'class': 'cbi-page-actions ziptv-footer' }, [
 					E('button', {
 						'type': 'button',
@@ -2016,7 +2140,9 @@ return view.extend({
 				'class': 'ziptv-panel' + (self.activeTab === 'omcproxy' ? ' is-active' : '')
 			}, [
 				self.omcStatusEl,
-				self._tabMapSlots.omcproxy,
+				wrapAdvanced(_('运营商专网（高级）：手动调整组播上游、下游与 IGMP'),
+					_('这里包含组播代理上游/下游接口、IGMP 版本、快速离组和 Snooping 等参数；改错会使电视直播卡顿或中断。普通用户请优先用“光猫拨号、单线复用”场景。恢复方法：点击底部“停用组播代理”。'),
+					self._tabMapSlots.omcproxy),
 				E('div', { 'class': 'cbi-page-actions ziptv-footer' }, [
 					E('button', {
 						'type': 'button',
@@ -2044,7 +2170,9 @@ return view.extend({
 				'class': 'ziptv-panel' + (self.activeTab === 'msd' ? ' is-active' : '')
 			}, [
 				self.msdStatusEl,
-				self._tabMapSlots.msd,
+				wrapAdvanced(_('运营商专网（高级）：手动调整环形缓冲、FCC 切台与 RTSP 回看'),
+					_('这里包含 msd_lite 环形缓冲、FCC 快速切台、RTSP 回看与播放鉴权密钥等高级参数；改错会导致换台变慢、回看失败或播放地址不可用。普通用户保持默认即可。恢复方法：点击底部“停用单播转换”重新启用默认参数。'),
+					self._tabMapSlots.msd),
 				E('div', { 'class': 'cbi-page-actions ziptv-footer' }, [
 					E('button', {
 						'type': 'button',
@@ -2083,6 +2211,7 @@ return view.extend({
 				E('div', { 'class': 'ziptv-hero' }, [
 					E('div', { 'class': 'ziptv-hero-title' }, _('IPTV 专网'))
 				]),
+				self.scenarioEl,
 				self.navEl,
 				bridgePanel,
 				omcPanel,

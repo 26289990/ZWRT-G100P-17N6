@@ -1544,3 +1544,66 @@ msgstr "原始"
 
 msgid "Downstream Optical Port (Mini-OLT)"
 msgstr "下联光口（Mini-OLT）"
+
+msgid "Multi-Dial"
+msgstr "多拨上网"
+
+msgid "Multi-dial configuration"
+msgstr "多拨配置"
+
+msgid "Dial-up lines"
+msgstr "拨号路数"
+
+msgid "Failover (recommended)"
+msgstr "主备容灾（推荐）"
+
+msgid "Concurrent multi-dial (advanced)"
+msgstr "并发多拨（进阶）"
+
+msgid "PPPoE username"
+msgstr "PPPoE 宽带账号"
+
+msgid "PPPoE password"
+msgstr "PPPoE 宽带密码"
+
+msgid "VLAN (optional)"
+msgstr "VLAN（可选）"
+
+msgid "Priority (1 highest, 10 lowest)"
+msgstr "优先级（1 最高，10 最低）"
+
+msgid "Save and enable multi-dial"
+msgstr "保存并启用多拨"
+
+msgid "Disable multi-dial"
+msgstr "停用多拨"
+
+msgid "Refresh status"
+msgstr "刷新状态"
+
+msgid "Dial-up status and egress traffic"
+msgstr "拨号状态与出口流量"
+
+msgid "Fill recommended values"
+msgstr "一键填入推荐值"
+
+msgid "Import existing broadband account"
+msgstr "导入现有宽带账号"
+
+msgid "Advanced options and system capabilities"
+msgstr "高级选项与系统能力"
+
+msgid "Home recommended settings"
+msgstr "家庭推荐值"
+
+msgid "Internet and authentication (recommended)"
+msgstr "上网与认证（推荐设置）"
+
+msgid "Broadband dial-up and network optimization"
+msgstr "宽带拨号与网络优化"
+
+msgid "Device identity and cloning (advanced)"
+msgstr "设备标识与克隆（进阶）"
+
+msgid "Advanced tuning (change with care)"
+msgstr "高级调优（慎改）"

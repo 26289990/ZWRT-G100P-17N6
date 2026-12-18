@@ -1008,12 +1008,27 @@ return view.extend({
 		s.anonymous = true;
 		s.addremove = false;
 
-		s.tab('accel', '硬件加速与调频');
-		s.tab('basic', '智能流控 (SQM)');
-		s.tab('autorate', '动态调速');
-		s.tab('advanced', '高级参数');
+		s.tab('accel', '上网加速（推荐）');
+		s.tab('basic', '游戏/下载提速（流控）');
+		s.tab('autorate', '自动调速（进阶）');
+		s.tab('advanced', '高级参数（慎改）');
 
 		var o;
+		var applyPresetFields = function(sid, values) {
+			var changed = [];
+			Object.keys(values).forEach(function(name) {
+				var field = m.lookupOption(name, sid);
+				var widget = field && field[0] && typeof field[0].getUIElement === 'function'
+					? field[0].getUIElement(sid) : null;
+				if (!widget || typeof widget.setValue !== 'function') return;
+				var cur = typeof widget.getValue === 'function' ? widget.getValue() : '';
+				if (String(cur) === String(values[name])) return;
+				widget.setValue(values[name]);
+				if (typeof widget.triggerValidation === 'function') widget.triggerValidation();
+				changed.push(name);
+			});
+			return changed;
+		};
 
 		/* =====================================================================
 		 * Tab 1: 硬件加速与调频 (流卸载 / 全锥型 NAT / TCP 拥塞控制 / CPU 调频)
@@ -1052,7 +1067,7 @@ return view.extend({
 
 		var algorithms = String(off.tcp_available || '').split(/\s+/).filter(Boolean);
 		if (off.tcp_cc && algorithms.indexOf(off.tcp_cc) !== -1) {
-			o = s.taboption('accel', form.ListValue, '_npu_tcp_cc', 'TCP 拥塞控制算法',
+			o = s.taboption('advanced', form.ListValue, '_npu_tcp_cc', 'TCP 拥塞控制算法',
 				'仅列出内核当前支持的算法，影响设备本机建立的 TCP 连接。');
 			algorithms.forEach(function(cc) { o.value(cc, cc.toUpperCase()); });
 			o.rmempty = false;
@@ -1070,7 +1085,7 @@ return view.extend({
 				powersave: 'powersave — 最低功耗',
 				userspace: 'userspace — 手动频率'
 			};
-			o = s.taboption('accel', form.ListValue, '_npu_cpu_gov', 'CPU 调频策略',
+			o = s.taboption('advanced', form.ListValue, '_npu_cpu_gov', 'CPU 调频策略',
 				'显示已保存的 CPU 调频策略，保存并应用后即时生效。');
 			availGovs.forEach(function(g) {
 				o.value(g, govLabels[g] || g);
@@ -1101,7 +1116,7 @@ return view.extend({
 			var cpuMinOpt, cpuMaxOpt;
 
 			if (curMinFreq && Number(curMinFreq) > 0) {
-				cpuMinOpt = s.taboption('accel', form.ListValue, '_npu_cpu_min', 'CPU 最低频率下限',
+				cpuMinOpt = s.taboption('advanced', form.ListValue, '_npu_cpu_min', 'CPU 最低频率下限',
 					'限制空闲时的最低降频挡位（推荐 688 MHz 兼顾响应与低温）。仅修改此项不会改变调频策略。');
 				availFreqs.forEach(function(f) {
 					cpuMinOpt.value(f, Math.round(Number(f) / 1000) + ' MHz');
@@ -1121,7 +1136,7 @@ return view.extend({
 				cpuMinOpt.remove = function() {};
 			}
 
-			cpuMaxOpt = s.taboption('accel', form.ListValue, '_npu_cpu_max', 'CPU 最高频率上限',
+			cpuMaxOpt = s.taboption('advanced', form.ListValue, '_npu_cpu_max', 'CPU 最高频率上限',
 				'设置保存的最高频率上限（最高支持 1200 MHz）。仅修改此项不会改变调频策略。');
 			availFreqs.forEach(function(f) {
 				cpuMaxOpt.value(f, Math.round(Number(f) / 1000) + ' MHz');
@@ -1147,7 +1162,7 @@ return view.extend({
 				aqlDescParts.push('当前生效：' + (AQL_SHORT_LABELS[lowlat.aql_effective] || lowlat.aql_effective) +
 					(lowlat.active_game_flows != null ? (' · 活跃游戏流 ' + lowlat.active_game_flows + ' 条') : '') + '。');
 			}
-			o = s.taboption('accel', form.ListValue, '_lowlat_aql_mode', '无线空口低延迟模式 (AQL)', aqlDescParts.join(' '));
+			o = s.taboption('advanced', form.ListValue, '_lowlat_aql_mode', '无线空口低延迟模式 (AQL)', aqlDescParts.join(' '));
 			Object.keys(AQL_MODES).forEach(function(k) { o.value(k, AQL_MODES[k]); });
 			o.default = 'auto';
 			o.rmempty = false;
@@ -1181,6 +1196,21 @@ return view.extend({
 			};
 		}
 
+		o = s.taboption('accel', form.Button, '_apply_family_preset', '一键填入家庭安全推荐值',
+			'只把硬件流量卸载设为开启、全锥型 NAT 设为高性能、无线低延迟设为自动；不会改动你的宽带带宽、流控开关、队列权重、白名单、CPU 调频和动态调速设置，也不会自动保存。保存并应用后若出现异常，重新打开本页点“恢复默认”或把对应项改回原值再应用即可。');
+		o.inputtitle = '填入安全推荐值';
+		o.inputstyle = 'action';
+		o.onclick = function(ev, sid) {
+			var values = {};
+			if (m.lookupOption('_npu_offload', sid)) values._npu_offload = '1';
+			if (m.lookupOption('_npu_fullcone', sid)) values._npu_fullcone = '2';
+			if (m.lookupOption('_lowlat_aql_mode', sid)) values._lowlat_aql_mode = 'auto';
+			var changed = applyPresetFields(sid, values);
+			notify('info', changed.length
+				? '已填入家庭安全推荐值（仅修改表单，未覆盖带宽、流控、队列权重、白名单或 CPU 策略）；请核对后点击“保存并应用”。若体验异常，可点击“恢复默认”或重新填入原值再应用。'
+				: '当前已是家庭安全推荐值，无需修改。');
+		};
+
 		/* =====================================================================
 		 * Tab 2: 智能流控 (SQM)
 		 * ===================================================================== */
@@ -1204,11 +1234,11 @@ return view.extend({
 		o.validate = bandwidth;
 		o.placeholder = '0';
 
-		o = s.taboption('basic', form.ListValue, 'profile', '队列调度模式',
+		o = s.taboption('advanced', form.ListValue, 'profile', '队列调度模式',
 			'均分模式固定每队列权重为 4096，暂停智能分类、动态调速和行为历史。已保存的自定义权重会保留。');
 		policyChoice(o, { smart: '智能调度', balanced: '八队列均分' }, 'smart');
 
-		o = s.taboption('basic', form.Value, 'wan_weights', '智能调度权重',
+		o = s.taboption('advanced', form.Value, 'wan_weights', '智能调度权重',
 			'选择场景或输入 Q0 至 Q7 的 8 个整数权重（1–262143），仅智能调度模式生效。');
 		o.value(WEIGHT_PRESETS.smart, '智能均衡');
 		o.value(WEIGHT_PRESETS.esports, '电竞与通话优先');
@@ -1217,7 +1247,7 @@ return view.extend({
 		o.placeholder = WEIGHT_PRESETS.smart;
 		o.validate = validWeights;
 
-		o = s.taboption('basic', form.ListValue, 'ds_bt_mode', '下行 BT / P2P 抑制模式',
+		o = s.taboption('advanced', form.ListValue, 'ds_bt_mode', '下行 BT / P2P 抑制模式',
 			'按比例限速需要设置下行带宽。软件模式会让 BT 下行流量退出硬件卸载。');
 		policyChoice(o, {
 			auto: '自动（依据前台流量调节）', police: '持续限制 Q7',
@@ -1389,6 +1419,33 @@ return view.extend({
 		o.datatype = 'range(1,365)';
 		o.placeholder = '30';
 
+		o = s.taboption('advanced', form.Button, '_reset_advanced_safe', '恢复高级项安全默认',
+			'仅把严格优先级关闭、DSCP 信任改为“仅信任白名单设备”、清洗上下行 DSCP、开启智能分类与常用预设；不会改动你的带宽上限、流控开关、队列权重、免限速白名单、行为历史、CPU 调频和动态调速；不会自动保存。改错后可重新打开本页再次恢复，或在保存前取消。');
+		o.inputtitle = '恢复高级安全默认';
+		o.inputstyle = 'neutral';
+		o.onclick = function(ev, sid) {
+			var values = {
+				strict_q0: '0',
+				trust_dscp: '1',
+				wash_dscp_up: '1',
+				wash_dscp_down: '0',
+				enable_oaf_sigs: '1',
+				enable_custom_oaf: '1',
+				enable_dns_sets: '1',
+				preset_wifi_calling: '1',
+				preset_cloud_gaming: '1',
+				sensitivity: 'medium'
+			};
+			var filtered = {};
+			Object.keys(values).forEach(function(name) {
+				if (m.lookupOption(name, sid)) filtered[name] = values[name];
+			});
+			var changed = applyPresetFields(sid, filtered);
+			notify('info', changed.length
+				? '已把可用的高级项恢复为安全默认（保留你的队列权重、免限速白名单、带宽、CPU 调频与动态调速设置）；请核对后点击“保存并应用”。如仍异常，可再次点击本按钮或在保存前刷新页面放弃修改。'
+				: '可用的高级项已经是安全默认值，无需修改。');
+		};
+
 		/* =====================================================================
 		 * Section 2: 终端 VIP 优先策略（支持按 DHCP 主机名自动追随随机 MAC）
 		 * ===================================================================== */
@@ -1519,7 +1576,8 @@ return view.extend({
 			E('div', { 'class': 'zont-header-left' }, [
 				E('div', { 'class': 'zont-header-icon' }, [makeIcon('bolt', 20)]),
 				E('div', {}, [
-					E('h2', { 'class': 'zont-header-title' }, '硬件加速')
+					E('h2', { 'class': 'zont-header-title' }, '硬件加速'),
+					E('div', { 'class': 'zont-header-sub' }, '普通家庭保持默认即可；需要调队列权重、DSCP、白名单或动态调速再展开高级模式')
 				])
 			])
 		]);
@@ -1531,16 +1589,73 @@ return view.extend({
 			}, '未能读取硬件转发与系统配置接口，请检查助手执行权限或刷新页面后重试。')
 			: null;
 
+		self.advancedMode = false;
+		try {
+			if (typeof window !== 'undefined' && window.localStorage &&
+			    window.localStorage.getItem('zwrt-sqm-ui-mode') === 'advanced')
+				self.advancedMode = true;
+		} catch (e) { /* ignore storage failures */ }
+		var modeNote = E('span', {}, '');
+		var modeBtn = E('button', {
+			'type': 'button',
+			'class': 'zont-btn-outline',
+			'click': function() {
+				self.advancedMode = !self.advancedMode;
+				try {
+					if (typeof window !== 'undefined' && window.localStorage)
+						window.localStorage.setItem('zwrt-sqm-ui-mode', self.advancedMode ? 'advanced' : 'simple');
+				} catch (e) { /* ignore */ }
+				self.applySqmViewMode(self.sqmMapNode);
+			}
+		}, '显示高级模式');
+		var modeBar = E('div', { 'class': 'zont-context-bar', 'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;' }, [
+			modeNote,
+			modeBtn
+		]);
+		self.sqmModeNote = modeNote;
+		self.sqmModeBtn = modeBtn;
+
 		return m.render().then(function(mapNode) {
+			self.sqmMapNode = mapNode;
+			self.applySqmViewMode(mapNode);
 			self.wifi7Container = E('div', {}, [self.buildWifi7()]);
 			self.diagContainer = E('div', {}, [self.buildDiagCard()]);
 			self.sqmRetryContainer = E('div', {}, [self.buildSqmRetryBanner()]);
-			var nodes = [headerEl, self.wifi7Container, self.diagContainer, self.sqmRetryContainer];
+			var nodes = [headerEl, modeBar, self.wifi7Container, self.diagContainer, self.sqmRetryContainer];
 			if (unavailableNotice)
 				nodes.push(unavailableNotice);
 			nodes.push(mapNode);
 			return E('div', { 'class': 'zont-page' }, nodes);
 		});
+	},
+
+	applySqmViewMode: function(mapNode) {
+		var self = this;
+		if (this.sqmModeNote) {
+			this.sqmModeNote.textContent = this.advancedMode
+				? '高级模式已展开：队列调度、权重、DSCP、白名单、CPU 调频和动态调速都在这里。改错可点“恢复高级项安全默认”，或刷新页面放弃未保存修改。'
+				: '简洁模式：只显示一键安全推荐、常用硬件加速与游戏/下载提速。队列权重、DSCP、白名单、CPU 调频和动态调速已收进“高级模式”，不会丢失原设置。';
+		}
+		if (this.sqmModeBtn)
+			this.sqmModeBtn.textContent = this.advancedMode ? '收起高级模式（返回简洁模式）' : '显示高级模式（队列/DSCP/白名单/调频）';
+		if (!mapNode || typeof mapNode.querySelectorAll !== 'function') return;
+		var items = mapNode.querySelectorAll('.cbi-tabmenu li[data-tab]');
+		var accelLink = null;
+		var hiddenActive = false;
+		for (var i = 0; i < items.length; i++) {
+			var li = items[i];
+			var tab = li.getAttribute ? li.getAttribute('data-tab') : '';
+			if (tab === 'accel')
+				accelLink = li.querySelector ? li.querySelector('a') : null;
+			if (tab === 'advanced' || tab === 'autorate') {
+				li.style.display = this.advancedMode ? '' : 'none';
+				var cls = String(li.className || '');
+				if (!this.advancedMode && (cls.indexOf('active') >= 0 || cls.indexOf('selected') >= 0))
+					hiddenActive = true;
+			}
+		}
+		if (hiddenActive && accelLink && typeof accelLink.click === 'function')
+			accelLink.click();
 	},
 
 	handleSave: function() {

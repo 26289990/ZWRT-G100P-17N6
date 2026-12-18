@@ -17,7 +17,8 @@
 					"home"
 				],
 				"luci.zte-pon": [
-					"olt_overview"
+					"olt_overview",
+					"multidial_status"
 				],
 				"file": [
 					"exec",
@@ -94,7 +95,8 @@
 				"luci.zte-pon": [
 					"olt_apply",
 					"olt_set",
-					"olt_discover"
+					"olt_discover",
+					"multidial_apply"
 				],
 				"file": [
 					"exec",

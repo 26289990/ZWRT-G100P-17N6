@@ -154,6 +154,10 @@ async function testDetailPage() {
 
 	assert.equal(walk(page).some(n => n.tag === 'img'), false, 'XSS escaped');
 	assert.equal(/\bQ[0-7]\b|队列|VIP 优先|流控与 VIP 策略/.test(fullTxt), false, 'ZERO Q0..Q7 / 队列 / SQM policy clutter');
+	assert.ok(walk(page).some(n => n.tag === 'details' && String(n.className).includes('zsa-more-details')), 'detailed charts/table are folded for ordinary users');
+	assert.match(textOf(mod.simpleSummaryEl), /应用流量简介（普通用户看这里）/, 'plain-language summary is shown first');
+	assert.match(textOf(mod.simpleSummaryEl), /流量较多的应用/, 'summary lists top apps in plain language');
+	assert.match(textOf(mod.simpleSummaryEl), /只读，不会改动网络设置/, 'summary explains read-only behavior');
 
 	// Verify canonical merging & generic + app_id<=0 exclusion:
 	// - 微信 + 微信生态服务 merged into 1 single 微信 (bytes = 500000, active_sec = 500)

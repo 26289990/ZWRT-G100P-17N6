@@ -55,6 +55,7 @@ pub struct MockOntProvisionState {
     pub gal_profiles: BTreeMap<u16, u16>,
     pub mac_bridges: BTreeMap<u16, (bool, u8)>, // bridge_id -> (allow_local_bridging, mac_depth)
     pub gem_ctps: BTreeMap<u16, (u16, u16)>,    // ctp_id -> (gem_port_id, tcont_ptr)
+    pub gem_ctp_us_tm: BTreeMap<u16, u16>,      // ctp_id -> attr 4 upstream traffic-management pointer
     pub gem_itps: BTreeMap<u16, (u16, u16, u16)>, // itp_id -> (ctp_ptr, bridge_ptr, gal_ptr)
     pub bridge_ports: BTreeMap<u16, (u16, u8, u8, u16)>, // inst -> (bridge, port_num, tp_type, tp_ptr)
     pub ext_vlan_rules: BTreeMap<u16, Vec<[u8; 16]>>,
@@ -460,12 +461,14 @@ impl MockOnt {
                 }
                 let gem_port_id = u16::from_be_bytes([req.contents[0], req.contents[1]]);
                 let tcont_ptr = u16::from_be_bytes([req.contents[2], req.contents[3]]);
+                let us_tm_ptr = u16::from_be_bytes([req.contents[5], req.contents[6]]);
                 if !self.tcont_instances.contains(&tcont_ptr) {
                     return OmciResult::ParameterError;
                 }
                 self.state
                     .gem_ctps
                     .insert(req.me_instance, (gem_port_id, tcont_ptr));
+                self.state.gem_ctp_us_tm.insert(req.me_instance, us_tm_ptr);
                 OmciResult::Success
             }
             me_class::GEM_INTERWORKING_TP => {

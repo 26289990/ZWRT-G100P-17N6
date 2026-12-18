@@ -6,7 +6,7 @@ const app = require('node:path').resolve(__dirname, '../../package/zte/luci-app-
 const read = path => require('node:fs').readFileSync(app + '/' + path, 'utf8');
 const acl = JSON.parse(read('root/usr/share/rpcd/acl.d/luci-app-zte-pon.json'))['luci-app-zte-pon'];
 const fields = {}, notices = [], applies = [], writes = [], values = {};
-let snapshot, command, changes = {}, fail = false;
+let snapshot, command, changes = {}, fail = false, oltOverview = null;
 function E(tag, attr = {}, content = []) {
 	const el = {
 		tag, attr, style: {}, className: attr.class, children: [],
@@ -50,6 +50,8 @@ const env = {
 			if (fail) throw Error('changes failed');
 			return {changes};
 		}
+		if (d.method === 'olt_overview')
+			return oltOverview;
 		assert(['tick','snapshot'].includes(d.method));
 		return snapshot;
 	} },
@@ -242,6 +244,22 @@ async function test() {
 	assert.equal(values.hardware_version,'edited');
 	assert.equal(values.loid,'unsaved');
 	assert.equal(writes.length,preFillWrites);
+	// One-click recommended family defaults only touch recommended fields and never save credentials/mode.
+	Object.assign(values, { _fw_fullcone: '0', _fw_offload: '0', _fw_mtu_fix: '0', _fw_synflood: '0',
+		_net_wan_ipv6: 'auto', auto_calibrate: '0', disable_enhanced_security: '1', enh_sec_mode: 'zte',
+		omci_tx_mode: '0', omci_ik_mode: '0', oam_operator: 'standard', loid: 'keep-loid', _net_wan_user: 'keep-user' });
+	fields._apply_recommended.onclick({}, 'main');
+	assert.deepEqual({
+		fullcone: values._fw_fullcone, offload: values._fw_offload, mtu: values._fw_mtu_fix,
+		synflood: values._fw_synflood, ipv6: values._net_wan_ipv6, calibrate: values.auto_calibrate,
+		disableSec: values.disable_enhanced_security, enhMode: values.enh_sec_mode,
+		omciTx: values.omci_tx_mode, omciIk: values.omci_ik_mode, oam: values.oam_operator
+	}, { fullcone: '2', offload: '2', mtu: '1', synflood: '1', ipv6: '1', calibrate: '1',
+		disableSec: '0', enhMode: 'auto', omciTx: '5', omciIk: '1', oam: 'ctc' });
+	assert.equal(values.loid, 'keep-loid', 'recommended preset must not overwrite LOID');
+	assert.equal(values._net_wan_user, 'keep-user', 'recommended preset must not overwrite PPPoE account');
+	assert.equal(writes.length, preFillWrites, 'recommended preset only fills the form, never saves');
+	assert.match(notices.at(-1)[1], /家庭推荐值/);
 	let saves = 0;
 	let pending = {pon:[['set','main','mode','xgpon']]};
 	config.handleSave = async () => { saves++; changes = pending; };
@@ -421,27 +439,59 @@ async function test() {
 		assert(all(r[panelKey]).some(n => n.tag === 'table'), 'drawer ' + panelKey + ' must render structured table');
 	}
 
-	// Diagnostics Mini-OLT control card gating (oem_imported), Single-Entry hygiene & safe actions
+	// Diagnostics uses read-only zwrt-olt overview and links to the real OLT control page instead of legacy OEM service actions.
 	const diagNoFttr = diag.render([{...data, fttr: {present: false}}, events, null]);
 	assert.equal(all(diagNoFttr).some(n => String(n.className || '').includes('zont-subnav')), false);
-	assert.equal(all(diagNoFttr).some(n => n.tag === 'button' && /启用 Mini-OLT/.test(n.textContent)), false);
-	const diagNoOem = diag.render([status.state, events, {oem_imported: false}]);
-	const enBtnLocked = all(diagNoOem).find(n => n.tag === 'button' && /启用 Mini-OLT/.test(n.textContent));
-	assert(enBtnLocked && enBtnLocked.attr.disabled === 'disabled');
-	assert.equal(all(diagNoOem).some(n => /1490nm 激光已锁定关闭|UX3326S 已校准/.test(n.textContent || '')), false);
-	const diagWithOem = diag.render([status.state, events, {oem_imported: true, fttr0: {gems: '256'}}]);
-	const enBtnReady = all(diagWithOem).find(n => n.tag === 'button' && /启用 Mini-OLT/.test(n.textContent));
-	assert(enBtnReady && !enBtnReady.attr.disabled);
+	assert.equal(all(diagNoFttr).some(n => /下联 FTTR（zwrt-olt）/.test(n.textContent || '')), false);
+	const diagWithFttr = diag.render([{...data, fttr: {present: true}}, events, null]);
+	assert(all(diagWithFttr).some(n => /下联 FTTR（zwrt-olt）/.test(n.textContent || '')));
+	assert(all(diagWithFttr).some(n => /暂未读取到下联光口运行状态/.test(n.textContent || '')));
+	oltOverview = {
+		ok: true, running: true, service_state: 'running',
+		config: { enabled: 1, mode: 'gpon', policy_mode: 'transparent', auth_mode: 'loid_pw', auth_me: 'ctc_65530' },
+		snapshot: {
+			status: { '在线从光猫数': 1, '已登记从光猫总数': 1, '已完成桥接下发数': 1 },
+			policy: { '业务模式编码': 'transparent', '业务模式': '通用透传模式' },
+			onus: { '从光猫列表': [{ auth_state: 'authenticated', auth_status: 1, '已桥接网口数': 5, '已解锁网口数': 5 }] }
+		}
+	};
+	snapshot = data;
+	command = () => reply({ events: [{ sequence: 1, kind: 'link', message: 'sample' }] });
+	const loadedDiag = await diag.load();
+	assert.equal(loadedDiag[2], oltOverview, 'diagnostics load must read the real olt_overview read-only RPC');
+	const diagReal = diag.render([status.state, events, oltOverview]);
+	const diagText = all(diagReal).map(n => n.textContent || '').join(' ');
+	assert.match(diagText, /下联 FTTR（zwrt-olt）/);
+	assert.match(diagText, /运行中/);
+	assert.match(diagText, /校验 LOID 和密码 · CTC 65530/);
+	assert.match(diagText, /从光猫在线 \/ 登记\s*1 \/ 1 台/);
+	assert.match(diagText, /认证结果\s*通过 1/);
+	assert.match(diagText, /桥接业务已下发\s*1 台/);
+	assert.match(diagText, /桥接网口（已桥接 \/ 已解锁）\s*5 \/ 5 口/);
+	assert(all(diagReal).some(n => n.tag === 'a' && n.attr.href === 'admin/ont/olt' && /前往下联光口配置与状态/.test(n.textContent)));
+	assert.equal(all(diagReal).some(n => /启用 Mini-OLT|停用 Mini-OLT|紧急关激光|执行下联校准/.test(n.textContent || '')), false,
+		'diagnostics must not expose legacy OEM enable/disable/laser actions');
+	// The overview board prefers the real zwrt-olt owner snapshot over legacy SHM counts.
+	status.oltOverview = null;
+	await status.refreshOltOverview(true);
+	assert.equal(status.oltOverview, oltOverview, 'overview must fetch olt_overview through the shared API helper');
+	status.patchDom();
+	assert.equal(r.moPhaseBadge.children.at(-1).textContent, 'zwrt-olt 运行中');
+	assert.match(r.moOnuVal.textContent, /1 \/ 1/);
+	assert.match(r.moOnuSub.textContent, /zwrt-olt · GPON 2\.5G\/1\.25G · 通过 1/);
+	assert.equal(r.moOemLabel.textContent, '桥接业务 / 认证结果');
+	assert.match(r.moOemVal.textContent, /桥接已下发 1 台/);
+	assert.match(r.moOemSub.textContent, /通过 1 · 网口 5 \/ 5/);
+	assert.match(r.moFootLeft.textContent, /下联策略：通用透传模式/);
+	const realSlot = status.getPortSlots()[1];
+	assert.equal(realSlot.up, true);
+	assert.match(realSlot.rateText, /在线 1 台/);
+	assert.match(realSlot.detail, /下联光口 \(zwrt-olt\) · 运行中 · 在线 1 \/ 1 台 · 桥接已下发 1 台/);
+	oltOverview = null;
+	await status.refreshOltOverview(false);
+	assert.equal(status.oltOverview, null);
+	status.patchDom();
 	assert(all(diag.eventsWrapEl).some(n => n.tag === 'table'), 'diagnostics events must render structured table');
-	for (const sub of ['calibrate', 'laser-off']) {
-		command = (arg0, execPath) => {
-			assert.equal(execPath, '/usr/sbin/zte-miniolt-ctl');
-			assert.equal(arg0, sub);
-			return { code: 0, stdout: 'ok\n' };
-		};
-		await diag.runMiniOltAction({}, sub, sub);
-		assert.equal(notices.at(-1)[0], 'info');
-	}
 
 	// Status SoC health card updates accurately without NPU offload clutter
 	status.state = {...status.state, npu: {...status.state.npu, system: {uptime_sec: 90000, temp_cpu_c: 51.4, load1: '0.28', mem_total_kb: 524288, mem_used_kb: 131072, mem_avail_kb: 393216}}};

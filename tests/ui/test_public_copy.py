@@ -164,8 +164,13 @@ class PublicCopy(unittest.TestCase):
         acl_raw = (pon_app / "root/usr/share/rpcd/acl.d/luci-app-zte-pon.json").read_text()
         self.assertNotIn("*", acl_raw, "ACL must never grant wildcard permissions")
         acl = json.loads(acl_raw)["luci-app-zte-pon"]
-        self.assertEqual(acl["read"]["ubus"].get("luci.zte-pon"), ["olt_overview"])
-        self.assertEqual(acl["write"]["ubus"].get("luci.zte-pon"), ["olt_apply", "olt_set", "olt_discover"])
+        self.assertEqual(acl["read"]["ubus"].get("luci.zte-pon"), ["olt_overview", "multidial_status"])
+        self.assertEqual(acl["write"]["ubus"].get("luci.zte-pon"), ["olt_apply", "olt_set", "olt_discover", "multidial_apply"])
+        multi_menu = menu["admin/ont/multidial"]
+        self.assertEqual(multi_menu["title"], "多拨上网")
+        self.assertEqual(multi_menu["order"], 15)
+        self.assertEqual(multi_menu["action"], {"type": "view", "path": "zte-pon/multidial"})
+        self.assertEqual(multi_menu["depends"], {"acl": ["luci-app-zte-pon"]})
 
         # Zero resident process defaults in UCI config, init script, and Makefile
         uci_cfg = (pon_app / "root/etc/config/zwrt-olt").read_text()

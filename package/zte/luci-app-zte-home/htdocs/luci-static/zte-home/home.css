@@ -1177,6 +1177,10 @@ body.zwrt-home-active:not(.zwrt-theme) #view {
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
+.zwrt-home .ports.has-sfp {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+
 .zwrt-home .apps {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
@@ -1293,6 +1297,10 @@ body.zwrt-home-active:not(.zwrt-theme) #view {
 
 .zwrt-home .port.pon-up small {
   color: var(--green);
+}
+
+.zwrt-home .port.sfp-up b {
+  color: #0ea572;
 }
 
 .zwrt-home .apps-empty {
@@ -2041,6 +2049,7 @@ body.zwrt-home-active:not(.zwrt-theme) #view {
   .zwrt-home .thermal strong { font-size: 18px; }
   .zwrt-home .thermal span { font-size: 11px; }
   .zwrt-home .ports { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 18px; margin: 0 -6px; padding-top: 18px; }
+  .zwrt-home .ports.has-sfp { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .zwrt-home .apps {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     row-gap: 14px;
@@ -2207,4 +2216,157 @@ body.zwrt-home-active:not(.zwrt-theme) #view {
 
 @media (prefers-reduced-motion: reduce) {
   .zwrt-home * { transition-duration: 0.01ms !important; }
+}
+
+/* Plain-language home glance: internet / devices / Wi-Fi / health */
+.zwrt-home .glance {
+  margin-top: 0;
+}
+
+.zwrt-home .glance-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--soft);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.zwrt-home .glance-badge.is-ok { color: var(--green); background: var(--mint); border-color: #b3ebd9; }
+.zwrt-home .glance-badge.is-warn { color: var(--orange); background: var(--amber-soft); border-color: #f4dbb0; }
+.zwrt-home .glance-badge.is-err { color: var(--red); background: var(--rose); border-color: #f8cbd0; }
+
+.zwrt-home .glance-alert {
+  margin: 12px 0 16px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--soft);
+  color: var(--body);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.zwrt-home .glance-alert.is-ok {
+  background: var(--mint);
+  border-color: #b3ebd9;
+  color: var(--green);
+}
+
+.zwrt-home .glance-alert.is-warn {
+  background: var(--amber-soft);
+  border-color: #f4dbb0;
+  color: var(--orange);
+}
+
+.zwrt-home .glance-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.zwrt-home .glance-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  text-align: left;
+  color: var(--ink);
+}
+
+.zwrt-home .glance-item:hover {
+  border-color: #c2d7ff;
+  background: var(--hover);
+}
+
+.zwrt-home .glance-k {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.zwrt-home .glance-val {
+  font-size: 19px;
+  font-weight: 680;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.zwrt-home .glance-sub {
+  font-size: 12px;
+  color: var(--body);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.zwrt-home .glance-more {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--blue);
+}
+
+.zwrt-home .home-visible-grid {
+  margin-top: var(--space);
+}
+
+.zwrt-home .home-advanced-drawer {
+  margin-top: var(--space);
+  border-radius: var(--card);
+  border: 1px solid var(--border);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.zwrt-home .home-advanced-summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 17px var(--pad);
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 620;
+  list-style: none;
+}
+
+.zwrt-home .home-advanced-summary::-webkit-details-marker { display: none; }
+.zwrt-home .home-advanced-summary::after {
+  content: '展开';
+  margin-left: auto;
+  color: var(--blue);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.zwrt-home .home-advanced-drawer[open] .home-advanced-summary::after { content: '收起'; }
+.zwrt-home .home-advanced-drawer[open] .home-advanced-summary { border-bottom: 1px solid var(--line); }
+.zwrt-home .home-advanced-summary small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.zwrt-home .home-advanced-grid {
+  padding: var(--space);
+}
+
+@media (max-width: 985px) {
+  .zwrt-home .glance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 650px) {
+  .zwrt-home .glance-grid { grid-template-columns: 1fr; }
+  .zwrt-home .home-advanced-summary { flex-wrap: wrap; }
+  .zwrt-home .home-advanced-summary small { width: 100%; padding-left: 28px; }
+  .zwrt-home .home-advanced-grid { padding: 0; border: 0; }
 }

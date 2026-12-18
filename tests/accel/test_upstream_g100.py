@@ -140,6 +140,7 @@ struct zx201_bus {
     int rj45_cur_speed, rj45_cur_duplex;
     bool rj45_cur_sgmii_an;
     int rj45_link_dropped;
+    bool sfp_active; /* SFP combo mux active: RJ45 sync must stay idle */
 };
 static struct phy_device phy;
 static struct phy_device *of_phy_find_device(struct node *np)
@@ -150,6 +151,7 @@ static bool zx201_phy_uses_sgmii_an(struct phy_device *p) { (void)p; return true
 #define phy_modes(m) ((void)(m), "mode")
 static int atomic_xchg(int *v, int n) { int old = *v; *v = n; return old; }
 #define atomic_set(v,n) (*(v) = (n))
+#define READ_ONCE(x) (x)
 #define mutex_lock(p) assert(!(*(p))++)
 #define mutex_unlock(p) assert(!(--(*(p))))
 #define put_device(d) ((void)0)

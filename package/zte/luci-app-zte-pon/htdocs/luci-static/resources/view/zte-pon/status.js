@@ -182,6 +182,103 @@ function renderL2brTable(l2br) {
 	]);
 }
 
+var OLT_SERVICE_TEXT = {
+	'running': '运行中',
+	'starting': '启动中',
+	'configured': '已配置未启动',
+	'failed': '运行异常',
+	'stopped': '已停止',
+	'unknown': '状态未知'
+};
+
+var OLT_MODE_TEXT = {
+	'gpon': 'GPON 2.5G/1.25G',
+	'gpon-sym': 'GPON-SYM 2.5G 对称',
+	'xgpon': 'XG-PON 10G/2.5G',
+	'xgspon': 'XGS-PON 10G 对称',
+	'epon-1g': '1G-EPON',
+	'epon-10g': '10G-EPON'
+};
+
+function summarizeOltOverview(ov) {
+	if (!ov || typeof ov !== 'object')
+		return null;
+	var cfg = (ov.config && typeof ov.config === 'object') ? ov.config : {};
+	var snap = (ov.snapshot && typeof ov.snapshot === 'object') ? ov.snapshot : null;
+	var st = (snap && snap.status && typeof snap.status === 'object') ? snap.status
+		: ((ov.status && typeof ov.status === 'object') ? ov.status : {});
+	var onusObj = (snap && snap.onus && typeof snap.onus === 'object') ? snap.onus
+		: ((ov.onus && typeof ov.onus === 'object') ? ov.onus : {});
+	var list = Array.isArray(onusObj['从光猫列表']) ? onusObj['从光猫列表'] : [];
+	function count(v) {
+		if (v === null || v === undefined || v === '')
+			return null;
+		var n = Number(v);
+		return (isFinite(n) && n >= 0) ? Math.floor(n) : null;
+	}
+	var svc = (typeof ov.service_state === 'string' && OLT_SERVICE_TEXT[ov.service_state]) ? ov.service_state
+		: (api.flagOn(ov.running) ? 'running' : 'unknown');
+	var total = count(st['已登记从光猫总数']);
+	if (total === null)
+		total = list.length;
+	var online = count(st['在线从光猫数']);
+	if (online === null)
+		online = 0;
+	var provisioned = count(st['已完成桥接下发数']);
+	if (provisioned === null)
+		provisioned = 0;
+	var passed = 0, failed = 0, pending = 0, legacy = 0, seen = false;
+	var bridged = 0, unlocked = 0, portSeen = false;
+	for (var i = 0; i < list.length; i++) {
+		var item = list[i] || {};
+		if (item.auth_state === 'authenticated') { seen = true; passed++; }
+		else if (item.auth_state === 'rejected') { seen = true; failed++; }
+		else if (item.auth_state === 'pending') { seen = true; pending++; }
+		else if (item.auth_state === 'legacy') { seen = true; legacy++; }
+		var b = count(item['已桥接网口数']);
+		var u = count(item['已解锁网口数']);
+		if (b !== null || u !== null)
+			portSeen = true;
+		bridged += b === null ? 0 : b;
+		unlocked += u === null ? 0 : u;
+	}
+	var authText = '认证状态未上报';
+	if (seen) {
+		if (cfg.auth_mode === 'legacy' || (legacy > 0 && passed === 0 && failed === 0 && pending === 0)) {
+			authText = '免认证 ' + legacy + ' 台';
+		} else {
+			var parts = [];
+			if (passed > 0) parts.push('通过 ' + passed);
+			if (failed > 0) parts.push('未通过 ' + failed);
+			if (pending > 0) parts.push('认证中 ' + pending);
+			if (legacy > 0) parts.push('免认证 ' + legacy);
+			authText = parts.length ? parts.join(' · ') : '等待认证结果';
+		}
+	}
+	var policyText = (snap && snap.policy && snap.policy['业务模式']) ? String(snap.policy['业务模式'])
+		: ((typeof st['业务模式'] === 'string' && st['业务模式']) ? st['业务模式']
+			: (cfg.policy_mode === 'surveillance' ? '监控客户端隔离' : '透明桥接'));
+	return {
+		ok: ov.ok !== false,
+		running: svc === 'running',
+		svc: svc,
+		svcText: OLT_SERVICE_TEXT[svc] || '状态未知',
+		online: online,
+		total: total,
+		provisioned: provisioned,
+		passed: passed,
+		failed: failed,
+		pending: pending,
+		legacy: legacy,
+		authText: authText,
+		modeText: OLT_MODE_TEXT[cfg.mode] || (cfg.mode ? String(cfg.mode) : '-'),
+		policyText: policyText,
+		bridged: bridged,
+		unlocked: unlocked,
+		portSeen: portSeen
+	};
+}
+
 return view.extend({
 	state: null,
 	refs: null,
@@ -191,6 +288,7 @@ return view.extend({
 	inFlight: false,
 	visHandler: null,
 	minioltInfo: null,
+	oltOverview: null,
 	nextRuntimeRead: 0,
 	lastTableSig: '',
 
@@ -214,9 +312,34 @@ return view.extend({
 		});
 	},
 
+	// Read the real zwrt-olt owner snapshot once, then refresh only while it reports running.
+	refreshOltOverview: function(force) {
+		var self = this;
+		if (typeof api.fetchOltOverview !== 'function')
+			return Promise.resolve();
+		var wasRunning = !!(this.oltOverview && (this.oltOverview.service_state === 'running' || api.flagOn(this.oltOverview.running)));
+		if (!force && !wasRunning)
+			return Promise.resolve();
+		return api.fetchOltOverview().then(function(ov) {
+			self.oltOverview = (ov && typeof ov === 'object') ? ov : null;
+		}).catch(function() {
+			/* Keep the last known snapshot; the overview page reports read failures separately. */
+		});
+	},
+
 	load: function() {
+		var self = this;
 		api.ensureCss();
-		return api.pollTelemetry(null, true).catch(function() { return {}; });
+		var telemetry = api.pollTelemetry(null, true).catch(function() { return {}; });
+		if (typeof api.fetchOltOverview !== 'function')
+			return telemetry;
+		return Promise.all([
+			telemetry,
+			api.fetchOltOverview().catch(function() { return null; })
+		]).then(function(res) {
+			self.oltOverview = res[1] || null;
+			return res[0];
+		});
 	},
 
 	pollOnce: function(forceFull) {
@@ -231,7 +354,10 @@ return view.extend({
 		this.inFlight = true;
 		return api.pollTelemetry(this.state, !!forceFull).then(function(next) {
 			self.state = next || {};
-			return self.refreshRuntime(self.state, forceFull);
+			return Promise.all([
+				self.refreshRuntime(self.state, forceFull),
+				self.refreshOltOverview(!!forceFull)
+			]);
 		}).then(function() {
 			self.patchDom();
 		}).catch(function(err) {
@@ -267,6 +393,13 @@ return view.extend({
 		var fttrPresent = api.flagOn(fttr.present);
 		var fttrState = api.fttrState(fttr);
 		var bosa = fttr.bosa || {};
+		var realOlt = summarizeOltOverview(this.oltOverview);
+		var realDetail = null;
+		if (realOlt) {
+			realDetail = '下联光口 (zwrt-olt) · ' + realOlt.svcText +
+				(realOlt.ok && realOlt.running ? (' · 在线 ' + realOlt.online + ' / ' + realOlt.total + ' 台 · 桥接已下发 ' + realOlt.provisioned + ' 台') : '') +
+				(api.flagOn(bosa.present) && bosa.chip ? ' · ' + bosa.chip : '');
+		}
 
 		var slots = [
 			{
@@ -292,14 +425,20 @@ return view.extend({
 				role: '下行从光口 (Mini-OLT)',
 				isOpt: true,
 				is2g5: false,
-				up: fttrState.tone === 'ok',
-				standby: !!fttrState.standby,
-				rateText: fttrState.title,
-				detail: fttrPresent
-					? ('FTTR' + (api.flagOn(bosa.present) && bosa.chip ? ' · ' + bosa.chip : '') +
-						' · ' + fttrState.title + ' · ' +
-						(fttrState.online == null ? '在线数量未采集' : '在线 ' + fttrState.online + ' 台'))
-					: '未收到 FTTR 模块状态'
+				up: realOlt ? (realOlt.ok && realOlt.running && realOlt.online > 0) : (fttrState.tone === 'ok'),
+				standby: realOlt ? (!realOlt.running && !fttrState.standby) : !!fttrState.standby,
+				rateText: realOlt
+					? (realOlt.ok && realOlt.running
+						? (realOlt.online > 0 ? ('在线 ' + realOlt.online + ' 台') : '运行中')
+						: realOlt.svcText)
+					: fttrState.title,
+				detail: realDetail !== null
+					? realDetail
+					: (fttrPresent
+						? ('FTTR' + (api.flagOn(bosa.present) && bosa.chip ? ' · ' + bosa.chip : '') +
+							' · ' + fttrState.title + ' · ' +
+							(fttrState.online == null ? '在线数量未采集' : '在线 ' + fttrState.online + ' 台'))
+						: '未收到 FTTR 模块状态')
 			}
 		];
 
@@ -394,7 +533,8 @@ return view.extend({
 		if (!r || !r.miniOltCard) return;
 		var st = this.state || {};
 		var fttr = st.fttr || {};
-		if (!api.flagOn(fttr.present)) {
+		var realOlt = summarizeOltOverview(this.oltOverview);
+		if (!api.flagOn(fttr.present) && !realOlt) {
 			r.miniOltCard.style.display = 'none';
 			return;
 		}
@@ -414,16 +554,28 @@ return view.extend({
 			setBadge(r.moLaserBadge, 'muted', '1490nm 激光状态未上报');
 		}
 
-		var phase = String(fttr.miniolt_phase || '');
-		var phaseTone = phase === 'active' ? 'ok' : (phase === 'calibrated' ? 'info' : 'muted');
-		var phaseLabel = phase === 'active' ? 'Mini-OLT 运行中' : (phase === 'calibrated' ? '已校准待机' : '仅遥测待机');
-		setBadge(r.moPhaseBadge, phaseTone, phaseLabel);
+		if (realOlt) {
+			var realTone = realOlt.svc === 'running' ? 'ok'
+				: (realOlt.svc === 'failed' ? 'err' : (realOlt.svc === 'stopped' ? 'muted' : 'warn'));
+			setBadge(r.moPhaseBadge, realTone, realOlt.svc === 'running' ? 'zwrt-olt 运行中' : ('zwrt-olt ' + realOlt.svcText));
+		} else {
+			var phase = String(fttr.miniolt_phase || '');
+			var phaseTone = phase === 'active' ? 'ok' : (phase === 'calibrated' ? 'info' : 'muted');
+			var phaseLabel = phase === 'active' ? 'Mini-OLT 运行中' : (phase === 'calibrated' ? '已校准待机' : '仅遥测待机');
+			setBadge(r.moPhaseBadge, phaseTone, phaseLabel);
+		}
 
 		/* 5 KPI tiles */
-		var onuText = fs.online == null ? '未采集' : (fs.online + (fttr.onu_total != null ? (' / ' + fttr.onu_total) : ' 台'));
-		setText(r.moOnuVal, onuText);
-		r.moOnuVal.className = 'zont-kpi-val ' + (fs.online > 0 ? 'zont-ok' : 'zont-muted');
-		setText(r.moOnuSub, fs.title + ' · ' + api.fttrModeLabel(fttr.mode));
+		if (realOlt) {
+			setText(r.moOnuVal, realOlt.ok && realOlt.running ? (realOlt.online + ' / ' + realOlt.total) : realOlt.svcText);
+			r.moOnuVal.className = 'zont-kpi-val ' + (realOlt.ok && realOlt.running && realOlt.online > 0 ? 'zont-ok' : 'zont-muted');
+			setText(r.moOnuSub, 'zwrt-olt · ' + realOlt.modeText + ' · ' + realOlt.authText);
+		} else {
+			var onuText = fs.online == null ? '未采集' : (fs.online + (fttr.onu_total != null ? (' / ' + fttr.onu_total) : ' 台'));
+			setText(r.moOnuVal, onuText);
+			r.moOnuVal.className = 'zont-kpi-val ' + (fs.online > 0 ? 'zont-ok' : 'zont-muted');
+			setText(r.moOnuSub, fs.title + ' · ' + api.fttrModeLabel(fttr.mode));
+		}
 
 		var ddmOk = api.flagOn(bosa.valid_ddm);
 		var dTx = api.evalDdm('tx', ddmOk ? bosa.tx_power_dbm : null);
@@ -447,13 +599,23 @@ return view.extend({
 
 		var gemsStr = (cli && cli.fttr0 && typeof cli.fttr0.gems === 'string') ? cli.fttr0.gems.trim() : '';
 		var gemList = gemsStr ? gemsStr.split(/\s+/).filter(Boolean) : [];
-		if (cli) {
+		if (realOlt) {
+			if (r.moOemLabel)
+				setText(r.moOemLabel, '桥接业务 / 认证结果');
+			setText(r.moOemVal, realOlt.ok ? (realOlt.running ? ('桥接已下发 ' + realOlt.provisioned + ' 台') : realOlt.svcText) : realOlt.svcText);
+			r.moOemVal.className = 'zont-kpi-val is-md ' + (realOlt.ok && realOlt.running && realOlt.provisioned > 0 ? 'zont-ok' : 'zont-warn');
+			setText(r.moOemSub, realOlt.authText + (realOlt.portSeen ? (' · 网口 ' + realOlt.bridged + ' / ' + realOlt.unlocked) : ''));
+		} else if (cli) {
+			if (r.moOemLabel)
+				setText(r.moOemLabel, 'OEM 运行库 / fttr0');
 			setText(r.moOemVal, cli.oem_imported ? ('已就绪 · ' + gemList.length + ' GEM') : '未导入 OEM 库');
 			r.moOemVal.className = 'zont-kpi-val is-md ' + (cli.oem_imported ? 'zont-ok' : 'zont-warn');
 			var ftRx = cli.fttr0 && cli.fttr0.rx_packets != null ? api.fmtNum(cli.fttr0.rx_packets) : '0';
 			var ftTx = cli.fttr0 && cli.fttr0.tx_packets != null ? api.fmtNum(cli.fttr0.tx_packets) : '0';
 			setText(r.moOemSub, 'fttr0 ↓ ' + ftRx + ' / ↑ ' + ftTx + ' 包');
 		} else {
+			if (r.moOemLabel)
+				setText(r.moOemLabel, 'OEM 运行库 / fttr0');
 			setText(r.moOemVal, 'SHM 遥测模式');
 			r.moOemVal.className = 'zont-kpi-val is-md zont-muted';
 			setText(r.moOemSub, '芯片 ' + (zx.chip_id || '-'));
@@ -478,8 +640,14 @@ return view.extend({
 			'下联 UX3326S 温度与供电 (I2C-' + (bosa.i2c_bus != null ? bosa.i2c_bus : '1') + ' ' + (bosa.i2c_addr || '0x60') + ')',
 			'偏置电流 ' + dBias.valueText);
 
-		setText(r.moFootLeft, 'ZX279201 芯片：' + (zx.chip_id || '-') + ' · 硬件控制使能 ' + (zx.fttr_ctrl_en === true ? 'ON' : (zx.fttr_ctrl_en === false ? 'OFF' : '-')) +
-			(gemList.length ? (' · 活跃 GEM: ' + gemList.join(', ')) : ''));
+		if (realOlt) {
+			setText(r.moFootLeft, '下联策略：' + realOlt.policyText +
+				(realOlt.portSeen ? (' · 桥接网口 ' + realOlt.bridged + ' / 解锁 ' + realOlt.unlocked) : '') +
+				(realOlt.ok && realOlt.running ? (' · 业务 GEM 通道与分配通道见“下联光口”页') : ''));
+		} else {
+			setText(r.moFootLeft, 'ZX279201 芯片：' + (zx.chip_id || '-') + ' · 硬件控制使能 ' + (zx.fttr_ctrl_en === true ? 'ON' : (zx.fttr_ctrl_en === false ? 'OFF' : '-')) +
+				(gemList.length ? (' · 活跃 GEM: ' + gemList.join(', ')) : ''));
+		}
 	},
 
 	patchDrawerTables: function() {
@@ -940,6 +1108,7 @@ return view.extend({
 		r.moRxSub = E('div', { 'class': 'zont-kpi-sub' }, '-');
 		r.moCalVal = E('div', { 'class': 'zont-kpi-val is-md' }, '-');
 		r.moCalSub = E('div', { 'class': 'zont-kpi-sub' }, '-');
+		r.moOemLabel = E('div', { 'class': 'zont-kpi-label' }, 'OEM 运行库 / fttr0');
 		r.moOemVal = E('div', { 'class': 'zont-kpi-val is-md' }, '-');
 		r.moOemSub = E('div', { 'class': 'zont-kpi-sub' }, '-');
 		r.moChipSerdes = makeBadgeRef('muted', 'SerDes 未知');
@@ -970,7 +1139,7 @@ return view.extend({
 				E('div', { 'class': 'zont-kpi' }, [ E('div', { 'class': 'zont-kpi-label' }, '下联 TX 发射光功率'), r.moTxVal, r.moTxSub ]),
 				E('div', { 'class': 'zont-kpi' }, [ E('div', { 'class': 'zont-kpi-label' }, '下联 RX 突发收光'), r.moRxVal, r.moRxSub ]),
 				E('div', { 'class': 'zont-kpi' }, [ E('div', { 'class': 'zont-kpi-label' }, 'UX3326S 校准表'), r.moCalVal, r.moCalSub ]),
-				E('div', { 'class': 'zont-kpi' }, [ E('div', { 'class': 'zont-kpi-label' }, 'OEM 运行库 / fttr0'), r.moOemVal, r.moOemSub ])
+				E('div', { 'class': 'zont-kpi' }, [ r.moOemLabel, r.moOemVal, r.moOemSub ])
 			]),
 			E('div', { 'class': 'zont-chip-row' }, [
 				r.moChipSerdes, r.moChipPll, r.moChipCdr, r.moChipUrxr, r.moChipUdbr, r.moChipAbs

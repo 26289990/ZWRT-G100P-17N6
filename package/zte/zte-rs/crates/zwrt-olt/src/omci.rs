@@ -1089,7 +1089,11 @@ impl OmciMaster {
         contents.extend_from_slice(&gem_port_id.to_be_bytes()); // Attr 1: Port-ID
         contents.extend_from_slice(&tcont_ptr.to_be_bytes()); // Attr 2: T-CONT pointer
         contents.push(3); // Attr 3: Direction = 3 (bidirectional)
-        contents.extend_from_slice(&0x0000u16.to_be_bytes()); // Attr 4: US TM pointer
+        // Attr 4: US traffic-management pointer. Instance 0x8000 is the ONU's
+        // default upstream priority-queue ME (ME 277). A null pointer makes the
+        // vendor driver drop every frame at the GEM-port netdev (`tx_dropped`
+        // grows) even though the GEM port MIB entry otherwise looks valid.
+        contents.extend_from_slice(&0x8000u16.to_be_bytes());
         contents.extend_from_slice(&0x0000u16.to_be_bytes()); // Attr 5: US TD profile pointer
         contents.extend_from_slice(&0x0000u16.to_be_bytes()); // Attr 7: DS PQ pointer
         contents.extend_from_slice(&0x0000u16.to_be_bytes()); // Attr 8: DS TD profile pointer

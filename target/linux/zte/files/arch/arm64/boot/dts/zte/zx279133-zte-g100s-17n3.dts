@@ -371,6 +371,17 @@
 		zte,split-write;
 		zte,frame-gap-us = <12>;
 		phy-handle = <&rtl8221b>;
+		/*
+		 * 2.5G SFP/RJ45 Combo: SGM7300AN SEL is PCA9535 @ 0x22 P1_1
+		 * (register 0x03 bit 1) on the &i2c_pca9535 bit-banged bus.
+		 * The driver updates that single bit with an I2C read-modify-
+		 * write; pca9535_1 stays disabled so the Wi-Fi power rails on
+		 * register 0x02 are never touched.
+		 */
+		zte,sfp-mux-i2c = <&i2c_pca9535>;
+		zte,sfp-mux-addr = <0x22>;
+		zte,sfp-mux-reg = <0x03>;
+		zte,sfp-mux-bit = <1>;
 
 		ports {
 			#address-cells = <1>;
@@ -386,14 +397,21 @@
 				};
 			};
 
-			/* XMAC2: downstream FTTR mini-OLT (SFP cage), unsupported. */
+			/*
+			 * XMAC2: downstream FTTR mini-OLT (UX3326S SC/APC BOSA),
+			 * unsupported.
+			 */
 			port@2 {
 				reg = <2>;
 				phy-mode = "10gbase-r";
 				status = "disabled";
 			};
 
-			/* XMAC3: RTL8221B 2.5G RJ45 user port (lan1). */
+			/*
+			 * XMAC3: 2.5G SFP/RTL8221B RJ45 Combo user port (lan1).
+			 * The SGM7300AN mux selects either the SFP cage (SEL=1)
+			 * or the RTL8221B copper PHY (SEL=0).
+			 */
 			zx201_lan: port@3 {
 				reg = <3>;
 				label = "lan1";

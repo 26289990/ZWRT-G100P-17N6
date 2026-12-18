@@ -60,10 +60,11 @@ assert.deepEqual(menuJson['admin/ont/olt'], {
 
 // ACL strict non-wildcard boundary
 assert.equal(aclRaw.includes('*'), false, 'ACL must never contain wildcard *');
-assert.deepEqual(aclJson.read.ubus['luci.zte-pon'], ['olt_overview']);
-assert.deepEqual(aclJson.write.ubus['luci.zte-pon'], ['olt_apply', 'olt_set', 'olt_discover']);
+assert.deepEqual(aclJson.read.ubus['luci.zte-pon'], ['olt_overview', 'multidial_status']);
+assert.deepEqual(aclJson.write.ubus['luci.zte-pon'], ['olt_apply', 'olt_set', 'olt_discover', 'multidial_apply']);
 assert.equal(aclJson.read.ubus['luci.zte-pon'].includes('olt_apply'), false);
 assert.equal(aclJson.read.ubus['luci.zte-pon'].includes('olt_discover'), false);
+assert.equal(aclJson.read.ubus['luci.zte-pon'].includes('multidial_apply'), false);
 assert.equal(Object.keys(aclJson.read.file || {}).some(k => /zwrt-olt/.test(k)), false, 'zwrt-olt must stay behind scoped rpcd plugin');
 assert.equal(Object.keys(aclJson.write.file || {}).some(k => /zwrt-olt/.test(k)), false, 'zwrt-olt must stay behind scoped rpcd plugin');
 
@@ -1035,6 +1036,24 @@ async function runFrontendTests() {
 	assert.equal(oltView.refs.loidPassword.attr.type, 'password');
 	const authDefaults = ['legacy', 'auto', 'ct_fttr', '', '', 0];
 
+	// 3a-bis. Invalid stored auth config must be surfaced instead of silently showing an unknown blank form.
+	const badNotices = [];
+	const { oltView: badView } = makeDomEnv((spec) => {
+		assert.equal(spec.method, 'olt_overview');
+		return {
+			ok: false,
+			service_state: 'unknown',
+			config: { enabled: 1, mode: 'gpon', policy_mode: 'transparent', auth_mode: 'invalid' },
+			error: '请检查下联光口认证配置'
+		};
+	}, badNotices);
+	badView.render(await badView.load());
+	assert.equal(badView.refs.errBanner.style.display, '');
+	assert.match(badView.refs.errBanner.textContent, /下联光口配置异常：请检查下联光口认证配置/);
+	assert.equal(badView.refs.hdrRunBadge.textContent, '状态未知');
+	assert.equal(badView.refs.onuGuide.className, 'ont_olt_notice is-err');
+	assert.match(badView.refs.onuGuide.textContent, /请检查下联光口认证配置/);
+
 	// 3b. Running state with UX3326 DDM, power-reset alarm, ONUs, alarms, isolation drops & XSS payload
 	const xss = '<img src=x onerror=alert(1)>';
 	currentOverview = {
@@ -1042,11 +1061,20 @@ async function runFrontendTests() {
 		running: true,
 		source: 'snapshot',
 		binary_available: true,
-		config: { enabled: 1, mode: 'gpon', policy_mode: 'surveillance' },
+		config: {
+			enabled: 1, mode: 'gpon', policy_mode: 'surveillance',
+			auth_mode: 'loid_pw', auth_me: 'ctc_65530', auth_profile: 'custom',
+			loid: 'subGateway', loid_password_set: true
+		},
 		sysfs: { present: true, client_isolate: 1, isolate_drops: 15, tx_drops: 12, rx_drops: 3 },
 		snapshot: {
 			running: true,
 			updated_at: 1765771234,
+			policy: {
+				'业务模式编码': 'surveillance',
+				'业务模式': '监控摄像头隔离模式',
+				'客户端横向隔离': true
+			},
 			diag: {
 				'光模块型号': 'UX3326S',
 				'硬件就绪': true,
@@ -1071,20 +1099,25 @@ async function runFrontendTests() {
 				'客户端横向隔离': true,
 				'已拦截横向帧数': 15,
 				'已登记从光猫总数': 2,
-				'在线从光猫数': 2,
+				'在线从光猫数': 1,
+				'已完成桥接下发数': 1,
 				'当前活跃告警数': 2
 			},
 			onus: {
 				'从光猫列表': [
 					{
-						'编号': 1, '序列号': 'ZTEG12345678', '厂商识别码': 'ZTEG', '状态': '业务已下发',
+						'编号': 1, '序列号': 'ZTEG12345678', '厂商识别码': 'ZTEG', '状态': '桥接业务已下发',
 						auth_state: 'authenticated', auth_status: 1, auth_me: 'ctc_65530', loid: 'subGateway',
-						'已桥接网口数': 4, '光链路健康': '正常', '接收光功率dBm': -18.25, '发射光功率dBm': 2.10
+						'分配通道ID': 256, '业务GEM通道': 256,
+						'已桥接网口数': 4, '已解锁网口数': 4,
+						'光链路健康': '正常', '接收光功率dBm': -18.25, '发射光功率dBm': 2.10, '相对基线光衰dB': 0.20
 					},
 					{
-						'编号': 2, '序列号': 'HWTC' + xss, '厂商识别码': 'HWTC', '状态': '已上线',
+						'编号': 2, '序列号': 'HWTC' + xss, '厂商识别码': 'HWTC', '状态': '认证未通过',
 						auth_state: 'rejected', auth_status: 4, auth_me: 'itu_256', loid: xss,
-						'已桥接网口数': 1, '光链路健康': '预警', '接收光功率dBm': -28.40, '发射光功率dBm': 1.80
+						'分配通道ID': 257, '业务GEM通道': 257,
+						'已桥接网口数': 0, '已解锁网口数': 0,
+						'光链路健康': '预警', '接收光功率dBm': -28.40, '发射光功率dBm': 1.80
 					}
 				]
 			},
@@ -1116,14 +1149,29 @@ async function runFrontendTests() {
 	assert.equal(r.kpiBiasVal.textContent, '15.4 mA');
 	assert.equal(r.kpiVccVal.textContent, '3.31 V');
 	assert.equal(r.optResetBadge.style.display, '', 'Power-reset alarm badge must be visible');
-	assert.match(r.onuCountBadge.textContent, /在线 2 \/ 2/);
+	assert.match(r.statusText.textContent, /监控摄像头隔离模式/, 'running status must prefer the policy reported by the live owner');
+	assert.match(r.onuCountBadge.textContent, /在线 1 \/ 2/);
 	assert.match(r.alarmCountBadge.textContent, /2 条告警/);
 	assert.match(r.isolateDropsBadge.textContent, /拦截横向帧 15/);
+	assert.equal(r.sumOnlineVal.textContent, '1 / 2');
+	assert.equal(r.sumOnlineSub.textContent, '登记总数 2 台');
+	assert.equal(r.sumAuthVal.textContent, '通过 1 台 · 未通过 1 台');
+	assert.equal(r.sumAuthSub.textContent, '请核对认证配置');
+	assert.equal(r.sumBridgeVal.textContent, '已下发 1 台');
+	assert.equal(r.sumBridgeSub.textContent, '业务 GEM 2 个 · 分配通道 2 个');
+	assert.equal(r.sumPortsVal.textContent, '已桥接 4 口');
+	assert.equal(r.sumPortsSub.textContent, '已解锁 4 口');
+	assert.equal(r.onuGuide.className, 'ont_olt_notice is-err');
+	assert.match(r.onuGuide.textContent, /有 1 台从光猫认证未通过/);
+	assert.match(r.onuGuide.textContent, /核对 LOID 与密码/);
+	assert.match(r.onuGuide.textContent, /固定协议不支持时请切换为自动或另一种协议/);
+	assert.match(r.onuGuide.textContent, /“保存并应用”会重启下联服务并重新认证/);
 
 	const onuRows = allNodes(r.onuTableWrap).filter(n => n.tag === 'tbody')[0].children;
 	assert.equal(onuRows.length, 2);
-	assert.match(onuRows[0].textContent, /认证通过CTC 65530subGateway/);
-	assert.match(onuRows[1].textContent, /LOID 重复ONU-G 256/);
+	assert.match(onuRows[0].textContent, /桥接业务已下发认证通过CTC 65530subGateway2562564 口4 口-18\.25 dBm\+2\.10 dBm正常/);
+	assert.match(onuRows[1].textContent, /认证未通过LOID 重复ONU-G 256/);
+	assert.match(onuRows[1].textContent, /2572570 口0 口-28\.40 dBm\+1\.80 dBm预警/);
 	assert.ok(onuRows[1].textContent.includes(xss));
 	assert.equal(allNodes(r.onuTableWrap).some(n => n.tag === 'img'), false, 'XSS payload in SN must never create DOM elements');
 	const alarmRows = allNodes(r.alarmTableWrap).filter(n => n.tag === 'tbody')[0].children;
@@ -1142,7 +1190,8 @@ async function runFrontendTests() {
 	rpcCalls.length = 0;
 	await oltView.applySettings(null);
 	const applyCall = rpcCalls.find(c => c.method === 'olt_apply');
-	assert.deepEqual(applyCall.args, [1, 'xgpon', 'transparent', ...authDefaults]);
+	assert.deepEqual(applyCall.args, [1, 'xgpon', 'transparent', 'loid_pw', 'ctc_65530', 'custom', 'subGateway', '', 0],
+		'saving without touching auth fields must preserve the live loid_pw/ctc_65530 configuration');
 
 	// Switch back to surveillance and run discover
 	survCard.click();
@@ -1279,13 +1328,19 @@ async function runFrontendTests() {
 	assert.equal(auth.authMeRow.style.display, '');
 	assert.equal(auth.authProfileRow.style.display, 'none');
 	assert.equal(auth.authHint.style.display, '');
+	assert.match(auth.authHint.textContent, /不核对 LOID 和密码/);
+	assert.match(auth.authHint.textContent, /CTC 65530/);
 	change(auth.authMode, 'loid');
 	change(auth.authMe, 'itu_256');
 	change(auth.authProfile, 'custom');
 	assert.equal(auth.loidRow.style.display, '');
 	assert.equal(auth.passwordRow.style.display, 'none');
+	assert.match(auth.authHint.textContent, /自定义凭据：填写 1 至 24 个可打印 ASCII 字符的 LOID/);
+	assert.match(auth.authHint.textContent, /固定使用国际标准 ONU-G 256/);
 	change(auth.authMode, 'loid_pw');
 	assert.equal(auth.passwordRow.style.display, '');
+	assert.match(auth.authHint.textContent, /密码为 1 至 12 个可打印 ASCII 字符/);
+	assert.match(auth.authHint.textContent, /固定使用国际标准 ONU-G 256/);
 	rpcCalls.length = 0;
 	auth.loid.value = 'x'.repeat(25);
 	await oltView.applySettings(1);
@@ -1306,6 +1361,17 @@ async function runFrontendTests() {
 	assert.equal(auth.loid.value, 'saved-device');
 	assert.equal(auth.loidPassword.value, '');
 	assert.match(auth.loidPassword.placeholder, /••••/);
+	change(auth.authProfile, 'ct_fttr');
+	change(auth.authMe, 'ctc_65530');
+	assert.equal(auth.loidRow.style.display, 'none', 'ct_fttr preset hides the custom LOID input');
+	assert.equal(auth.passwordRow.style.display, 'none', 'ct_fttr preset hides the custom password input');
+	assert.match(auth.authHint.textContent, /内置电信 FTTR 预设/);
+	assert.match(auth.authHint.textContent, /LOID 为 subGateway/);
+	assert.match(auth.authHint.textContent, /密码为 10 位全零/);
+	assert.match(auth.authHint.textContent, /固定使用 CTC 65530/);
+	assert.match(auth.authHint.textContent, /不会自动回退/);
+	change(auth.authProfile, 'custom');
+	change(auth.authMe, 'auto');
 	change(auth.authMode, 'loid');
 	assert.equal(auth.clearPasswordRow.style.display, '');
 	auth.clearPassword.checked = true;

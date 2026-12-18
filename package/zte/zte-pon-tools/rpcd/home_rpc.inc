@@ -346,6 +346,40 @@ static int rpc_zte_pon_home(struct ubus_context *ctx, struct ubus_object *obj,
 			blobmsg_add_u32(&g_rbuf, "zx279201_speed_mbps", (uint32_t)lan1->speed_mbps);
 		else
 			rpc_add_null(&g_rbuf, "zx279201_speed_mbps");
+		/*
+		 * 2.5G SFP/RJ45 combo state exported by zx279201.ko:
+		 * "mode=<auto|eth|sfp|sfp1g|none> active=<eth|sfp> present=<0|1> link=<0|1> speed=<Mbps>"
+		 */
+		{
+			static const char * const sfp_paths[] = {
+				"/sys/devices/platform/soc/14f05000.spi/spi_master/spi1/spi1.0/sfp_combo",
+				"/sys/bus/spi/devices/spi1.0/sfp_combo",
+				"/sys/bus/spi/devices/spi0.0/sfp_combo",
+			};
+			int sfd = -1;
+
+			for (size_t si = 0; si < sizeof(sfp_paths) / sizeof(sfp_paths[0]); si++) {
+				sfd = open(sfp_paths[si], O_RDONLY | O_CLOEXEC);
+				if (sfd >= 0)
+					break;
+			}
+			if (sfd >= 0) {
+				char sbuf[128];
+				ssize_t sn = read(sfd, sbuf, sizeof(sbuf) - 1);
+
+				close(sfd);
+				if (sn > 0) {
+					sbuf[sn] = '\0';
+					if (!strstr(sbuf, "mode=none")) {
+						blobmsg_add_u8(&g_rbuf, "sfp_combo", 1);
+						blobmsg_add_u8(&g_rbuf, "sfp_active",
+							       strstr(sbuf, "active=sfp") != NULL ? 1 : 0);
+						blobmsg_add_u8(&g_rbuf, "sfp_present",
+							       strstr(sbuf, "present=1") != NULL ? 1 : 0);
+					}
+				}
+			}
+		}
 		blobmsg_close_table(&g_rbuf, tbl);
 	}
 

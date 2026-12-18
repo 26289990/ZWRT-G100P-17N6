@@ -490,6 +490,25 @@ function buildPortSvg(kind, isUp, isGold) {
 		return svg;
 	}
 
+	if (kind === 'sfp') {
+		var sfpFrame = isUp ? '#0e9f6e' : '#8b97a8';
+		var sfpFrameStroke = isUp ? '#087a54' : '#657184';
+		var sfpCage = isUp ? '#0b3b34' : '#2a3442';
+		var sfpHole = '#101a26';
+		var sfpLed = isUp ? '#15df8b' : '#96a3b4';
+		appendChildren(svg, [
+			svgEl('rect', { x: 6, y: 7, width: 52, height: 34, rx: 3, fill: sfpFrame, stroke: sfpFrameStroke }),
+			svgEl('rect', { x: 9, y: 10, width: 46, height: 28, rx: 2, fill: sfpCage }),
+			svgEl('circle', { cx: 21, cy: 25, r: '5.4', fill: sfpHole, stroke: sfpFrame, 'stroke-width': '1.5' }),
+			svgEl('circle', { cx: 43, cy: 25, r: '5.4', fill: sfpHole, stroke: sfpFrame, 'stroke-width': '1.5' }),
+			svgEl('circle', { cx: 21, cy: 25, r: '2.1', fill: sfpFrame }),
+			svgEl('circle', { cx: 43, cy: 25, r: '2.1', fill: sfpFrame }),
+			svgEl('rect', { x: 27, y: 13, width: 10, height: 4, rx: 1, fill: sfpLed }),
+			svgEl('rect', { x: 29, y: 33, width: 6, height: 2.4, rx: '.8', fill: sfpFrame })
+		]);
+		return svg;
+	}
+
 	var frame = isGold ? '#efad3b' : 'url(#zwrt-chrome)';
 	var frameStroke = isGold ? '#c9871a' : '#919eb2';
 	var innerFill = isGold ? '#ffce6c' : '#e3e8ee';
@@ -793,8 +812,8 @@ var CAT_COLOR = {
 
 var NAV_GROUPS = [
 	{ title: '', items: [ 'home', 'clients' ] },
-	{ title: '光猫管理', items: [ 'pon', 'accel', 'mesh', 'diag' ] },
-	{ title: '网络设置', items: [ 'wifi', 'wan', 'firewall' ] },
+	{ title: '上网与光猫', items: [ 'pon', 'multidial', 'accel', 'mesh', 'diag' ] },
+	{ title: '无线、接口与安全', items: [ 'wifi', 'wan', 'firewall' ] },
 	{ title: '应用与系统', items: [ 'store', 'share', 'apps', 'os' ] }
 ];
 
@@ -802,17 +821,18 @@ var ROUTE_META = {
 	home:     { title: '网络总览',     icon: 'grid',     route: null,                      words: '首页 概览 总览' },
 	clients:  { title: '终端设备',     icon: 'clients',  route: null,                      modal: true, words: '在线 客户端 设备 DHCP 租约' },
 	pon:      { title: '光猫配置',     icon: 'pon',      route: 'admin/ont/config',        words: 'SN LOID 认证 光口 XG-PON GPON EPON' },
-	accel:    { title: '硬件加速',     icon: 'bolt',     route: 'admin/ont/npu',           words: 'NPU SQM ZCAM PPU 加速 队列' },
-	mesh:     { title: '全光无缝漫游', icon: 'mesh',     route: 'admin/ont/roam',          words: '11k 11v usteer 漫游 MLD FTTR' },
-	diag:     { title: '诊断维护',     icon: 'diag',     route: 'admin/ont/diagnostics',   words: 'OMCI 抓包 诊断 校准 备份' },
-	wifi:     { title: 'Wi-Fi 7 无线', icon: 'wifi',     route: 'admin/network/wireless',  words: 'wifi MLO 无线设置 5G 2.4G' },
+	multidial:{ title: '多拨上网',     icon: 'world',    route: 'admin/ont/multidial',     words: '多拨 双拨 多账号 PPPoE 并发 主备' },
+	accel:    { title: '加速与流控',   icon: 'bolt',     route: 'admin/ont/npu',           words: 'NPU SQM ZCAM PPU 加速 队列' },
+	mesh:     { title: '全屋漫游',     icon: 'mesh',     route: 'admin/ont/roam',          words: '11k 11v usteer 漫游 MLD FTTR' },
+	diag:     { title: '诊断与维护',   icon: 'diag',     route: 'admin/ont/diagnostics',   words: 'OMCI 抓包 诊断 校准 备份' },
+	wifi:     { title: 'Wi-Fi 设置',   icon: 'wifi',     route: 'admin/network/wireless',  words: 'wifi MLO 无线设置 5G 2.4G' },
 	wan:      { title: '接口与拨号',   icon: 'world',    route: 'admin/network/network',   words: 'WAN 网口 上网 PPPoE LAN' },
 	firewall: { title: '防火墙与 IPTV',icon: 'shield',   route: 'admin/network/firewall',  words: 'NAT 防火墙 端口转发 IPTV' },
 	iptv:     { title: 'IPTV 专网',    icon: 'network',  route: 'admin/network/zte-iptv',  words: '组播 机顶盒 专网 IPTV' },
 	store:    { title: 'iStore 商店',  icon: 'store',    route: 'admin/store',             words: '插件 生态 软件中心 商店' },
-	share:    { title: 'ksmbd 文件共享',icon: 'folder',  route: 'admin/services/ksmbd',    words: 'SMB NAS 文件夹 USB 共享' },
-	apps:     { title: '应用流量统计', icon: 'stats',    route: 'admin/status/apps',       words: '活跃应用 流量统计 DPI' },
-	os:       { title: '系统与固件',   icon: 'settings', route: null,                      modal: true, words: '系统升级 版本 OTA 固件 刷机' },
+	share:    { title: '文件共享',     icon: 'folder',  route: 'admin/services/ksmbd',    words: 'SMB NAS 文件夹 USB 共享' },
+	apps:     { title: '应用流量',     icon: 'stats',    route: 'admin/status/apps',       words: '活跃应用 流量统计 DPI' },
+	os:       { title: '系统与升级',   icon: 'settings', route: null,                      modal: true, words: '系统升级 版本 OTA 固件 刷机' },
 	ota:      { title: '固件在线升级', icon: 'download', route: null,                      ota: true, words: 'OTA 在线升级 更新 检查版本' }
 };
 
@@ -1099,6 +1119,41 @@ return view.extend({
 			])
 		]);
 
+		/* Card 0: Plain-language home glance (internet / devices / Wi-Fi / health) */
+		refs.glanceBadge = el('span', { 'class': 'glance-badge', id: 'glanceBadge', text: '读取中' });
+		refs.glanceAlert = el('div', { 'class': 'glance-alert', id: 'glanceAlert', role: 'status', 'aria-live': 'polite' }, '正在读取网络状态…');
+		refs.glanceNetVal = el('strong', { 'class': 'glance-val', text: '连接中…' });
+		refs.glanceNetSub = el('span', { 'class': 'glance-sub', text: '正在读取上网状态' });
+		refs.glanceClientVal = el('strong', { 'class': 'glance-val', text: '-- 台' });
+		refs.glanceClientSub = el('span', { 'class': 'glance-sub', text: '正在统计在线设备' });
+		refs.glanceWifiVal = el('strong', { 'class': 'glance-val', text: '读取中' });
+		refs.glanceWifiSub = el('span', { 'class': 'glance-sub', text: '正在读取无线状态' });
+		refs.glanceHealthVal = el('strong', { 'class': 'glance-val', text: '读取中' });
+		refs.glanceHealthSub = el('span', { 'class': 'glance-sub', text: '正在读取设备状态' });
+		var makeGlanceItem = function(title, valueEl, subEl, moreText, actionAttr) {
+			var attrs = { type: 'button', 'class': 'glance-item', 'aria-label': title + '，' + moreText };
+			attrs[actionAttr.name] = actionAttr.value;
+			return el('button', attrs, [
+				el('span', { 'class': 'glance-k', text: title }),
+				valueEl,
+				subEl,
+				el('span', { 'class': 'glance-more', text: moreText })
+			]);
+		};
+		var glanceCard = el('section', { 'class': 'card glance', 'aria-labelledby': 'glance-h' }, [
+			el('div', { 'class': 'cap' }, [
+				el('h2', { 'class': 'title', id: 'glance-h' }, [ makeIcon('world'), '上网概况' ]),
+				refs.glanceBadge
+			]),
+			refs.glanceAlert,
+			el('div', { 'class': 'glance-grid' }, [
+				makeGlanceItem('上网状态', refs.glanceNetVal, refs.glanceNetSub, '光猫设置 →', { name: 'data-nav', value: 'pon' }),
+				makeGlanceItem('在线设备', refs.glanceClientVal, refs.glanceClientSub, '查看设备 →', { name: 'data-nav', value: 'clients' }),
+				makeGlanceItem('无线状态', refs.glanceWifiVal, refs.glanceWifiSub, 'Wi-Fi 设置 →', { name: 'data-nav', value: 'wifi' }),
+				makeGlanceItem('设备健康', refs.glanceHealthVal, refs.glanceHealthSub, '查看详情 →', { name: 'data-detail', value: 'hardware' })
+			])
+		]);
+
 		/* Card 1: Full-Optical Topology */
 		refs.topoPonMode = el('span', { 'class': 'k', text: 'XG-PON 10G' });
 		refs.topoPonRx = el('b', { text: '--' });
@@ -1350,7 +1405,7 @@ return view.extend({
 		]);
 		var servicesCard = el('section', { 'class': 'card services', 'aria-labelledby': 'apps-h' }, [
 			el('div', { 'class': 'cap' }, [
-				el('h2', { 'class': 'title', id: 'apps-h' }, [ makeIcon('grid'), '活跃应用' ]),
+				el('h2', { 'class': 'title', id: 'apps-h' }, [ makeIcon('grid'), '当前活跃应用' ]),
 				el('button', { type: 'button', 'class': 'btn more', 'data-nav': 'apps' }, [
 					'全部应用', makeIcon('right')
 				])
@@ -1358,16 +1413,29 @@ return view.extend({
 			refs.appsGrid
 		]);
 
+		var visibleGrid = el('div', { 'class': 'grid home-visible-grid' }, [
+			trafficCard,
+			servicesCard
+		]);
+		var advancedGrid = el('div', { 'class': 'grid home-advanced-grid' }, [
+			topologyCard,
+			systemCard,
+			chassisCard
+		]);
+		var advancedDetails = el('details', { 'class': 'home-advanced-drawer' }, [
+			el('summary', { 'class': 'home-advanced-summary' }, [
+				makeIcon('cpu'),
+				el('span', { 'class': 'home-advanced-title', text: '高级状态与排障' }),
+				el('small', { text: '全光拓扑、硬件指标、物理接口（普通上网无需展开）' })
+			]),
+			advancedGrid
+		]);
 		refs.mainEl = el('main', {}, [
 			el('div', { 'class': 'wrap' }, [
 				topHeader,
-				el('div', { 'class': 'grid' }, [
-					topologyCard,
-					trafficCard,
-					systemCard,
-					chassisCard,
-					servicesCard
-				])
+				glanceCard,
+				visibleGrid,
+				advancedDetails
 			])
 		]);
 
@@ -1570,6 +1638,10 @@ return view.extend({
 			}
 			var pon = (d && d.pon) || {};
 			var usb = (d && d.usb) || (d && d.ports && !Array.isArray(d.ports) ? d.ports.usb : null) || {};
+			var npu = (d && d.npu) || {};
+			var hasSfp = !!npu.sfp_combo;
+			var sfpActive = hasSfp && !!npu.sfp_active;
+			var sfpPresent = hasSfp && !!npu.sfp_present;
 
 			var ponRec = byName.pon || rawPorts[0] || {};
 			var ponUp = ponRec.up === true || isPonStateOnline(pon);
@@ -1597,15 +1669,49 @@ return view.extend({
 				}
 			];
 
+			/*
+			 * LAN1 is a 2.5G Combo jack shared between the RTL8221B RJ45 PHY
+			 * and the SFP cage through the SGM7300AN mux. When the kernel
+			 * reports sfp_combo, surface the cage as its own port card and
+			 * mark whichever side is currently muxed away as "复用中".
+			 */
+			var l1Rec = byName.lan1 || rawPorts[1] || {};
+			var l1Up = l1Rec.up === true;
+			var l1Sp = Number(l1Rec.speed) || 0;
+			if (hasSfp) {
+				var sfpUp = sfpActive && l1Up;
+				var sfpSub = sfpActive ? fmtPortSpeed(l1Sp, sfpUp) :
+					(l1Up ? '复用中' : (sfpPresent ? '已插入' : '未连接'));
+				list.push({
+					idx: list.length,
+					key: 'sfp',
+					label: 'SFP',
+					kind: 'sfp',
+					up: sfpUp,
+					isGold: false,
+					sub: sfpSub,
+					cap: '2.5G Combo',
+					speed: sfpUp ? l1Sp : 0,
+					duplex: sfpUp ? 'full' : '',
+					rx_bps: sfpUp ? l1Rec.rx_bps : 0,
+					tx_bps: sfpUp ? l1Rec.tx_bps : 0,
+					rx_bytes: sfpUp ? l1Rec.rx_bytes : 0,
+					tx_bytes: sfpUp ? l1Rec.tx_bytes : 0,
+					route: 'wan'
+				});
+			}
+
 			for (var n = 1; n <= 5; n++) {
 				var nm = 'lan' + n;
 				var rec = byName[nm] || rawPorts[n] || {};
 				var isUp = rec.up === true;
 				var sp = Number(rec.speed) || 0;
 				var cap = rec.cap || (n === 1 ? '2.5G' : '1G');
+				if (n === 1 && hasSfp)
+					cap = '2.5G Combo';
 				var isGold = n === 1 && (String(cap).indexOf('2.5') >= 0 || sp >= 2500);
-				list.push({
-					idx: n,
+				var lanItem = {
+					idx: list.length,
 					key: nm,
 					label: 'LAN ' + n,
 					kind: 'rj45',
@@ -1620,12 +1726,24 @@ return view.extend({
 					rx_bytes: rec.rx_bytes,
 					tx_bytes: rec.tx_bytes,
 					route: 'wan'
-				});
+				};
+				if (n === 1 && sfpActive) {
+					lanItem.comboMuted = true;
+					lanItem.up = false;
+					lanItem.sub = '复用中';
+					lanItem.speed = 0;
+					lanItem.duplex = '';
+					lanItem.rx_bps = 0;
+					lanItem.tx_bps = 0;
+					lanItem.rx_bytes = 0;
+					lanItem.tx_bytes = 0;
+				}
+				list.push(lanItem);
 			}
 
 			var usbMounted = usb.mounted === true;
 			list.push({
-				idx: 6,
+				idx: list.length,
 				key: 'usb',
 				label: 'USB 3.0',
 				kind: 'usb',
@@ -1645,7 +1763,7 @@ return view.extend({
 			var netUpCount = 0;
 			var sigParts = [];
 			for (var i = 0; i < list.length; i++) {
-				if (i < 6 && list[i].up)
+				if (list[i].kind !== 'usb' && list[i].up)
 					netUpCount++;
 				sigParts.push(list[i].key + ':' + (list[i].up ? '1' : '0') + ':' + (list[i].isGold ? 'g' : '') + ':' + list[i].sub);
 			}
@@ -1656,10 +1774,17 @@ return view.extend({
 				return;
 			state.lastPortsSig = sig;
 
+			var hasSfpGrid = list.length > 7;
+			refs.portsGrid.className = hasSfpGrid ? 'ports has-sfp' : 'ports';
 			clearNode(refs.portsGrid);
 			for (var j = 0; j < list.length; j++) {
 				var pt = list[j];
 				var cls = 'port';
+				if (pt.kind === 'sfp') {
+					cls += ' sfp';
+					if (pt.up)
+						cls += ' sfp-up';
+				}
 				if (!pt.up)
 					cls += ' off';
 				else if (pt.kind === 'pon')
@@ -1688,6 +1813,22 @@ return view.extend({
 				state.homeErr = (d && d.error) ? String(d.error) : '无法读取设备实时状态';
 				refs.statusWrap.className = 'status is-err';
 				refs.statusText.textContent = '采集异常';
+				if (refs.glanceBadge) {
+					refs.glanceBadge.textContent = '状态异常';
+					refs.glanceBadge.className = 'glance-badge is-err';
+				}
+				if (refs.glanceAlert) {
+					refs.glanceAlert.className = 'glance-alert is-warn';
+					refs.glanceAlert.textContent = '读取设备状态失败：请稍后刷新页面；如果持续失败，可在“诊断与维护”查看运行事件。';
+				}
+				if (refs.glanceNetVal) refs.glanceNetVal.textContent = '状态未知';
+				if (refs.glanceNetSub) refs.glanceNetSub.textContent = '暂时无法读取光猫与宽带状态';
+				if (refs.glanceClientVal) refs.glanceClientVal.textContent = '-- 台';
+				if (refs.glanceClientSub) refs.glanceClientSub.textContent = '稍后刷新可重新统计';
+				if (refs.glanceWifiVal) refs.glanceWifiVal.textContent = '状态未知';
+				if (refs.glanceWifiSub) refs.glanceWifiSub.textContent = '稍后刷新可重新读取';
+				if (refs.glanceHealthVal) refs.glanceHealthVal.textContent = '状态未知';
+				if (refs.glanceHealthSub) refs.glanceHealthSub.textContent = '稍后刷新可重新读取';
 				return;
 			}
 
@@ -1838,6 +1979,76 @@ return view.extend({
 			refs.tempW5.nodeValue = therm.wifi5_c != null && isFinite(Number(therm.wifi5_c)) ? Number(therm.wifi5_c).toFixed(1) : '--';
 			refs.tempW24.nodeValue = therm.wifi24_c != null && isFinite(Number(therm.wifi24_c)) ? Number(therm.wifi24_c).toFixed(1) : '--';
 			refs.tempOpt.nodeValue = therm.optical_c != null && isFinite(Number(therm.optical_c)) ? Number(therm.optical_c).toFixed(1) : '--';
+
+			/* Plain-language glance: internet / devices / Wi-Fi / health, with actionable hints */
+			var netOk = ponOnline || wan.up === true;
+			refs.glanceNetVal.textContent = netOk ? '已联网' : '未联网';
+			var netSub = [];
+			if (pon.present === false)
+				netSub.push('未检测到光猫模块');
+			else if (ponOnline)
+				netSub.push(ponModeText + ' · ' + (ponWayState || '在线'));
+			else
+				netSub.push('光猫' + (ponWayState || '未注册'));
+			if (pon.rx_dbm != null && isFinite(Number(pon.rx_dbm)))
+				netSub.push('收光 ' + fmtSigned(Number(pon.rx_dbm), 2) + ' dBm');
+			if (wan.ifname)
+				netSub.push(wan.ifname + (wan.up === true ? ' 已连接' : ' 未连接'));
+			refs.glanceNetSub.textContent = netSub.join(' · ');
+
+			refs.glanceClientVal.textContent = cTotal != null ? (cTotal + ' 台') : '-- 台';
+			refs.glanceClientSub.textContent = '有线 ' + (cWired != null ? cWired : '--') + ' · 无线 ' + (cWireless != null ? cWireless : '--');
+
+			var wifiUp5 = wifi.ap5_up === true;
+			var wifiUp24 = wifi.ap24_up === true;
+			var wifiAny = wifiUp5 || wifiUp24;
+			var wifiStas = wifi.stas != null && isFinite(Number(wifi.stas)) ? Number(wifi.stas) : null;
+			refs.glanceWifiVal.textContent = wifiAny
+				? (wifiUp5 && wifiUp24 ? 'Wi-Fi 正常' : '部分无线开启')
+				: '无线未开启';
+			refs.glanceWifiSub.textContent = '5GHz ' + (wifiUp5 ? '已开' : '未开') +
+				' · 2.4GHz ' + (wifiUp24 ? '已开' : '未开') +
+				(wifiStas != null ? (' · 已连 ' + wifiStas + ' 台') : '');
+
+			var socTemp = therm.soc_c != null && isFinite(Number(therm.soc_c)) ? Number(therm.soc_c) : null;
+			var cpuPctShow = (pct0 != null || pct1 != null) ? Math.round(Math.max(pct0 || 0, pct1 || 0)) : null;
+			var memPctShow = memTotalMib != null ? memPct : null;
+			var healthWarn = (socTemp != null && socTemp >= 75) || (memPctShow != null && memPctShow >= 90);
+			var healthUnknown = socTemp == null && memPctShow == null && cpuPctShow == null && !dev.uptime_sec;
+			refs.glanceHealthVal.textContent = healthWarn ? '需要关注' : (healthUnknown ? '等待遥测' : '运行稳定');
+			var healthSub = [];
+			healthSub.push('CPU ' + (cpuPctShow != null ? (cpuPctShow + '%') : '--'));
+			if (memPctShow != null)
+				healthSub.push('内存 ' + memPctShow + '%');
+			if (socTemp != null)
+				healthSub.push('温度 ' + socTemp.toFixed(1) + '°C');
+			refs.glanceHealthSub.textContent = healthSub.join(' · ');
+
+			var glanceIssues = [];
+			if (!netOk) {
+				if (pon.present === false)
+					glanceIssues.push('未检测到光猫模块，请检查硬件连接或联系维护人员');
+				else if (!ponOnline)
+					glanceIssues.push('光猫还没有注册上线（当前 ' + (ponWayState || '未注册') + '）：请检查入户光纤是否插好，或到“光猫配置”核对接入制式与 LOID/密码');
+				if (wan.ifname && wan.up !== true)
+					glanceIssues.push('宽带线路 ' + wan.ifname + ' 未连接：请核对宽带账号和密码');
+			} else if (wan.ifname && wan.up !== true) {
+				glanceIssues.push('光猫已在线，但宽带拨号未连接：请检查宽带账号和密码；使用多拨时到“多拨上网”查看每条线路');
+			}
+			if (!wifiAny)
+				glanceIssues.push('无线尚未开启：需要手机或 Wi-Fi 设备上网，请到“Wi-Fi 设置”开启');
+			else if (!wifiUp5 || !wifiUp24)
+				glanceIssues.push('无线只开启了一部分：可在“Wi-Fi 设置”中同时开启 5GHz 与 2.4GHz');
+			if (socTemp != null && socTemp >= 75)
+				glanceIssues.push('设备温度偏高（' + socTemp.toFixed(1) + '°C）：请保持通风散热，必要时暂停高负载功能');
+			if (memPctShow != null && memPctShow >= 90)
+				glanceIssues.push('内存占用偏高（' + memPctShow + '%）：可减少插件或重启设备');
+			refs.glanceAlert.textContent = glanceIssues.length
+				? glanceIssues.join('；') + '。'
+				: '网络运行正常，未发现需要处理的问题。需要查看光猫注册细节、硬件指标或物理接口时，展开下方“高级状态与排障”。';
+			refs.glanceAlert.className = 'glance-alert ' + (glanceIssues.length ? 'is-warn' : 'is-ok');
+			refs.glanceBadge.textContent = glanceIssues.length ? (!netOk ? '上网异常' : '需要关注') : '全部正常';
+			refs.glanceBadge.className = 'glance-badge ' + (glanceIssues.length ? (!netOk ? 'is-err' : 'is-warn') : 'is-ok');
 
 			/* Physical Ports Card */
 			renderPorts(d);
@@ -2755,10 +2966,12 @@ return view.extend({
 				ico = 'jack';
 				var plist = getNormalizedPorts(d);
 				var netPairs = [];
-				for (var pi = 0; pi < 6; pi++)
-					netPairs.push([ plist[pi].label, plist[pi].sub ]);
+				for (var pi = 0; pi < plist.length; pi++) {
+					if (plist[pi].kind !== 'usb')
+						netPairs.push([ plist[pi].label, plist[pi].sub ]);
+				}
 				appendSection(refs.detailBody, '网络接口状态', netPairs);
-				var usbItem = plist[6];
+				var usbItem = plist[plist.length - 1];
 				appendSection(refs.detailBody, '外部存储接口', [
 					[ 'USB 3.0', usbItem.up ? ((usbItem.device || '已挂载') + (usbItem.mountpoint ? (' · ' + usbItem.mountpoint) : '')) : '未接入' ]
 				]);
@@ -2779,11 +2992,13 @@ return view.extend({
 					]);
 					appendRouteJump(refs.detailBody, 'share');
 				} else {
+					var pMuted = pObj.comboMuted === true || (pObj.kind === 'sfp' && !pObj.up && pObj.sub === '复用中');
+					var pInserted = pObj.kind === 'sfp' && !pObj.up && pObj.sub === '已插入';
 					appendSection(refs.detailBody, '物理接口详情', [
 						[ '接口名称', pObj.label ],
 						[ '接口规格', pObj.cap || '--' ],
-						[ '连接状态', pObj.up ? '已连接' : '未连接' ],
-						[ '协商速率', pObj.sub ],
+						[ '连接状态', pObj.up ? '已连接' : (pMuted ? '复用中' : (pInserted ? '已插入' : '未连接')) ],
+						[ '协商速率', pObj.up ? pObj.sub : '--' ],
 						[ '双工模式', pObj.duplex ? (pObj.duplex === 'full' ? '全双工' : String(pObj.duplex)) : '--' ],
 						[ '实时下行 / 上行', fmtSpeedBps(pObj.rx_bps) + ' / ' + fmtSpeedBps(pObj.tx_bps) ],
 						[ '累计下行 / 上行', fmtBytes(pObj.rx_bytes) + ' / ' + fmtBytes(pObj.tx_bytes) ]

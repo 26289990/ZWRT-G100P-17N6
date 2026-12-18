@@ -100,6 +100,15 @@ function execMiniOltStatus() {
 		.catch(function() { return null; });
 }
 
+function fetchOltOverview() {
+	var call = rpc.declare({
+		object: 'luci.zte-pon',
+		method: 'olt_overview',
+		expect: { '': {} }
+	});
+	return call();
+}
+
 function execMiniOltCounters() {
 	return fs.exec('/usr/sbin/zte-miniolt-ctl', ['counters']).then(function(res) {
 		var code = (res && typeof res.code === 'number') ? res.code : -1;
@@ -547,6 +556,7 @@ return baseclass.extend({
 	runAction: runAction,
 	execMgrJson: execMgrJson,
 	execNpuStatus: execNpuStatus,
+	fetchOltOverview: fetchOltOverview,
 	execMiniOltStatus: execMiniOltStatus,
 	execMiniOltCounters: execMiniOltCounters,
 	runMiniOltAction: runMiniOltAction,

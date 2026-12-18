@@ -221,24 +221,53 @@ return view.extend({
 		s.anonymous = true;
 		s.addremove = false;
 
-		s.tab('auth', '基础接入与认证');
-		s.tab('wan_nat', '宽带拨号与全锥型 NAT');
-		s.tab('identity', '设备克隆与出厂标识');
-		s.tab('advanced', '光模块与协议微调');
+		s.tab('auth', '上网与认证（推荐设置）');
+		s.tab('wan_nat', '宽带拨号与网络优化');
+		s.tab('identity', '设备标识与克隆（进阶）');
+		s.tab('advanced', '高级调优（慎改）');
 
 		var o;
 
-		/* Tab 1: 基础接入与认证 */
-		o = s.taboption('auth', form.Flag, 'enabled', '启用内置光猫',
-			'取消勾选可能中断宽带');
+		/* Tab 1: 表单先给推荐值与普通用户必填项，专家项仍保留在同页。 */
+		o = s.taboption('auth', form.Button, '_apply_recommended', '一键填入家庭推荐值',
+			'只修改推荐项：全锥 NAT、NPU 硬件转发、MTU 修复、SYN 防护、IPv6、光模块自动校准与协议默认值；不会改动宽带账号、LOID、密码和工作制式，也不会自动保存。');
+		o.inputtitle = '填入推荐值';
+		o.inputstyle = 'action';
+		o.onclick = function(ev, sid) {
+			var count = 0;
+			function setValue(name, value) {
+				var field = m.lookupOption(name, sid);
+				var widget = field && field[0].getUIElement(sid);
+				if (!widget) return;
+				if (String(widget.getValue()) === String(value)) return;
+				widget.setValue(value);
+				if (widget.triggerValidation) widget.triggerValidation();
+				count++;
+			}
+			setValue('_fw_fullcone', '2');
+			setValue('_fw_offload', '2');
+			setValue('_fw_mtu_fix', '1');
+			setValue('_fw_synflood', '1');
+			setValue('_net_wan_ipv6', '1');
+			setValue('auto_calibrate', '1');
+			setValue('disable_enhanced_security', '0');
+			setValue('enh_sec_mode', 'auto');
+			setValue('omci_tx_mode', '5');
+			setValue('omci_ik_mode', '1');
+			setValue('oam_operator', 'ctc');
+			api.notify('info', count ? '已填入 ' + count + ' 项家庭推荐值（未改账号、密码、LOID 或工作制式），请核对后点击“保存并应用”。' : '当前已是家庭推荐值，无需修改。');
+		};
+
+		o = s.taboption('auth', form.Flag, 'enabled', '启用内置光猫（关闭会断开宽带）',
+			'总开关。关闭后设备不再通过光猫光纤拨号，配置不会丢失；重新勾选并保存即可恢复。');
 		o.default = '1';
 		o.rmempty = false;
 		o.cfgvalue = function(section_id) {
 			return uci.get('pon', section_id, 'enabled') === '0' ? '0' : '1';
 		};
 
-		o = s.taboption('auth', form.ListValue, 'mode', '光猫工作制式',
-			'需与入户光纤局端制式一致');
+		o = s.taboption('auth', form.ListValue, 'mode', '光纤接入制式（不确定先不要改）',
+			'需与运营商入户光纤制式一致；不确定时保持当前值，问过运营商再改。改错会导致无法注册。');
 		var available = this.supportedModes || [];
 		var current = uci.get('pon', 'main', 'mode') || 'xgpon';
 		if (current === '10gepon') current = '10gepon_asym';
@@ -257,8 +286,38 @@ return view.extend({
 			return v === '10gepon' ? '10gepon_asym' : (v || 'xgpon');
 		};
 
-		o = s.taboption('auth', form.Value, 'gemport', 'GEM 通道绑定 (GEM Port)',
-			'由局端自动下发');
+		o = s.taboption('auth', form.Value, 'loid', '光猫注册标识 (LOID)',
+			'运营商给光猫注册用的逻辑标识（常见于电信/联通），最多 24 字节；不是宽带拨号账号，不知道可留空。');
+		o.validate = byteLimit(24);
+		o.placeholder = fac.loid || '';
+		o.rmempty = true;
+
+		o = s.taboption('auth', form.Value, 'loid_password', 'LOID 认证密码',
+			'光猫注册用的认证密码，最多 12 字节；与下面的宽带拨号密码不是同一个，没有要求可留空。');
+		o.password = true;
+		o.validate = byteLimit(12);
+		o.rmempty = true;
+
+		o = s.taboption('auth', form.Value, 'operator_id', '运营商标识（通常留空）',
+			'仅部分局端要求，一般留空；例如电信 CTC、移动 CMCC、联通 CUCC（最多 4 个字符）。');
+		o.datatype = 'maxlength(4)';
+		o.placeholder = 'CTC';
+		o.rmempty = true;
+
+		o = s.taboption('auth', form.Value, 'registration_id', '光猫注册密码（通常留空）',
+			'仅部分局端要求；最多 36 字节或偶数位十六进制（最长 72 位），不确定请留空。');
+		o.password = true;
+		o.validate = validRegId;
+		o.rmempty = true;
+
+		o = s.taboption('auth', form.Value, 'serial_number', '光猫序列号（进阶，通常留空）',
+			'留空使用出厂 SN（' + (fac.sn || '-') + '）；只有需要模拟旧光猫时填写 12 位字符或 16 位 Hex。');
+		o.placeholder = fac.sn || 'ZTEG12345678';
+		o.validate = validSn;
+		o.rmempty = true;
+
+		o = s.taboption('auth', form.Value, 'gemport', 'GEM 通道（系统自动）',
+			'由局端自动下发，普通用户无需修改。');
 		o.value('auto', 'auto — 自动协商（推荐）');
 		o.default = 'auto';
 		o.placeholder = 'auto';
@@ -269,42 +328,97 @@ return view.extend({
 			return (v !== null && v !== undefined && String(v).trim() !== '') ? String(v).trim() : 'auto';
 		};
 
-		o = s.taboption('auth', form.Value, 'serial_number', '光猫序列号 (PON SN)',
-			'12 位字符或 16 位 Hex，留空用出厂 SN（' + (fac.sn || '-') + '）');
-		o.placeholder = fac.sn || 'ZTEG12345678';
-		o.validate = validSn;
-		o.rmempty = true;
+		/* Tab 2: 宽带拨号与网络优化 */
+		var curWanProto = uci.get('network', 'wan', 'proto') || 'pppoe';
+		o = s.taboption('wan_nat', form.ListValue, '_net_wan_proto', '宽带接入方式',
+			'家庭宽带多为 PPPoE 拨号；上级光猫/路由器已经拨号时选 DHCP；固定 IP 选静态 IP；不拨号选“不拨号”。');
+		o.value('pppoe', 'PPPoE 宽带拨号');
+		o.value('dhcp', 'DHCP 自动获取');
+		o.value('static', '静态 IP');
+		o.value('none', '不拨号（不创建网桥）');
+		if (['pppoe', 'dhcp', 'static', 'none'].indexOf(curWanProto) === -1)
+			o.value(curWanProto, curWanProto + '（当前）');
+		o.default = 'pppoe';
+		o.rmempty = false;
+		o.cfgvalue = function() {
+			return uci.get('network', 'wan', 'proto') || 'pppoe';
+		};
+		o.write = function(section_id, value) {
+			ensureNetworkWanSection();
+			uci.set('network', 'wan', 'proto', value);
+		};
+		o.remove = function() {};
 
-		o = s.taboption('auth', form.Value, 'loid', '宽带逻辑标识 (LOID)',
-			'电信/联通注册账号，最多 24 字节');
-		o.validate = byteLimit(24);
-		o.placeholder = fac.loid || '';
+		o = s.taboption('wan_nat', form.Value, '_net_wan_user', 'PPPoE 宽带账号',
+			'运营商提供的宽带上网账号，不是光猫的 LOID；仅 PPPoE 接入时需要。');
+		o.depends('_net_wan_proto', 'pppoe');
 		o.rmempty = true;
+		o.cfgvalue = function() { return uci.get('network', 'wan', 'username') || ''; };
+		o.write = function(section_id, value) {
+			ensureNetworkWanSection();
+			uci.set('network', 'wan', 'username', value);
+		};
+		o.remove = function(section_id) {
+			if (this.isActive(section_id) && uci.get('network', 'wan', 'username') != null)
+				uci.unset('network', 'wan', 'username');
+		};
 
-		o = s.taboption('auth', form.Value, 'loid_password', 'LOID 认证密码',
-			'最多 12 字节，无要求可留空');
+		o = s.taboption('wan_nat', form.Value, '_net_wan_pass', 'PPPoE 宽带密码',
+			'运营商提供的宽带上网密码，与上面的 LOID 认证密码不是同一个；仅 PPPoE 接入时需要。');
 		o.password = true;
-		o.validate = byteLimit(12);
+		o.depends('_net_wan_proto', 'pppoe');
 		o.rmempty = true;
+		o.cfgvalue = function() { return uci.get('network', 'wan', 'password') || ''; };
+		o.write = function(section_id, value) {
+			ensureNetworkWanSection();
+			uci.set('network', 'wan', 'password', value);
+		};
+		o.remove = function(section_id) {
+			if (this.isActive(section_id) && uci.get('network', 'wan', 'password') != null)
+				uci.unset('network', 'wan', 'password');
+		};
 
-		o = s.taboption('auth', form.Value, 'registration_id', 'Registration ID / Password',
-			'最多 36 字节或 72 位 Hex');
-		o.password = true;
-		o.validate = validRegId;
+		o = s.taboption('wan_nat', form.ListValue, '_net_wan_ipv6', 'IPv6 上网',
+			'推荐“自动开启”；仅在运营商不支持 IPv6 或出现拨号异常时关闭。');
+		o.value('1', '自动开启（推荐）');
+		o.value('auto', '自动 (wan6)');
+		o.value('0', '关闭');
+		o.default = '1';
+		o.rmempty = false;
+		o.cfgvalue = function() {
+			var v = uci.get('network', 'wan', 'ipv6');
+			return (v === '0' || v === 0) ? '0' : ((v === '1' || v === 1) ? '1' : 'auto');
+		};
+		o.write = function(section_id, value) {
+			ensureNetworkWanSection();
+			uci.set('network', 'wan', 'ipv6', value);
+		};
+		o.remove = function() {};
+
+		o = s.taboption('wan_nat', form.Value, '_net_wan_dev', 'WAN 绑定接口 / VLAN 子接口（进阶）',
+			'一般填 ' + ponName + '；运营商要求 VLAN 时填 ' + ponName + '.<VLAN号>，例如 ' + ponName + '.41。需要多条线路同时拨号请用“多拨上网”页。');
+		o.placeholder = ponName + '.41';
+		o.validate = validIfname;
 		o.rmempty = true;
+		o.cfgvalue = function() {
+			var dev = uci.get('network', 'wan', 'device');
+			if (dev == null) dev = uci.get('network', 'wan', 'ifname');
+			return dev || '';
+		};
+		o.write = function(section_id, value) {
+			ensureNetworkWanSection();
+			uci.set('network', 'wan', 'device', String(value).trim());
+		};
+		o.remove = function() {
+			if (uci.get('network', 'wan', 'device') != null)
+				uci.unset('network', 'wan', 'device');
+		};
 
-		o = s.taboption('auth', form.Value, 'operator_id', '运营商代码 (Operator ID)',
-			'电信 CTC、移动 CMCC、联通 CUCC');
-		o.datatype = 'maxlength(4)';
-		o.placeholder = 'CTC';
-		o.rmempty = true;
-
-		/* Tab 2: 宽带拨号与全锥型 NAT */
 		o = s.taboption('wan_nat', form.ListValue, '_fw_fullcone', '全锥型 NAT (FullCone NAT)',
-			'改善联机游戏与 P2P 连通性');
+			'改善联机游戏和 P2P 连通性；家庭宽带建议开启“高性能全锥型 NAT”。');
 		o.value('0', '关闭全锥型 NAT');
 		o.value('2', '高性能全锥型 NAT（推荐）');
-		o.default = '0';
+		o.default = '2';
 		o.rmempty = false;
 		o.cfgvalue = function() {
 			var sid = getFirewallDefaultsSid();
@@ -321,7 +435,7 @@ return view.extend({
 		};
 
 		o = s.taboption('wan_nat', form.ListValue, '_fw_offload', 'NPU 硬件流表卸载',
-			'降低高带宽转发 CPU 占用');
+			'用 NPU 硬件转发降低 CPU 占用、提升高带宽稳定性；建议保持“NPU 硬件流卸载（推荐）”。');
 		o.value('0', '关闭（纯 CPU 转发）');
 		o.value('1', '软件流卸载');
 		o.value('2', 'NPU 硬件流卸载（推荐）');
@@ -347,8 +461,8 @@ return view.extend({
 			}
 		};
 
-		o = s.taboption('wan_nat', form.Flag, '_fw_mtu_fix', 'WAN 口 MSS 钳制 (MTU Fix)',
-			'PPPoE 拨号建议开启');
+		o = s.taboption('wan_nat', form.Flag, '_fw_mtu_fix', '自动修正 PPPoE MTU（MTU Fix）',
+			'避免部分网站打不开；PPPoE 拨号建议开启。');
 		o.default = '1';
 		o.rmempty = false;
 		o.cfgvalue = function() {
@@ -364,7 +478,8 @@ return view.extend({
 			if (sid) uci.set('firewall', sid, 'mtu_fix', '0');
 		};
 
-		o = s.taboption('wan_nat', form.Flag, '_fw_synflood', 'SYN Flood 泛洪防护');
+		o = s.taboption('wan_nat', form.Flag, '_fw_synflood', 'SYN Flood 泛洪防护',
+			'抵御常见 SYN 泛洪攻击；建议开启。');
 		o.default = '1';
 		o.rmempty = false;
 		o.cfgvalue = function() {
@@ -385,90 +500,8 @@ return view.extend({
 			if (sid) uci.set('firewall', sid, 'synflood_protect', '0');
 		};
 
-		o = s.taboption('wan_nat', form.Value, '_net_wan_dev', 'WAN 绑定光口子接口 / VLAN',
-			'例：' + ponName + '.41，无 VLAN 填 ' + ponName);
-		o.placeholder = ponName + '.41';
-		o.validate = validIfname;
-		o.rmempty = true;
-		o.cfgvalue = function() {
-			var dev = uci.get('network', 'wan', 'device');
-			if (dev == null) dev = uci.get('network', 'wan', 'ifname');
-			return dev || '';
-		};
-		o.write = function(section_id, value) {
-			ensureNetworkWanSection();
-			uci.set('network', 'wan', 'device', String(value).trim());
-		};
-		o.remove = function() {
-			if (uci.get('network', 'wan', 'device') != null)
-				uci.unset('network', 'wan', 'device');
-		};
-
-		var curWanProto = uci.get('network', 'wan', 'proto') || 'pppoe';
-		o = s.taboption('wan_nat', form.ListValue, '_net_wan_proto', 'WAN 接入协议',
-			'拨号选 PPPoE，专线选 DHCP');
-		o.value('pppoe', 'PPPoE 宽带拨号');
-		o.value('dhcp', 'DHCP 自动获取');
-		o.value('static', '静态 IP');
-		o.value('none', '不拨号（不创建网桥）');
-		if (['pppoe', 'dhcp', 'static', 'none'].indexOf(curWanProto) === -1)
-			o.value(curWanProto, curWanProto + '（当前）');
-		o.default = 'pppoe';
-		o.rmempty = false;
-		o.cfgvalue = function() {
-			return uci.get('network', 'wan', 'proto') || 'pppoe';
-		};
-		o.write = function(section_id, value) {
-			ensureNetworkWanSection();
-			uci.set('network', 'wan', 'proto', value);
-		};
-		o.remove = function() {};
-
-		o = s.taboption('wan_nat', form.Value, '_net_wan_user', 'PPPoE 宽带账号');
-		o.depends('_net_wan_proto', 'pppoe');
-		o.rmempty = true;
-		o.cfgvalue = function() { return uci.get('network', 'wan', 'username') || ''; };
-		o.write = function(section_id, value) {
-			ensureNetworkWanSection();
-			uci.set('network', 'wan', 'username', value);
-		};
-		o.remove = function(section_id) {
-			if (this.isActive(section_id) && uci.get('network', 'wan', 'username') != null)
-				uci.unset('network', 'wan', 'username');
-		};
-
-		o = s.taboption('wan_nat', form.Value, '_net_wan_pass', 'PPPoE 宽带密码');
-		o.password = true;
-		o.depends('_net_wan_proto', 'pppoe');
-		o.rmempty = true;
-		o.cfgvalue = function() { return uci.get('network', 'wan', 'password') || ''; };
-		o.write = function(section_id, value) {
-			ensureNetworkWanSection();
-			uci.set('network', 'wan', 'password', value);
-		};
-		o.remove = function(section_id) {
-			if (this.isActive(section_id) && uci.get('network', 'wan', 'password') != null)
-				uci.unset('network', 'wan', 'password');
-		};
-
-		o = s.taboption('wan_nat', form.ListValue, '_net_wan_ipv6', 'IPv6 前缀获取');
-		o.value('1', '自动开启（推荐）');
-		o.value('auto', '自动 (wan6)');
-		o.value('0', '关闭');
-		o.default = 'auto';
-		o.rmempty = false;
-		o.cfgvalue = function() {
-			var v = uci.get('network', 'wan', 'ipv6');
-			return (v === '0' || v === 0) ? '0' : ((v === '1' || v === 1) ? '1' : 'auto');
-		};
-		o.write = function(section_id, value) {
-			ensureNetworkWanSection();
-			uci.set('network', 'wan', 'ipv6', value);
-		};
-		o.remove = function() {};
-
-		o = s.taboption('wan_nat', form.Value, '_net_wan_keepalive', 'PPPoE LCP 保活检测',
-			'格式「失败次数 间隔秒数」，如 "6 30"。');
+		o = s.taboption('wan_nat', form.Value, '_net_wan_keepalive', 'PPPoE 断线检测（进阶，通常留空）',
+			'一般留空使用系统默认；格式“失败次数 间隔秒数”，例如 6 30。');
 		o.placeholder = '6 30';
 		o.depends('_net_wan_proto', 'pppoe');
 		o.validate = validKeepalive;
@@ -483,43 +516,45 @@ return view.extend({
 				uci.unset('network', 'wan', 'keepalive');
 		};
 
-		/* Tab 3: 设备克隆与出厂标识 */
+		/* Tab 3: 设备标识与克隆（进阶） */
 		o = s.taboption('identity', form.Value, 'macaddr', '光口克隆 MAC 地址',
-			'留空使用出厂 MAC（' + (fac.mac || '-') + '）');
+			'一般留空使用出厂 MAC（' + (fac.mac || '-') + '）；只有运营商绑定 MAC 时才克隆旧光猫或旧路由的 MAC。');
 		o.placeholder = fac.mac || 'AA:BB:CC:DD:EE:FF';
 		o.validate = validMac;
 		o.rmempty = true;
 
 		o = s.taboption('identity', form.Value, 'vendor_id', '厂商代码 (Vendor ID)',
-			'4 位大写字母，留空按 SN 派生');
+			'通常留空按 SN 自动派生；只有克隆旧光猫时才填写 4 位大写字母（如 ZTEG）。');
 		o.datatype = 'rangelength(4,4)';
 		o.placeholder = fac.vendor_id || 'ZTEG';
 		o.rmempty = true;
 
 		o = s.taboption('identity', form.Value, 'equipment_id', '设备型号 (Equipment ID)',
-			'最多 20 字符');
+			'通常留空；只有克隆旧光猫时才填写，最多 20 个字符。');
 		o.datatype = 'maxlength(20)';
 		o.placeholder = shortEquipId(fac.model) || 'G100S-17N3';
 		o.rmempty = true;
 
 		o = s.taboption('identity', form.Value, 'hardware_version', '硬件版本号',
-			'最多 14 字符');
+			'通常留空；克隆设备时最多 14 个字符（如 V1.0）。');
 		o.datatype = 'maxlength(14)';
 		o.placeholder = fac.hw_ver || 'V1.0';
 		o.rmempty = true;
 
-		o = s.taboption('identity', form.Value, 'software_version_a', '固件版本（主槽 A）');
+		o = s.taboption('identity', form.Value, 'software_version_a', '固件版本（主槽 A）',
+			'通常留空；仅在模拟旧光猫版本时填写，最多 14 个字符。');
 		o.datatype = 'maxlength(14)';
 		o.placeholder = 'V6.0.10P1N1';
 		o.rmempty = true;
 
-		o = s.taboption('identity', form.Value, 'software_version_b', '固件版本（备槽 B）');
+		o = s.taboption('identity', form.Value, 'software_version_b', '固件版本（备槽 B）',
+			'通常留空；仅在模拟旧光猫版本时填写，最多 14 个字符。');
 		o.datatype = 'maxlength(14)';
 		o.placeholder = 'V6.0.10P1N1';
 		o.rmempty = true;
 
 		o = s.taboption('identity', form.Value, 'omcc_version', 'OMCC 协议版本',
-			'华为老局端可指定 0xa0');
+			'通常保持“自动匹配制式”；仅老局端兼容排障时手动指定（如华为老局端可试 0xa0）。');
 		o.value('', '自动匹配制式（推荐）');
 		o.value('0x86', '0x86 (ITU-T G.984/G.988 基础版)');
 		o.value('0xa0', '0xa0 (ITU-T G.988 标准版 / 华为兼容)');
@@ -529,13 +564,14 @@ return view.extend({
 		o.validate = validOmcc;
 		o.rmempty = true;
 
-		o = s.taboption('identity', form.Value, 'ge_ports', '上报虚拟 UNI 千兆口数 (1–8)');
+		o = s.taboption('identity', form.Value, 'ge_ports', '上报给局端的网口数量（通常留空）',
+			'通常留空使用默认值；仅需要调整上报虚拟千兆口数量时填写 1 至 8。');
 		o.datatype = 'and(uinteger,range(1,8))';
 		o.placeholder = '4';
 		o.rmempty = true;
 
 		o = s.taboption('identity', form.Button, '_sync_factory', '补全出厂标识',
-			'仅补全当前表单空白项，不自动保存');
+			'只补全上面空白的出厂标识，不覆盖已填写内容，也不会自动保存。');
 		o.inputtitle = '补全表单空白项';
 		o.inputstyle = 'neutral';
 		o.onclick = function(ev, sid) {
@@ -564,34 +600,37 @@ return view.extend({
 			api.notify('info', count ? '已补全 ' + count + ' 个表单项，请核对后保存。' : '没有可补全的空白项。');
 		};
 
-		/* Tab 4: 光模块与协议微调 */
+		/* Tab 4: 高级调优（慎改） */
 		o = s.taboption('advanced', form.Flag, 'auto_calibrate', '开机自动加载 BOSA 校准表',
-			'建议保持开启');
+			'推荐开启：开机自动加载出厂光功率校准表，避免读数不准。');
 		o.default = '1';
 		o.rmempty = false;
 		o.cfgvalue = function(section_id) {
 			return uci.get('pon', section_id, 'auto_calibrate') === '0' ? '0' : '1';
 		};
 
-		o = s.taboption('advanced', form.Value, 'device', '光口网络接口名');
+		o = s.taboption('advanced', form.Value, 'device', '光口网络接口名（通常留空）',
+			'通常留空自动使用 ' + ponName + '；只有特殊板型或多网口时才需要修改。');
 		o.placeholder = ponName;
 		o.validate = validIfname;
 		o.rmempty = true;
 
-		o = s.taboption('advanced', form.Value, 'i2c_bus', 'BOSA I2C 总线号（留空自动探测）');
+		o = s.taboption('advanced', form.Value, 'i2c_bus', '光模块 I2C 总线号（通常留空）',
+			'留空自动探测；只有识别不到光模块时才手动填写 0 至 15。');
 		o.datatype = 'and(uinteger,range(0,15))';
 		o.placeholder = '自动探测';
 		o.rmempty = true;
 
 		o = s.taboption('advanced', form.Flag, 'disable_enhanced_security', '关闭增强安全握手 (ME 332)',
-			'仅老旧局端排障时开启');
+			'日常保持关闭；仅老旧局端无法建立 OMCI 时临时开启排障，关闭会降低管理通道安全性。');
 		o.default = '0';
 		o.rmempty = false;
 		o.cfgvalue = function(section_id) {
 			return api.flagOn(uci.get('pon', section_id, 'disable_enhanced_security')) ? '1' : '0';
 		};
 
-		o = s.taboption('advanced', form.ListValue, 'enh_sec_mode', 'ME 332 增强安全协商模式');
+		o = s.taboption('advanced', form.ListValue, 'enh_sec_mode', '增强安全协商模式',
+			'通常保持“自动协商”；只有已知局端类型时才手动指定。');
 		o.value('auto', '自动协商（兼容 AES-CMAC / 华为 HMAC-SHA256 / 中兴 17B）');
 		o.value('itu-hmac-sha256', 'ITU-HMAC-SHA256（华为 MA5800）');
 		o.value('itu', 'ITU-T G.988 标准 16B AES-CMAC');
@@ -602,13 +641,15 @@ return view.extend({
 			return uci.get('pon', section_id, 'enh_sec_mode') || 'auto';
 		};
 
-		o = s.taboption('advanced', form.Value, 'enh_sec_psk', 'ME 332 预共享密钥 (PSK)');
+		o = s.taboption('advanced', form.Value, 'enh_sec_psk', '增强安全预共享密钥 (PSK)',
+			'通常留空；仅局端要求时填写 sn_sn、zero 或 32 位十六进制密钥。');
 		o.password = true;
 		o.placeholder = 'sn_sn';
 		o.validate = validPsk;
 		o.rmempty = true;
 
-		o = s.taboption('advanced', form.ListValue, 'omci_tx_mode', '内核 OMCI 发送通道');
+		o = s.taboption('advanced', form.ListValue, 'omci_tx_mode', 'OMCI 发送通道（通常保持 5）',
+			'通常保持 5（双通道自动）；只有 OMCI 业务下发异常时才按排障文档调整。');
 		o.value('5', '5 — 双通道自动（推荐）');
 		o.value('0', '0 — 原生硬件 FIFO');
 		o.value('1', '1 — UGEM DMA 环形队列');
@@ -620,7 +661,8 @@ return view.extend({
 			return (v != null && String(v) !== '') ? String(v) : '5';
 		};
 
-		o = s.taboption('advanced', form.ListValue, 'omci_ik_mode', 'OMCI 完整性密钥激活时机');
+		o = s.taboption('advanced', form.ListValue, 'omci_ik_mode', 'OMCI 完整性密钥激活时机',
+			'通常保持 1（SetResp 下一帧激活）；只有兼容旧局端时才调整。');
 		o.value('1', '1 — SetResp 下一帧激活（推荐）');
 		o.value('0', '0 — 立即激活');
 		o.value('2', '2 — SetResp+AVC 后激活');
@@ -631,7 +673,8 @@ return view.extend({
 			return (v != null && String(v) !== '') ? String(v) : '1';
 		};
 
-		o = s.taboption('advanced', form.ListValue, 'oam_operator', 'EPON 扩展 OAM 运营商规范');
+		o = s.taboption('advanced', form.ListValue, 'oam_operator', 'EPON 运营商规范',
+			'仅在 EPON 制式下生效；GPON/XG-PON 忽略此项。');
 		o.value('ctc', '中国电信 (CTC)');
 		o.value('cmcc', '中国移动 (CMCC)');
 		o.value('cucc', '中国联通 (CUCC)');
@@ -642,7 +685,8 @@ return view.extend({
 			return uci.get('pon', section_id, 'oam_operator') || 'ctc';
 		};
 
-		o = s.taboption('advanced', form.Value, 'ctc_oui', 'EPON 扩展 OAM OUI');
+		o = s.taboption('advanced', form.Value, 'ctc_oui', 'EPON 扩展 OAM OUI',
+			'仅 EPON 且运营商提供 OUI 时填写 6 位十六进制；否则留空。');
 		o.placeholder = '111111';
 		o.validate = validHex6;
 		o.rmempty = true;
@@ -663,9 +707,21 @@ return view.extend({
 			E('div', { 'class': 'zont-header-left' }, [
 				E('div', { 'class': 'zont-header-icon' }, [ api.svgIcon('sliders', 20) ]),
 				E('div', {}, [
-					E('h2', { 'class': 'zont-header-title' }, '光猫配置')
+					E('h2', { 'class': 'zont-header-title' }, '光猫配置'),
+					E('div', { 'class': 'zont-header-sub' }, '普通家庭用户只需核对上网与认证项，其余保持默认即可')
 				])
 			])
+		]);
+		var introEl = E('div', { 'class': 'zont-context-bar' }, [
+			E('span', {}, [
+				E('strong', {}, '推荐步骤：'),
+				'1) 核对光纤接入制式；2) 填 LOID/密码（如运营商要求）；3) 填宽带账号/密码；4) 其余保持默认或点“一键填入家庭推荐值”。'
+			]),
+			E('a', {
+				'href': L.url('admin', 'ont', 'multidial'),
+				'class': 'zont-btn-outline',
+				'style': 'margin-left:8px; text-decoration:none;'
+			}, '需要多拨上网？前往设置 →')
 		]);
 
 		return m.render().then(function(mapNode) {
@@ -680,6 +736,7 @@ return view.extend({
 
 			return E('div', { 'class': 'zont-page' }, [
 				headerEl,
+				introEl,
 				self.applyState === 'failed' ? E('div', { 'class': 'alert-message error' },
 					'上次光猫配置应用失败，请核对运行状态和系统日志。') :
 					self.applyState === 'pending' ? E('div', { 'class': 'alert-message warning' }, '光猫配置尚未收到应用结果。') : '',
@@ -700,7 +757,19 @@ return view.extend({
 		var enabled = self.formMap.lookupOption('enabled', 'main');
 		if (enabled && enabled[0].formvalue('main') === '0' &&
 		    uci.get('pon', 'main', 'enabled') !== '0' &&
-		    !window.confirm('应用后将请求停用光口，可能中断宽带。配置不能证明激光器已停止发光。确认继续？'))
+		    !window.confirm('应用后将停用内置光猫，宽带会中断，直到重新启用并保存；配置不会丢失。确认继续？'))
+			return Promise.resolve();
+		var modeOpt = self.formMap.lookupOption('mode', 'main');
+		var formMode = modeOpt ? modeOpt[0].formvalue('main') : '';
+		var savedMode = uci.get('pon', 'main', 'mode') || 'xgpon';
+		var normMode = function(v) { return v === '10gepon' ? '10gepon_asym' : v; };
+		if (formMode && normMode(formMode) !== normMode(savedMode) &&
+		    !window.confirm('将改变光纤接入制式（当前 ' + savedMode + ' → 新的 ' + formMode + '）。制式与运营商局端不匹配会导致光猫无法注册或断网，只有确认运营商要求时才修改。如何恢复：改回原制式并重新保存应用，或重启设备。确认继续？'))
+			return Promise.resolve();
+		var secOpt = self.formMap.lookupOption('disable_enhanced_security', 'main');
+		var formSecOff = secOpt && secOpt[0].formvalue('main') === '1';
+		if (formSecOff && !api.flagOn(uci.get('pon', 'main', 'disable_enhanced_security')) &&
+		    !window.confirm('将关闭增强安全握手（ME 332），仅应用于老旧局端排障，可能降低管理通道安全性并导致部分局端无法管理。如何恢复：重新关闭此选项并保存应用。确认继续？'))
 			return Promise.resolve();
 
 		return readPending().then(function(before) {

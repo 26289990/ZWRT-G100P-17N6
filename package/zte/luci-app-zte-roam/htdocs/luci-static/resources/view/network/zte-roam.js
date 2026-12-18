@@ -2,6 +2,7 @@
 'require view';
 'require uci';
 'require form';
+'require ui';
 
 var CSS_SHARED_ID = 'zont-stylesheet-v52';
 var CSS_SHARED_HREF = L.resource('zte-pon/zte-pon.css') + '?v=52';
@@ -155,6 +156,7 @@ return view.extend({
 	refs: null,
 	formMap: null,
 	activeProfile: 'balanced',
+	advancedMode: false,
 
 	load: function() {
 		ensureCss();
@@ -203,6 +205,91 @@ return view.extend({
 				if (input) input.placeholder = hint;
 			}, this);
 		}
+		this.updateStatusLine();
+	},
+
+	updateStatusLine: function() {
+		var r = this.refs;
+		if (!r || !r.statusLine) return;
+		var p = PRESETS[this.activeProfile] || PRESETS.balanced;
+		var enabledText = '保持当前开关状态';
+		var opt = this.formMap && this.formMap.lookupOption ? this.formMap.lookupOption('enabled', 'global') : null;
+		var widget = opt && opt[0] && opt[0].getUIElement ? opt[0].getUIElement('global') : null;
+		if (widget && typeof widget.getValue === 'function') {
+			var v = widget.getValue();
+			enabledText = (v === '1' || v === 1 || v === true || v === 'true') ? '已开启' : ((v == null || v === '') ? '默认开启' : '已关闭');
+		}
+		r.statusLine.textContent = '当前选择：' + p.title + '（' + p.desc.split('，')[0] + '） · ' +
+			enabledText + '。简单模式只显示漫游开关和推荐预设，门限微调与兼容选项已折叠到高级设置；修改后点击“保存并应用”生效。';
+		r.modeNote.textContent = this.advancedMode
+			? '高级设置已展开：门限和兼容选项留空表示跟随预设；改完记得保存并应用。遇到异常可点“恢复推荐默认（均衡）”。'
+			: '推荐保持均衡模式：自动在 5GHz/2.4GHz 间引导，并在弱信号时协助切换；无需理解 802.11k/v/usteer 等术语。';
+		if (r.modeToggleBtn) {
+			r.modeToggleBtn.textContent = this.advancedMode ? '收起高级设置（返回简单模式）' : '显示高级设置（门限与终端兼容）';
+		}
+	},
+
+	applyTabVisibility: function(mapEl) {
+		if (!mapEl || typeof mapEl.querySelectorAll !== 'function') return;
+		var links = mapEl.querySelectorAll('.cbi-tabmenu li[data-tab]');
+		var basicLink = null;
+		var hiddenActive = false;
+		for (var i = 0; i < links.length; i++) {
+			var li = links[i];
+			var tabId = li.getAttribute ? li.getAttribute('data-tab') : '';
+			if (tabId === 'basic') basicLink = li.querySelector ? li.querySelector('a') : null;
+			if (tabId === 'thresholds' || tabId === 'compat') {
+				li.style.display = this.advancedMode ? '' : 'none';
+				var cls = String(li.className || '');
+				if (!this.advancedMode && (cls.indexOf('active') >= 0 || cls.indexOf('selected') >= 0))
+					hiddenActive = true;
+			}
+		}
+		if (hiddenActive && basicLink && typeof basicLink.click === 'function')
+			basicLink.click();
+	},
+
+	toggleAdvanced: function() {
+		this.advancedMode = !this.advancedMode;
+		try {
+			if (typeof window !== 'undefined' && window.localStorage)
+				window.localStorage.setItem('zwrt-roam-ui-mode', this.advancedMode ? 'advanced' : 'simple');
+		} catch (e) { /* ignore private-mode storage failures */ }
+		this.applyTabVisibility(this.mapEl);
+		this.updateStatusLine();
+	},
+
+	setFormValue: function(name, value) {
+		if (!this.formMap || typeof this.formMap.lookupOption !== 'function') return false;
+		var opt = this.formMap.lookupOption(name, 'global');
+		var widget = opt && opt[0] && opt[0].getUIElement ? opt[0].getUIElement('global') : null;
+		if (!widget || typeof widget.setValue !== 'function') return false;
+		if (typeof widget.getValue === 'function' && String(widget.getValue()) === String(value)) return true;
+		widget.setValue(value);
+		if (typeof widget.triggerValidation === 'function') widget.triggerValidation();
+		return true;
+	},
+
+	restoreRecommended: function() {
+		this.applyPresetPreview('balanced', true);
+		this.setFormValue('enabled', '1');
+		this.setFormValue('auto_disassoc_imminent', '');
+		this.setFormValue('fdb_evict_enabled', '1');
+		this.setFormValue('local_mode', '0');
+		['roam_rssi_5g', 'roam_rssi_2g', 'band_steer_5g_bonus', 'band_steer_2g_margin',
+			'roam_rssi_delta', 'roam_load_limit', 'bounce_limit', 'bounce_dwell_ms'].forEach(function(k) {
+			this.setFormValue(k, '');
+		}, this);
+		this.setFormValue('mld_sta_roam', '0');
+		this.setFormValue('legacy_sta_roam', '0');
+		this.applyPresetPreview('balanced', true);
+		this.updateStatusLine();
+		this.notify('info', '已恢复推荐默认值：开启漫游、均衡模式，自动强切跟随预设，清除高级门限覆盖；不会自动保存，请核对后点击“保存并应用”。');
+	},
+
+	notify: function(type, msg) {
+		if (typeof ui !== 'undefined' && ui && typeof ui.addNotification === 'function' && typeof E === 'function')
+			ui.addNotification(null, E('p', {}, msg), type || 'info');
 	},
 
 	render: function() {
@@ -211,15 +298,22 @@ return view.extend({
 		if (!PRESETS[curProfile]) curProfile = 'balanced';
 		this.activeProfile = curProfile;
 
+		this.advancedMode = false;
+		try {
+			if (typeof window !== 'undefined' && window.localStorage &&
+			    window.localStorage.getItem('zwrt-roam-ui-mode') === 'advanced')
+				this.advancedMode = true;
+		} catch (e) { /* ignore storage failures */ }
 		var r = { presetCards: {} };
 		this.refs = r;
 
 		var headerEl = E('div', { 'class': 'zont-header', role: 'banner' }, [
 			E('div', { 'class': 'zont-header-left' }, [
 				E('div', { 'class': 'zont-header-icon' }, [ makeIcon('mesh', 20) ]),
-				E('div', {}, [
-					E('h2', { 'class': 'zont-header-title' }, '全光无缝漫游')
-				])
+					E('div', {}, [
+						E('h2', { 'class': 'zont-header-title' }, '全光无缝漫游'),
+						E('div', { 'class': 'zont-header-sub' }, '让手机、平板在家里走动时自动连到信号更好的 Wi-Fi')
+					])
 			])
 		]);
 
@@ -264,8 +358,27 @@ return view.extend({
 				])
 			]),
 			presetGridEl,
+			E('div', { 'class': 'ont_olt_actions', 'style': 'margin-top:12px;padding-top:12px;' }, [
+				E('button', {
+					'type': 'button',
+					'class': 'cbi-button cbi-button-neutral',
+					'click': function() { self.restoreRecommended(); }
+				}, '恢复推荐默认（均衡）')
+			]),
 			E('div', { 'class': 'zont-roam-safety-note' },
 				'默认关闭 802.11r 以兼容 Wi-Fi 7 MLO 终端。')
+		]);
+
+		r.statusLine = E('div', { 'class': 'zont-context-bar', 'aria-live': 'polite' }, '');
+		r.modeNote = E('span', {}, '');
+		r.modeToggleBtn = E('button', {
+			'type': 'button',
+			'class': 'zont-btn-outline',
+			'click': function() { self.toggleAdvanced(); }
+		}, '显示高级设置（门限与终端兼容）');
+		var modeBar = E('div', { 'class': 'zont-context-bar', 'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;' }, [
+			r.modeNote,
+			r.modeToggleBtn
 		]);
 
 		/* 3-Tab Pure Configuration UCI Form (strictly /etc/config/zte_roam, zero shadowing of rmempty=true fields) */
@@ -276,20 +389,20 @@ return view.extend({
 		s.anonymous = true;
 		s.addremove = false;
 
-		s.tab('basic', '基础开关与策略预设');
-		s.tab('thresholds', '高级门限微调');
-		s.tab('compat', '防乒乓与终端兼容');
+		s.tab('basic', '简单设置（推荐）');
+		s.tab('thresholds', '高级：门限微调');
+		s.tab('compat', '高级：防乒乓与兼容');
 
 		var pCur = PRESETS[this.activeProfile] || PRESETS.balanced;
 		var o;
 
 		/* Tab 1: 基础开关与策略预设 */
 		o = s.taboption('basic', form.Flag, 'enabled', '启用全光无缝漫游',
-			'开启 802.11k/v 频段引导与跨节点漫游');
+			'总开关：让手机/平板在 5GHz 与 2.4GHz、不同无线节点之间自动选择更好的信号。普通家庭建议开启并保持均衡模式。');
 		o.rmempty = false;
 
 		o = s.taboption('basic', form.ListValue, 'profile', '漫游策略预设',
-			'留空高级门限时自动跟随所选预设');
+			'普通用户只需选择一种模式：均衡（推荐）/ 积极切频（节点多）/ 温和优先（老旧设备）。高级项留空时自动跟随预设。');
 		o.value('balanced', '均衡模式（推荐）');
 		o.value('aggressive', '积极切频');
 		o.value('conservative', '温和优先');
@@ -376,8 +489,13 @@ return view.extend({
 		o.rmempty = false;
 
 		return m.render().then(function(mapEl) {
+			self.mapEl = mapEl;
+			self.applyTabVisibility(mapEl);
+			self.updateStatusLine();
 			return E('div', { 'class': 'zont-page zont-roam-page' }, [
 				headerEl,
+				modeBar,
+				r.statusLine,
 				presetsCard,
 				mapEl
 			]);

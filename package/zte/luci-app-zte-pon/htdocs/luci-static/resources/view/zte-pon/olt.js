@@ -72,6 +72,47 @@ var AUTH_PROFILES = [
 	[ 'custom', '自定义' ]
 ];
 
+var AUTH_MODE_LABELS = {
+	'legacy': '原有接入方式（不认证）',
+	'loid': '仅校验 LOID',
+	'loid_pw': '校验 LOID 和密码',
+	'accept_any': '允许所有光猫接入'
+};
+
+function authModeLabel(code) {
+	return AUTH_MODE_LABELS[code] || '认证方式未配置';
+}
+
+function authMeGuide(me) {
+	if (me === 'ctc_65530')
+		return '当前固定使用 CTC 65530（0xFFFA）管理实体；从光猫不支持时不会自动回退，可改用“自动”或“国际标准 ONU-G 256”。';
+	if (me === 'itu_256')
+		return '当前固定使用国际标准 ONU-G 256（0x0100）管理实体；从光猫不支持时不会自动回退，可改用“自动”或“电信 CTC 65530”。';
+	return '自动模式先尝试 CTC 65530（0xFFFA），不支持时再尝试 ONU-G 256（0x0100）；读取成功后的密码校验与认证回写沿用同一管理实体。';
+}
+
+function authGuideText(cfg) {
+	cfg = cfg || {};
+	var mode = cfg.auth_mode || 'legacy';
+	var profile = cfg.auth_profile || 'ct_fttr';
+	if (mode === 'invalid')
+		return '认证配置无效，请重新选择认证方式与凭据后保存并应用。';
+	if (mode === 'legacy')
+		return '原有接入方式不校验 LOID 或密码，测距完成后直接开通业务并下发桥接。需要按电信 FTTR 认证时，请改为“仅校验 LOID”或“校验 LOID 和密码”。';
+	if (mode === 'accept_any')
+		return '不核对 LOID 和密码，仍会尝试探测并回写认证结果；仅当自动探测确认两种管理实体均不支持时，才不识别协议直接放行。' + authMeGuide(cfg.auth_me);
+	if (profile === 'ct_fttr') {
+		var preset = mode === 'loid_pw'
+			? '使用内置电信 FTTR 预设：LOID 为 subGateway，密码为 10 位全零，无需手动填写。'
+			: '使用内置电信 FTTR 预设：仅核对 LOID subGateway，不校验密码。';
+		return preset + authMeGuide(cfg.auth_me);
+	}
+	var cred = mode === 'loid_pw'
+		? '自定义凭据：LOID 为 1 至 24 个可打印 ASCII 字符，密码为 1 至 12 个可打印 ASCII 字符；已保存密码不回显，留空表示保留。'
+		: '自定义凭据：填写 1 至 24 个可打印 ASCII 字符的 LOID；此模式不校验密码。';
+	return cred + authMeGuide(cfg.auth_me);
+}
+
 function authSelect(field, label, options, onChange) {
 	return E('select', {
 		'class': 'ont_olt_select', 'data-field': field, 'aria-label': label, 'change': onChange
@@ -89,14 +130,187 @@ function authRow(label, control, hint) {
 
 function authBadge(item) {
 	switch (item && item.auth_state) {
-	case 'legacy': return api.badge('muted', '未启用', false);
+	case 'legacy': return api.badge('muted', '免认证', false);
 	case 'pending': return api.badge('warn', '认证中', false);
 	case 'authenticated': return api.badge('ok', '认证通过', false);
 	case 'rejected':
 		var errors = { 2: 'LOID 不符', 3: '密码不符', 4: 'LOID 重复' };
-		return api.badge('err', errors[Number(item.auth_status)] || '认证失败', false);
-	default: return api.badge('muted', '未认证', false);
+		return api.badge('err', errors[Number(item.auth_status)] || '认证未通过', false);
+	case 'none': return api.badge('muted', '待认证', false);
+	default: return api.badge('muted', '未上报', false);
 	}
+}
+
+function authMeLabel(item) {
+	if (!item)
+		return '-';
+	if (item.auth_state === 'legacy')
+		return '不校验';
+	if (item.auth_me === 'ctc_65530')
+		return 'CTC 65530';
+	if (item.auth_me === 'itu_256')
+		return 'ONU-G 256';
+	if (item.auth_me === 'none')
+		return item.auth_state === 'pending' ? '探测中' : '未识别';
+	return '-';
+}
+
+function nonNegativeInt(v) {
+	if (v === null || v === undefined || v === '')
+		return null;
+	var n = Number(v);
+	if (!isFinite(n) || n < 0 || Math.floor(n) !== n)
+		return null;
+	return n;
+}
+
+function fmtChannel(v) {
+	var n = nonNegativeInt(v);
+	return (n !== null && n > 0) ? String(n) : '-';
+}
+
+function summarizeOnus(st, list) {
+	list = Array.isArray(list) ? list : [];
+	var total = nonNegativeInt(st && st['已登记从光猫总数']);
+	if (total === null)
+		total = list.length;
+	var online = nonNegativeInt(st && st['在线从光猫数']);
+	var provisioned = nonNegativeInt(st && st['已完成桥接下发数']);
+	var fallbackOnline = 0;
+	var fallbackProvisioned = 0;
+	var bridgedTotal = null;
+	var unlockedTotal = null;
+	var gemReported = false;
+	var allocReported = false;
+	var gemIds = {};
+	var allocIds = {};
+	var gemCount = 0;
+	var allocCount = 0;
+	var auth = { seen: false, passed: 0, failed: 0, pending: 0, legacy: 0, none: 0 };
+
+	for (var i = 0; i < list.length; i++) {
+		var item = list[i] || {};
+		var stateTxt = item['状态'] != null ? String(item['状态']) : '';
+		if (stateTxt.indexOf('已认证') >= 0 || stateTxt.indexOf('已激活') >= 0 ||
+		    stateTxt.indexOf('已下发') >= 0 || stateTxt.indexOf('已上线') >= 0)
+			fallbackOnline++;
+		if (stateTxt.indexOf('已下发') >= 0)
+			fallbackProvisioned++;
+
+		if (item.auth_state === 'authenticated') {
+			auth.seen = true;
+			auth.passed++;
+		} else if (item.auth_state === 'rejected') {
+			auth.seen = true;
+			auth.failed++;
+		} else if (item.auth_state === 'pending') {
+			auth.seen = true;
+			auth.pending++;
+		} else if (item.auth_state === 'legacy') {
+			auth.seen = true;
+			auth.legacy++;
+		} else if (item.auth_state === 'none') {
+			auth.seen = true;
+			auth.none++;
+		}
+
+		var bridged = nonNegativeInt(item['已桥接网口数']);
+		if (bridged !== null)
+			bridgedTotal = (bridgedTotal === null ? 0 : bridgedTotal) + bridged;
+		var unlocked = nonNegativeInt(item['已解锁网口数']);
+		if (unlocked !== null)
+			unlockedTotal = (unlockedTotal === null ? 0 : unlockedTotal) + unlocked;
+		var gemId = nonNegativeInt(item['业务GEM通道']);
+		if (gemId !== null) {
+			gemReported = true;
+			if (gemId > 0 && !gemIds[gemId]) {
+				gemIds[gemId] = true;
+				gemCount++;
+			}
+		}
+		var allocId = nonNegativeInt(item['分配通道ID']);
+		if (allocId !== null) {
+			allocReported = true;
+			if (allocId > 0 && !allocIds[allocId]) {
+				allocIds[allocId] = true;
+				allocCount++;
+			}
+		}
+	}
+
+	if (online === null)
+		online = fallbackOnline;
+	if (provisioned === null)
+		provisioned = fallbackProvisioned;
+
+	return {
+		total: total,
+		online: online,
+		provisioned: provisioned,
+		bridgedTotal: bridgedTotal,
+		unlockedTotal: unlockedTotal,
+		gemReported: gemReported,
+		gemCount: gemCount,
+		allocReported: allocReported,
+		allocCount: allocCount,
+		auth: auth
+	};
+}
+
+function onuGuidance(ov, stats) {
+	var svc = ov.serviceState;
+	if (svc === 'unknown') {
+		if (!ov.ok && ov.hwError)
+			return { tone: 'err', text: '配置或服务异常：' + ov.hwError + ' 请修正后重新保存并应用。' };
+		return { tone: 'muted', text: '服务状态未知，请先确认下联光口服务与光模块硬件正常。' };
+	}
+	if (svc === 'stopped')
+		return { tone: 'muted', text: '下联光口已停止。请选择 PON 制式与认证方式后点击“保存并应用”或“开启”。' };
+	if (svc === 'configured')
+		return { tone: 'warn', text: '配置已保存但服务尚未启动。请点击“保存并重试”或“开启”，待状态为“运行中”后再检查下挂从光猫。' };
+	if (svc === 'starting')
+		return { tone: 'warn', text: '下联服务正在启动，尚未收到运行状态。请稍后点击“刷新状态”，不要重复启动。' };
+	if (svc === 'failed')
+		return { tone: 'err', text: '下联服务运行异常，请先处理上方故障提示，再重新保存并应用。' };
+	if (!ov.onuList.length) {
+		if (stats && stats.total > 0)
+			return { tone: 'warn', text: '运行状态已登记 ' + stats.total + ' 台从光猫，但尚未收到从光猫明细，请稍后刷新状态。' };
+		var tail = ov.config.auth_mode === 'legacy'
+			? '当前为原有接入方式，不校验从光猫凭据。'
+			: '发现并测距后会按“' + authModeLabel(ov.config.auth_mode) + '”认证，认证未通过前不会放行业务通道。';
+		return { tone: 'muted', text: '服务运行中，尚未发现下挂从光猫。请确认从光猫已上电、光纤已接好且 PON 制式一致；' + tail + '可点击“扫描光猫”触发发现。' };
+	}
+	if (stats.auth.failed > 0) {
+		var hint = ov.config.auth_mode === 'loid_pw'
+			? '请核对 LOID 与密码；固定协议不支持时请切换为自动或另一种协议，修改后“保存并应用”会重启下联服务并重新认证。'
+			: (ov.config.auth_mode === 'loid'
+				? '请核对 LOID；固定协议不支持时请切换为自动或另一种协议，修改后“保存并应用”会重启下联服务并重新认证。'
+				: '请稍后刷新状态或重新保存并应用，使从光猫重新发起认证。');
+		return { tone: 'err', text: '有 ' + stats.auth.failed + ' 台从光猫认证未通过：' + hint };
+	}
+	if (stats.auth.passed === 0 && stats.auth.pending > 0)
+		return { tone: 'warn', text: '已发现 ' + stats.auth.pending + ' 台从光猫正在认证，认证期间仅开放管理通道，业务 GEM 暂不放行，请稍后刷新状态。' };
+	if (stats.auth.seen && stats.auth.passed === 0 && stats.auth.legacy === 0 && stats.auth.failed === 0 && stats.auth.pending === 0)
+		return { tone: 'muted', text: '已登记 ' + stats.total + ' 台从光猫，尚未进入认证阶段；请确认光链路正常并稍后刷新状态。' };
+	if (stats.provisioned > 0 && stats.provisioned < stats.total)
+		return { tone: 'info', text: '已放行的从光猫中，' + stats.provisioned + ' / ' + stats.total + ' 台已完成桥接业务下发；其余仍在等待 OMCI 下发，请稍后刷新状态。' };
+	if (stats.provisioned > 0)
+		return { tone: 'ok', text: '桥接业务已下发（' + stats.provisioned + ' 台），可在从猫侧将业务网口接入 LAN 或配置路由；请避免主猫 fttr0 与从猫 LAN 形成二层环路。' };
+	return { tone: 'muted', text: '已登记 ' + stats.total + ' 台从光猫，桥接业务尚未下发；请稍后刷新状态并核对 OMCI 下发情况。' };
+}
+
+function makeSummaryTile(label) {
+	var valEl = E('div', { 'class': 'zont-kpi-val is-md' }, '-');
+	var subEl = E('div', { 'class': 'zont-kpi-sub' }, '-');
+	return {
+		val: valEl,
+		sub: subEl,
+		el: E('div', { 'class': 'zont-kpi' }, [
+			E('div', { 'class': 'zont-kpi-label' }, label),
+			valEl,
+			subEl
+		])
+	};
 }
 
 function pad2(n) {
@@ -192,11 +406,15 @@ function attenBadgeMeta(level, hwReady) {
 
 function onuStateTone(stateText) {
 	var s = String(stateText || '');
-	if (s.indexOf('在线') >= 0 || s.indexOf('已下发') >= 0 || s.indexOf('就绪') >= 0 || s.indexOf('正常') >= 0)
+	if (s.indexOf('已下发') >= 0 || s.indexOf('在线') >= 0 || s.indexOf('就绪') >= 0 || s.indexOf('正常') >= 0)
 		return 'ok';
-	if (s.indexOf('断纤') >= 0 || s.indexOf('掉电') >= 0 || s.indexOf('离线') >= 0 || s.indexOf('异常') >= 0)
+	if (s.indexOf('已认证') >= 0)
+		return 'info';
+	if (s.indexOf('断纤') >= 0 || s.indexOf('掉电') >= 0 || s.indexOf('离线') >= 0 || s.indexOf('异常') >= 0 ||
+	    s.indexOf('未通过') >= 0 || s.indexOf('拒绝') >= 0)
 		return 'err';
-	if (s.indexOf('测距') >= 0 || s.indexOf('发现') >= 0 || s.indexOf('注册') >= 0 || s.indexOf('激活') >= 0)
+	if (s.indexOf('认证中') >= 0 || s.indexOf('测距') >= 0 || s.indexOf('发现') >= 0 ||
+	    s.indexOf('注册') >= 0 || s.indexOf('激活') >= 0)
 		return 'warn';
 	return 'muted';
 }
@@ -325,6 +543,32 @@ function normalizeOverview(raw, lastConfig) {
 	var source = typeof data.source === 'string' ? data.source : 'unavailable';
 	var laserState = resolveLaserState(ok, source, status, diag);
 
+	/* Prefer the policy reported by the live owner; fall back to saved config only when absent. */
+	var policyObj = (activeSnap && activeSnap.policy && typeof activeSnap.policy === 'object')
+		? activeSnap.policy
+		: ((data.policy && typeof data.policy === 'object') ? data.policy : null);
+	var runtimePolicyCode = null;
+	var runtimePolicyLabel = '';
+	var runtimeIsolate = null;
+	if (policyObj) {
+		if (policyObj['业务模式编码'] === 'transparent' || policyObj['业务模式编码'] === 'surveillance')
+			runtimePolicyCode = policyObj['业务模式编码'];
+		if (typeof policyObj['业务模式'] === 'string' && policyObj['业务模式'])
+			runtimePolicyLabel = policyObj['业务模式'];
+		if (typeof policyObj['客户端横向隔离'] === 'boolean')
+			runtimeIsolate = policyObj['客户端横向隔离'];
+	}
+	if (status) {
+		if (!runtimePolicyCode && (status['业务模式编码'] === 'transparent' || status['业务模式编码'] === 'surveillance'))
+			runtimePolicyCode = status['业务模式编码'];
+		if (!runtimePolicyLabel && typeof status['业务模式'] === 'string' && status['业务模式'])
+			runtimePolicyLabel = status['业务模式'];
+		if (runtimeIsolate === null && typeof status['客户端横向隔离'] === 'boolean')
+			runtimeIsolate = status['客户端横向隔离'];
+	}
+	var runtimePolicyReported = serviceState === 'running' &&
+		(runtimePolicyCode !== null || !!runtimePolicyLabel || runtimeIsolate !== null);
+
 	var isolateDrops = null;
 	if (status && status['已拦截横向帧数'] != null && isFinite(Number(status['已拦截横向帧数'])))
 		isolateDrops = Number(status['已拦截横向帧数']);
@@ -358,6 +602,12 @@ function normalizeOverview(raw, lastConfig) {
 			loid: typeof cfg.loid === 'string' ? cfg.loid : '',
 			loid_password_set: cfg.loid_password_set === true
 		},
+		policy: {
+			reported: runtimePolicyReported,
+			mode: runtimePolicyCode || policyMode,
+			label: runtimePolicyLabel || policyShortText(runtimePolicyCode || policyMode),
+			clientIsolate: runtimeIsolate
+		},
 		sysfs: {
 			present: api.flagOn(sysfs.present),
 			clientIsolate: kernelIsolate,
@@ -377,23 +627,26 @@ function normalizeOverview(raw, lastConfig) {
 
 function renderOnusTable(list) {
 	if (!Array.isArray(list) || !list.length)
-		return E('div', { 'class': 'zont-empty' }, '暂无在线光猫');
+		return E('div', { 'class': 'zont-empty' }, '暂无下挂从光猫记录');
 
 	return E('div', { 'class': 'zont-table-wrap' }, [
-		E('table', { 'class': 'zont-table' }, [
+		E('table', { 'class': 'zont-table ont_olt_table' }, [
 			E('thead', {}, [
 				E('tr', {}, [
 					E('th', {}, '编号'),
 					E('th', {}, '序列号'),
 					E('th', {}, '厂商'),
-					E('th', {}, '状态'),
+					E('th', {}, '注册 / 业务状态'),
 					E('th', {}, '认证'),
 					E('th', {}, '认证协议'),
 					E('th', {}, '上报的 LOID'),
-					E('th', {}, '收光'),
-					E('th', {}, '发光'),
-					E('th', {}, '链路'),
-					E('th', {}, '桥接口')
+					E('th', {}, '分配通道ID'),
+					E('th', {}, '业务GEM通道'),
+					E('th', {}, '已桥接网口数'),
+					E('th', {}, '已解锁网口数'),
+					E('th', {}, '接收光功率'),
+					E('th', {}, '发射光功率'),
+					E('th', {}, '光链路健康')
 				])
 			]),
 			E('tbody', {}, list.map(function(item) {
@@ -401,15 +654,17 @@ function renderOnusTable(list) {
 				var snTxt = (item && item['序列号']) ? String(item['序列号']) : '-';
 				var vendorTxt = (item && item['厂商识别码']) ? String(item['厂商识别码']) : '-';
 				var stateTxt = (item && item['状态']) ? String(item['状态']) : '未知';
-				var authMe = item && item.auth_me === 'ctc_65530' ? 'CTC 65530'
-					: (item && item.auth_me === 'itu_256' ? 'ONU-G 256' : '-');
 				var loidCell = E('td', { 'class': 'zont-mono', 'style': 'white-space:pre;' });
 				setText(loidCell, item && item.loid);
+				var allocTxt = fmtChannel(item ? item['分配通道ID'] : null);
+				var gemTxt = fmtChannel(item ? item['业务GEM通道'] : null);
+				var bridged = nonNegativeInt(item ? item['已桥接网口数'] : null);
+				var unlocked = nonNegativeInt(item ? item['已解锁网口数'] : null);
+				var bridgedTxt = bridged === null ? '-' : (bridged + ' 口');
+				var unlockedTxt = unlocked === null ? '-' : (unlocked + ' 口');
 				var rxTxt = fmtMetric(item ? item['接收光功率dBm'] : null, 2, 'dBm', true);
 				var txTxt = fmtMetric(item ? item['发射光功率dBm'] : null, 2, 'dBm', true);
 				var healthTxt = (item && item['光链路健康']) ? String(item['光链路健康']) : '未知';
-				var uniCnt = (item && item['已桥接网口数'] != null && isFinite(Number(item['已桥接网口数'])))
-					? (String(item['已桥接网口数']) + ' 口') : '-';
 
 				return E('tr', {}, [
 					E('td', { 'class': 'zont-mono' }, idTxt),
@@ -417,12 +672,15 @@ function renderOnusTable(list) {
 					E('td', { 'class': 'zont-mono' }, vendorTxt),
 					E('td', {}, api.badge(onuStateTone(stateTxt), stateTxt, false)),
 					E('td', {}, authBadge(item)),
-					E('td', {}, authMe),
+					E('td', {}, authMeLabel(item)),
 					loidCell,
+					E('td', { 'class': 'zont-mono' }, allocTxt),
+					E('td', { 'class': 'zont-mono' }, gemTxt),
+					E('td', { 'class': 'zont-mono' }, bridgedTxt),
+					E('td', { 'class': 'zont-mono' }, unlockedTxt),
 					E('td', { 'class': 'zont-mono' }, rxTxt),
 					E('td', { 'class': 'zont-mono' }, txTxt),
-					E('td', {}, api.badge(alarmLevelTone(healthTxt), healthTxt, false)),
-					E('td', { 'class': 'zont-mono' }, uniCnt)
+					E('td', {}, api.badge(alarmLevelTone(healthTxt), healthTxt, false))
 				]);
 			}))
 		])
@@ -622,11 +880,14 @@ return view.extend({
 			var detail = (res.result && typeof res.result === 'object') ? res.result : {};
 			var found = detail['新发现从光猫数'] != null ? Number(detail['新发现从光猫数']) : null;
 			var online = detail['当前在线从光猫数'] != null ? Number(detail['当前在线从光猫数']) : null;
+			var provisioned = detail['新完成下发数'] != null ? Number(detail['新完成下发数']) : null;
 			var note = '扫描完成';
 			if (found !== null && isFinite(found))
 				note += '，新发现 ' + found + ' 台';
 			if (online !== null && isFinite(online))
 				note += '，在线 ' + online + ' 台';
+			if (provisioned !== null && isFinite(provisioned))
+				note += '，新完成桥接下发 ' + provisioned + ' 台';
 			api.notify('info', note + '。');
 			return self.refreshOverview(false);
 		}).catch(function(err) {
@@ -672,7 +933,8 @@ return view.extend({
 			r.loidPassword.value = '';
 		else
 			r.clearPassword.checked = false;
-		r.authHint.style.display = cfg.auth_mode === 'accept_any' ? '' : 'none';
+		r.authHint.style.display = '';
+		setText(r.authHint, authGuideText(cfg));
 	},
 
 	patchDom: function() {
@@ -692,9 +954,12 @@ return view.extend({
 			if (this.loadError) {
 				r.errBanner.style.display = '';
 				setText(r.errBanner, '状态读取失败：' + this.loadError);
-			} else if (svcState === 'failed' && ov.faultError) {
+			} else if (!ov.ok && ov.hwError) {
 				r.errBanner.style.display = '';
-				setText(r.errBanner, '下联光口运行异常：' + ov.faultError);
+				setText(r.errBanner, '下联光口配置异常：' + ov.hwError);
+			} else if (svcState === 'failed') {
+				r.errBanner.style.display = '';
+				setText(r.errBanner, '下联光口运行异常：' + (ov.faultError || ov.hwError || '请检查硬件连接与系统日志'));
 			} else {
 				r.errBanner.style.display = 'none';
 			}
@@ -708,14 +973,17 @@ return view.extend({
 		if (r.statusBar)
 			r.statusBar.className = 'ont_olt_status_bar' + (running ? ' is-running' : '');
 
+		var policyText = (ov.policy && ov.policy.reported)
+			? (ov.policy.label || policyShortText(ov.policy.mode))
+			: policyShortText(ov.config.policy_mode);
 		if (svcState === 'running') {
-			setText(r.statusText, '运行中 · ' + modeText(ov.config.mode) + ' · ' + policyShortText(ov.config.policy_mode));
+			setText(r.statusText, '运行中 · ' + modeText(ov.config.mode) + ' · ' + policyText);
 		} else if (svcState === 'starting') {
-			setText(r.statusText, '启动中 · ' + modeText(ov.config.mode) + ' · ' + policyShortText(ov.config.policy_mode));
+			setText(r.statusText, '启动中 · ' + modeText(ov.config.mode) + ' · ' + policyText);
 		} else if (svcState === 'configured') {
-			setText(r.statusText, '已配置未启动 · ' + modeText(ov.config.mode) + ' · ' + policyShortText(ov.config.policy_mode));
+			setText(r.statusText, '已配置未启动 · ' + modeText(ov.config.mode) + ' · ' + policyText);
 		} else if (svcState === 'failed') {
-			setText(r.statusText, '运行异常' + (ov.faultError ? (' · ' + ov.faultError) : ''));
+			setText(r.statusText, '运行异常' + ((ov.faultError || ov.hwError) ? (' · ' + (ov.faultError || ov.hwError)) : ''));
 		} else if (svcState === 'unknown') {
 			setText(r.statusText, '状态未知');
 		} else {
@@ -783,12 +1051,78 @@ return view.extend({
 		setText(r.kpiTempVal, fmtMetric(diag ? diag['模块温度C'] : null, 1, '°C', false));
 
 		/* Card 3: Online ONUs */
-		var onlineCount = (st && st['在线从光猫数'] != null && isFinite(Number(st['在线从光猫数'])))
-			? Number(st['在线从光猫数']) : ov.onuList.length;
-		var totalCount = (st && st['已登记从光猫总数'] != null && isFinite(Number(st['已登记从光猫总数'])))
-			? Number(st['已登记从光猫总数']) : ov.onuList.length;
+		var stats = summarizeOnus(st, ov.onuList);
+		var onlineCount = stats.online;
+		var totalCount = stats.total;
 		setBadge(r.onuCountBadge, onlineCount > 0 ? 'ok' : 'muted',
 			onlineCount > 0 ? ('在线 ' + onlineCount + ' / ' + totalCount) : '0 台在线');
+		setText(r.sumOnlineVal, onlineCount + ' / ' + totalCount);
+		setText(r.sumOnlineSub, '登记总数 ' + totalCount + ' 台');
+		if (stats.auth.seen) {
+			var noAuthRequired = ov.config.auth_mode === 'legacy' ||
+				(stats.auth.legacy > 0 && stats.auth.passed === 0 && stats.auth.failed === 0 && stats.auth.pending === 0);
+			if (noAuthRequired) {
+				setText(r.sumAuthVal, '免认证 ' + stats.auth.legacy + ' 台');
+				setText(r.sumAuthSub, '不校验 LOID / 密码');
+			} else {
+				var authValueParts = [];
+				if (stats.auth.passed > 0)
+					authValueParts.push('通过 ' + stats.auth.passed + ' 台');
+				if (stats.auth.failed > 0)
+					authValueParts.push('未通过 ' + stats.auth.failed + ' 台');
+				if (!authValueParts.length && stats.auth.pending > 0)
+					authValueParts.push('认证中 ' + stats.auth.pending + ' 台');
+				if (!authValueParts.length && stats.auth.none > 0)
+					authValueParts.push('待认证 ' + stats.auth.none + ' 台');
+				if (!authValueParts.length && stats.auth.legacy > 0)
+					authValueParts.push('免认证 ' + stats.auth.legacy + ' 台');
+				setText(r.sumAuthVal, authValueParts.length ? authValueParts.join(' · ') : '等待认证结果');
+				var authSubParts = [];
+				if (stats.auth.pending > 0 && stats.auth.passed > 0)
+					authSubParts.push('认证中 ' + stats.auth.pending);
+				if (stats.auth.legacy > 0 && stats.auth.passed + stats.auth.failed + stats.auth.pending > 0)
+					authSubParts.push('免认证 ' + stats.auth.legacy);
+				if (stats.auth.none > 0 && (authValueParts.length > 1 || stats.auth.passed > 0))
+					authSubParts.push('待认证 ' + stats.auth.none);
+				if (!authSubParts.length) {
+					if (stats.auth.failed > 0)
+						authSubParts.push('请核对认证配置');
+					else if (stats.auth.passed > 0)
+						authSubParts.push('认证已通过');
+					else
+						authSubParts.push('等待认证结果');
+				}
+				setText(r.sumAuthSub, authSubParts.join(' · '));
+			}
+		} else {
+			setText(r.sumAuthVal, '未上报');
+			setText(r.sumAuthSub, '等待从光猫状态');
+		}
+		setText(r.sumBridgeVal, '已下发 ' + stats.provisioned + ' 台');
+		var bridgeParts = [];
+		if (stats.gemReported)
+			bridgeParts.push('业务 GEM ' + stats.gemCount + ' 个');
+		if (stats.allocReported)
+			bridgeParts.push('分配通道 ' + stats.allocCount + ' 个');
+		setText(r.sumBridgeSub, bridgeParts.length ? bridgeParts.join(' · ') : '通道计数未上报');
+		if (stats.bridgedTotal !== null || stats.unlockedTotal !== null) {
+			setText(r.sumPortsVal, '已桥接 ' + (stats.bridgedTotal === null ? '-' : stats.bridgedTotal) + ' 口');
+			setText(r.sumPortsSub, '已解锁 ' + (stats.unlockedTotal === null ? '-' : stats.unlockedTotal) + ' 口');
+		} else {
+			setText(r.sumPortsVal, '未上报');
+			setText(r.sumPortsSub, '等待桥接端口计数');
+		}
+		if (r.onuGuide) {
+			var guide = onuGuidance(ov, stats);
+			var guideCls = 'ont_olt_notice';
+			if (guide.tone === 'warn')
+				guideCls += ' is-warn';
+			else if (guide.tone === 'err')
+				guideCls += ' is-err';
+			r.onuGuide.className = guideCls;
+			setText(r.onuGuide, guide.text);
+			r.onuGuide.style.display = guide.text ? '' : 'none';
+		}
 		if (r.onuTableWrap)
 			dom.content(r.onuTableWrap, renderOnusTable(ov.onuList));
 
@@ -1020,6 +1354,19 @@ return view.extend({
 
 		/* Card 3: 下挂光猫 */
 		r.onuCountBadge = makeBadgeRef('muted', '0 台在线');
+		r.sumOnline = makeSummaryTile('在线从光猫');
+		r.sumAuth = makeSummaryTile('认证情况');
+		r.sumBridge = makeSummaryTile('桥接业务');
+		r.sumPorts = makeSummaryTile('桥接端口');
+		r.sumOnlineVal = r.sumOnline.val;
+		r.sumOnlineSub = r.sumOnline.sub;
+		r.sumAuthVal = r.sumAuth.val;
+		r.sumAuthSub = r.sumAuth.sub;
+		r.sumBridgeVal = r.sumBridge.val;
+		r.sumBridgeSub = r.sumBridge.sub;
+		r.sumPortsVal = r.sumPorts.val;
+		r.sumPortsSub = r.sumPorts.sub;
+		r.onuGuide = E('div', { 'class': 'ont_olt_notice' }, '');
 		r.onuTableWrap = E('div', {});
 
 		var onusCard = E('div', { 'class': 'zont-card ont_olt_card_onus' }, [
@@ -1032,6 +1379,13 @@ return view.extend({
 				]),
 				E('div', { 'class': 'zont-card-head-right' }, [ r.onuCountBadge ])
 			]),
+			E('div', { 'class': 'zont-kpi-grid' }, [
+				r.sumOnline.el,
+				r.sumAuth.el,
+				r.sumBridge.el,
+				r.sumPorts.el
+			]),
+			r.onuGuide,
 			r.onuTableWrap
 		]);
 
