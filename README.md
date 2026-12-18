@@ -66,17 +66,17 @@ v2.2.0 / v2.2.1 / v2.3.0 / v2.3.1 / v3.0.0 / v3.0.1 / v3.0.2 / v3.0.3 / v3.0.4 �
 
 项目基于 [iStoreOS](https://github.com/istoreos/istoreos)、[OpenWrt](https://openwrt.org/) 和 [ZWRT](https://github.com/fxfall/ZWRT)。感谢 [Allen-1002](https://github.com/Allen-1002) 对平台、G100P 和 Wi-Fi 转发的贡献。项目按 [GPL-2.0-only](COPYING) 发布，各组件遵循各自许可。
 
-[release]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v3.0.5
-[sums]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5/SHA256SUMS.txt
-[n3-512-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5/G100SP-17N3-512M-sysupgrade.bin
-[n3-512-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5/G100SP-17N3-512M-transit.itb
-[n3-512-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5/G100SP-17N3-512M.manifest
-[n3-256-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5/G100SP-17N3-256M-sysupgrade.bin
-[n3-256-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5/G100SP-17N3-256M-transit.itb
-[n3-256-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5/G100SP-17N3-256M.manifest
-[n6-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5/G100SP-17N6-512M-transit.itb
-[n6-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5/G100SP-17N6-512M-sysupgrade.bin
-[n6-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5/G100SP-17N6-512M.manifest
+[release]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v3.0.5-fttr
+[sums]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5-fttr/SHA256SUMS.txt
+[n3-512-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5-fttr/G100SP-17N3-512M-sysupgrade.bin
+[n3-512-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5-fttr/G100SP-17N3-512M-transit.itb
+[n3-512-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5-fttr/G100SP-17N3-512M.manifest
+[n3-256-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5-fttr/G100SP-17N3-256M-sysupgrade.bin
+[n3-256-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5-fttr/G100SP-17N3-256M-transit.itb
+[n3-256-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5-fttr/G100SP-17N3-256M.manifest
+[n6-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5-fttr/G100SP-17N6-512M-transit.itb
+[n6-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5-fttr/G100SP-17N6-512M-sysupgrade.bin
+[n6-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.0.5-fttr/G100SP-17N6-512M.manifest
 [kmods]: https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v3.0.5/packages.adb
 [ota]: https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json
 [ota-sig]: https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json.sig
