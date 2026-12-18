@@ -61,6 +61,8 @@ pub mod me_class {
     pub const GEM_INTERWORKING_TP: u16 = 266;
     pub const GEM_PORT_NETWORK_CTP: u16 = 268;
     pub const GAL_ETHERNET_PROFILE: u16 = 272;
+    pub const PRIORITY_QUEUE: u16 = 277;
+    pub const TRAFFIC_SCHEDULER: u16 = 278;
     pub const VEIP: u16 = 329;
     pub const CTC_LOID: u16 = 65530;
 }
@@ -598,6 +600,53 @@ pub enum UniKind {
     Veip,
 }
 
+/// ME 277 `Priority queue` 的只读能力快照（来自 MIB Upload Next）。
+///
+/// G.988 中上游优先队列实例号的 bit 15 为 1（0x8000..0xfffe），下游队列
+/// 为 bit 15 为 0。Attr 6 `Related port` 的高 16 位是所关联的 T-CONT/UNI
+/// 实例号，低 16 位是队列优先级；Attr 7 指向 Traffic scheduler (ME 278)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PriorityQueueInfo {
+    pub instance: u16,
+    pub attribute_mask: u16,
+    pub queue_configuration_option: Option<u8>,
+    pub maximum_queue_size: Option<u16>,
+    pub allocated_queue_size: Option<u16>,
+    pub related_port: Option<u32>,
+    pub traffic_scheduler_pointer: Option<u16>,
+    pub weight: Option<u8>,
+}
+
+impl PriorityQueueInfo {
+    pub fn is_upstream(&self) -> bool {
+        self.instance & 0x8000 != 0 && self.instance != 0xffff
+    }
+
+    pub fn related_tcont(&self) -> Option<u16> {
+        self.related_port
+            .map(|value| (value >> 16) as u16)
+            .filter(|instance| *instance != 0)
+    }
+
+    /// A queue with a known but out-of-range configuration option is not a
+    /// usable upstream traffic-management target.
+    pub fn is_structurally_valid(&self) -> bool {
+        self.is_upstream()
+            && !matches!(self.queue_configuration_option, Some(value) if value > 1)
+    }
+}
+
+/// ME 278 `Traffic scheduler` 的只读能力快照（来自 MIB Upload Next）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TrafficSchedulerInfo {
+    pub instance: u16,
+    pub attribute_mask: u16,
+    pub tcont_pointer: Option<u16>,
+    pub traffic_scheduler_pointer: Option<u16>,
+    pub policy: Option<u8>,
+    pub priority_weight: Option<u8>,
+}
+
 /// 经 `MIB Upload` 动态探测到的从光猫硬件实体清单。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredMib {
@@ -607,10 +656,92 @@ pub struct DiscoveredMib {
     pub uni_ports: Vec<(UniKind, u16)>,
     /// 发现的 `ANI-G` (ME 263) 实例号列表。
     pub ani_g_instances: Vec<u16>,
+    /// 发现的 `Priority queue` (ME 277) 实例及其属性（MIB Upload Next 若未携带属性则只有实例号/掩码）。
+    pub priority_queues: Vec<PriorityQueueInfo>,
+    /// 发现的 `Traffic scheduler` (ME 278) 实例及其属性。
+    pub traffic_schedulers: Vec<TrafficSchedulerInfo>,
+    /// ONU-G (ME 256) attr 4 `Traffic management option`：
+    /// 0/2=优先队列调度（GEM CTP attr4 指向上游 PQ），1=速率整形（attr4 指向 T-CONT）。
+    pub onu_traffic_management_option: Option<u8>,
     /// 是否因 `MIB Upload` 失败或为空而启用了安全默认回退。
     pub used_fallback: bool,
     /// `MIB Upload` 实际拉取的条目总数。
     pub uploaded_entries: usize,
+}
+
+impl DiscoveredMib {
+    /// 从 MIB 中发现的上游 PQ 中选择最匹配已绑定 T-CONT 的实例。
+    ///
+    /// 选择顺序：Related port 匹配当前 T-CONT > Related port 未知（老 ONU
+    /// 只上报实例号/掩码）> 不相关实例被排除；同组中优先 Traffic scheduler
+    /// 指向该 T-CONT 的队列，再优先 0x8000（queue 0，兼容既有 GM232 行为），
+    /// 最后按实例号升序。已知 Related port 指向其它 T-CONT 的队列不参与，
+    /// 避免把 GEM CTP 绑定到别的业务队列。
+    pub fn select_upstream_priority_queue(&self, bound_tcont: u16) -> Option<u16> {
+        let schedulers_for_tcont: BTreeSet<u16> = self
+            .traffic_schedulers
+            .iter()
+            .filter(|sched| sched.tcont_pointer == Some(bound_tcont))
+            .map(|sched| sched.instance)
+            .collect();
+        self.priority_queues
+            .iter()
+            .filter(|queue| queue.is_structurally_valid())
+            .filter(|queue| {
+                queue
+                    .related_tcont()
+                    .map_or(true, |related| related == bound_tcont)
+            })
+            .min_by_key(|queue| {
+                let related_rank = if queue.related_tcont() == Some(bound_tcont) {
+                    0u8
+                } else if queue.related_tcont().is_none() {
+                    1u8
+                } else {
+                    2u8
+                };
+                let scheduler_rank = match queue.traffic_scheduler_pointer {
+                    Some(ptr)
+                        if ptr == bound_tcont || schedulers_for_tcont.contains(&ptr) =>
+                    {
+                        0u8
+                    }
+                    Some(ptr) if ptr != 0 => 2u8,
+                    _ => 1u8,
+                };
+                let queue0_rank = if queue.instance == 0x8000 { 0u8 } else { 1u8 };
+                (related_rank, scheduler_rank, queue0_rank, queue.instance)
+            })
+            .map(|queue| queue.instance)
+    }
+}
+
+/// Walk the attributes present in a MIB Upload Next payload in ascending
+/// attribute-number order. Attribute bit 15 is attribute 1. If an ONU sends a
+/// truncated/partial record, return only the complete attributes decoded so
+/// far; a malformed optional tail must not invalidate the whole MIB.
+fn masked_attributes<'a>(
+    mask: u16,
+    lengths: &[usize],
+    data: &'a [u8],
+) -> Vec<(usize, &'a [u8])> {
+    let mut cursor = 0usize;
+    let mut out = Vec::new();
+    for (index, len) in lengths.iter().copied().enumerate() {
+        let attr_num = index + 1;
+        let Some(bit_index) = 15usize.checked_sub(index) else {
+            break;
+        };
+        if mask & (1u16 << bit_index) == 0 {
+            continue;
+        }
+        if cursor + len > data.len() {
+            break;
+        }
+        out.push((attr_num, &data[cursor..cursor + len]));
+        cursor += len;
+    }
+    out
 }
 
 /// VLAN 处理策略（映射至 `ME 171` 扩展 VLAN 标记规则表）。
@@ -674,6 +805,10 @@ pub struct ProvisionReport {
     pub bound_tcont_instance: u16,
     pub alloc_id: u16,
     pub gem_port_id: u16,
+    /// 实际写入 GEM Port Network CTP attr 4 的上行 TM 指针。
+    pub us_tm_pointer: u16,
+    /// 指针来源：existing-pq / created-pq / tcont-rate-controlled / fallback-*。
+    pub us_tm_source: String,
     pub bridged_unis: Vec<(UniKind, u16)>,
     pub unlocked_unis: Vec<(UniKind, u16)>,
     pub optical_diag: Option<AniGOpticalDiag>,
@@ -944,6 +1079,9 @@ impl OmciMaster {
                     (UniKind::PptpEth, 0x0104),
                 ],
                 ani_g_instances: vec![0x8001],
+                priority_queues: Vec::new(),
+                traffic_schedulers: Vec::new(),
+                onu_traffic_management_option: None,
                 used_fallback: true,
                 uploaded_entries: 0,
             },
@@ -976,6 +1114,11 @@ impl OmciMaster {
         let mut tconts = BTreeSet::new();
         let mut unis = BTreeSet::new();
         let mut ani_gs = BTreeSet::new();
+        let mut priority_queues: std::collections::BTreeMap<u16, PriorityQueueInfo> =
+            std::collections::BTreeMap::new();
+        let mut traffic_schedulers: std::collections::BTreeMap<u16, TrafficSchedulerInfo> =
+            std::collections::BTreeMap::new();
+        let mut onu_traffic_management_option = None;
         let mut uploaded_entries = 0usize;
 
         for seq in 0..capped {
@@ -998,6 +1141,12 @@ impl OmciMaster {
                 continue;
             }
             uploaded_entries += 1;
+            let attribute_mask = if next_resp.contents.len() >= 6 {
+                u16::from_be_bytes([next_resp.contents[4], next_resp.contents[5]])
+            } else {
+                0
+            };
+            let attribute_data = next_resp.contents.get(6..).unwrap_or(&[]);
             match reported_class {
                 me_class::T_CONT => {
                     tconts.insert(reported_inst);
@@ -1011,6 +1160,80 @@ impl OmciMaster {
                 me_class::ANI_G => {
                     ani_gs.insert(reported_inst);
                 }
+                me_class::ONU_G if reported_inst == 0 => {
+                    // ONU-G attrs 1..4: vendor id (4), version (14), serial (8),
+                    // traffic management option (1). Only attr 4 is needed here.
+                    for (attr_num, value) in masked_attributes(
+                        attribute_mask,
+                        &[4, 14, 8, 1],
+                        attribute_data,
+                    ) {
+                        if attr_num == 4 && !value.is_empty() {
+                            onu_traffic_management_option = Some(value[0]);
+                        }
+                    }
+                }
+                me_class::PRIORITY_QUEUE => {
+                    let mut info = PriorityQueueInfo {
+                        instance: reported_inst,
+                        attribute_mask,
+                        ..PriorityQueueInfo::default()
+                    };
+                    for (attr_num, value) in masked_attributes(
+                        attribute_mask,
+                        &[1, 2, 2, 2, 2, 4, 2, 1, 2, 4, 2, 2, 8, 2, 1, 1],
+                        attribute_data,
+                    ) {
+                        match (attr_num, value.len()) {
+                            (1, 1) => info.queue_configuration_option = Some(value[0]),
+                            (2, 2) => {
+                                info.maximum_queue_size =
+                                    Some(u16::from_be_bytes([value[0], value[1]]))
+                            }
+                            (3, 2) => {
+                                info.allocated_queue_size =
+                                    Some(u16::from_be_bytes([value[0], value[1]]))
+                            }
+                            (6, 4) => {
+                                info.related_port = Some(u32::from_be_bytes([
+                                    value[0], value[1], value[2], value[3],
+                                ]))
+                            }
+                            (7, 2) => {
+                                info.traffic_scheduler_pointer =
+                                    Some(u16::from_be_bytes([value[0], value[1]]))
+                            }
+                            (8, 1) => info.weight = Some(value[0]),
+                            _ => {}
+                        }
+                    }
+                    priority_queues.insert(reported_inst, info);
+                }
+                me_class::TRAFFIC_SCHEDULER => {
+                    let mut info = TrafficSchedulerInfo {
+                        instance: reported_inst,
+                        attribute_mask,
+                        ..TrafficSchedulerInfo::default()
+                    };
+                    for (attr_num, value) in
+                        masked_attributes(attribute_mask, &[2, 2, 1, 1], attribute_data)
+                    {
+                        match (attr_num, value.len()) {
+                            (1, 2) => {
+                                info.tcont_pointer =
+                                    Some(u16::from_be_bytes([value[0], value[1]]))
+                            }
+                            (2, 2) => {
+                                info.traffic_scheduler_pointer =
+                                    Some(u16::from_be_bytes([value[0], value[1]]))
+                            }
+                            (3, 1) => info.policy = Some(value[0]),
+                            (4, 1) => info.priority_weight = Some(value[0]),
+                            _ => {}
+                        }
+                    }
+                    traffic_schedulers.insert(reported_inst, info);
+                }
                 _ => {}
             }
         }
@@ -1019,6 +1242,9 @@ impl OmciMaster {
             tcont_instances: tconts.into_iter().collect(),
             uni_ports: unis.into_iter().collect(),
             ani_g_instances: ani_gs.into_iter().collect(),
+            priority_queues: priority_queues.into_values().collect(),
+            traffic_schedulers: traffic_schedulers.into_values().collect(),
+            onu_traffic_management_option,
             used_fallback: false,
             uploaded_entries,
         })
@@ -1074,8 +1300,50 @@ impl OmciMaster {
         Ok(())
     }
 
-    /// 步骤 4b：`GEM Port Network CTP` (ME 268) 创建。
-    pub fn create_gem_port_ctp(
+    /// 尝试按 G.988 基线属性布局创建/配置一个上游 `Priority queue` (ME 277)。
+    ///
+    /// 多数标准 ONU 的 PQ 为自动实例化资源，Create 会返回 NotSupported；
+    /// 部分非标/软 ONU 支持通过 Create 动态补建，成功后才把它作为 GEM CTP
+    /// attr4 的指针。调用者把显式 OMCI 错误视为可回退结果。
+    pub fn create_priority_queue(
+        &self,
+        transport: &dyn OmciTransport,
+        family: PonFamily,
+        onu_id: u16,
+        format: OmciFormat,
+        instance: u16,
+        tcont_instance: u16,
+        scheduler_instance: u16,
+    ) -> Result<OmciResult> {
+        let mut contents = Vec::with_capacity(26);
+        contents.push(1); // Attr 1: queue configuration option (shared buffer)
+        contents.extend_from_slice(&0xffffu16.to_be_bytes()); // Attr 2: max queue size
+        contents.extend_from_slice(&4u16.to_be_bytes()); // Attr 3: allocated queue size
+        contents.extend_from_slice(&0u16.to_be_bytes()); // Attr 4: discard reset interval
+        contents.extend_from_slice(&0u16.to_be_bytes()); // Attr 5: discard threshold
+        let related_port = (u32::from(tcont_instance) << 16) | u32::from(7u16);
+        contents.extend_from_slice(&related_port.to_be_bytes()); // Attr 6: related port + priority
+        contents.extend_from_slice(&scheduler_instance.to_be_bytes()); // Attr 7: TS pointer
+        contents.push(1); // Attr 8: weight
+        contents.extend_from_slice(&0u16.to_be_bytes()); // Attr 9: back pressure operation
+        contents.extend_from_slice(&0u32.to_be_bytes()); // Attr 10: back pressure time
+        contents.extend_from_slice(&0xffffu16.to_be_bytes()); // Attr 11: BP occur threshold
+        contents.extend_from_slice(&0u16.to_be_bytes()); // Attr 12: BP clear threshold
+        let req = OmciMessage::new_request(
+            self.alloc_tci(),
+            OmciMsgType::Create,
+            format,
+            me_class::PRIORITY_QUEUE,
+            instance,
+            contents,
+        );
+        let resp = self.send_and_decode(transport, family, onu_id, &req)?;
+        Ok(OmciResult::from_u8(
+            resp.contents.first().copied().unwrap_or(1),
+        ))
+    }
+
+    fn create_gem_port_ctp_raw(
         &self,
         transport: &dyn OmciTransport,
         family: PonFamily,
@@ -1084,16 +1352,16 @@ impl OmciMaster {
         ctp_id: u16,
         gem_port_id: u16,
         tcont_ptr: u16,
-    ) -> Result<()> {
+        us_tm_ptr: u16,
+    ) -> Result<OmciResult> {
         let mut contents = Vec::with_capacity(14);
         contents.extend_from_slice(&gem_port_id.to_be_bytes()); // Attr 1: Port-ID
         contents.extend_from_slice(&tcont_ptr.to_be_bytes()); // Attr 2: T-CONT pointer
         contents.push(3); // Attr 3: Direction = 3 (bidirectional)
-        // Attr 4: US traffic-management pointer. Instance 0x8000 is the ONU's
-        // default upstream priority-queue ME (ME 277). A null pointer makes the
-        // vendor driver drop every frame at the GEM-port netdev (`tx_dropped`
-        // grows) even though the GEM port MIB entry otherwise looks valid.
-        contents.extend_from_slice(&0x8000u16.to_be_bytes());
+        // Attr 4: US traffic-management pointer. Per G.988 this points to an
+        // active upstream Priority Queue ME (ME 277) when ONU-G traffic
+        // management option is 0/2, or to the serving T-CONT when option is 1.
+        contents.extend_from_slice(&us_tm_ptr.to_be_bytes());
         contents.extend_from_slice(&0x0000u16.to_be_bytes()); // Attr 5: US TD profile pointer
         contents.extend_from_slice(&0x0000u16.to_be_bytes()); // Attr 7: DS PQ pointer
         contents.extend_from_slice(&0x0000u16.to_be_bytes()); // Attr 8: DS TD profile pointer
@@ -1108,8 +1376,35 @@ impl OmciMaster {
             contents,
         );
         let resp = self.send_and_decode(transport, family, onu_id, &req)?;
-        Self::check_result(&resp, true, "创建 GEM 端口网络终结点")?;
-        Ok(())
+        Ok(OmciResult::from_u8(
+            resp.contents.first().copied().unwrap_or(1),
+        ))
+    }
+
+    /// 步骤 4b：`GEM Port Network CTP` (ME 268) 创建（动态指定 attr4 上行 TM 指针）。
+    pub fn create_gem_port_ctp(
+        &self,
+        transport: &dyn OmciTransport,
+        family: PonFamily,
+        onu_id: u16,
+        format: OmciFormat,
+        ctp_id: u16,
+        gem_port_id: u16,
+        tcont_ptr: u16,
+        us_tm_ptr: u16,
+    ) -> Result<()> {
+        let result = self.create_gem_port_ctp_raw(
+            transport, family, onu_id, format, ctp_id, gem_port_id, tcont_ptr, us_tm_ptr,
+        )?;
+        if result.is_ok_or_exists() {
+            Ok(())
+        } else {
+            Err(OltError::Protocol(format!(
+                "创建 GEM 端口网络终结点 失败: {} (码={})",
+                result.label_zh(),
+                result as u8
+            )))
+        }
     }
 
     /// 步骤 4c：`GEM Interworking TP` (ME 266) 创建。
@@ -1409,6 +1704,95 @@ impl OmciMaster {
         Ok(diag)
     }
 
+    /// 选择并（仅在无可用预置实例时尝试）创建 GEM CTP attr 4 的 G.988 上游
+    /// traffic-management pointer。
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_upstream_tm_pointer(
+        &self,
+        transport: &dyn OmciTransport,
+        family: PonFamily,
+        onu_id: u16,
+        format: OmciFormat,
+        mib: &DiscoveredMib,
+        tcont_instance: u16,
+        steps: &mut Vec<String>,
+    ) -> Result<(u16, &'static str)> {
+        // G.988 ONU-G attr 4: option 1 (rate controlled) expects attr4 to
+        // redundantly point at the serving T-CONT, not at a priority queue.
+        if mib.onu_traffic_management_option == Some(1) {
+            steps.push(format!(
+                "ONU-G TM选项=1(速率整形)，GEM CTP attr4使用T-CONT(0x{:04x})",
+                tcont_instance
+            ));
+            return Ok((tcont_instance, "tcont-rate-controlled"));
+        }
+
+        if let Some(queue) = mib.select_upstream_priority_queue(tcont_instance) {
+            steps.push(format!(
+                "按MIB能力选择已有上游PQ(0x{:04x},TM选项={:?},PQ数={},TS数={})",
+                queue,
+                mib.onu_traffic_management_option,
+                mib.priority_queues.len(),
+                mib.traffic_schedulers.len()
+            ));
+            return Ok((queue, "existing-pq"));
+        }
+
+        // Priority queue instances are normally autonomous ONU resources.
+        // Only attempt Create when MIB Upload actually worked and there is a
+        // free upstream instance; a conformance error falls back below.
+        if !mib.used_fallback && mib.uploaded_entries > 0 {
+            let free_instance = (0x8000u16..=0xfffeu16).find(|candidate| {
+                !mib.priority_queues
+                    .iter()
+                    .any(|queue| queue.instance == *candidate)
+            });
+            if let Some(instance) = free_instance {
+                let scheduler = mib
+                    .traffic_schedulers
+                    .iter()
+                    .find(|sched| sched.tcont_pointer == Some(tcont_instance))
+                    .map(|sched| sched.instance)
+                    .unwrap_or(0);
+                match self.create_priority_queue(
+                    transport,
+                    family,
+                    onu_id,
+                    format,
+                    instance,
+                    tcont_instance,
+                    scheduler,
+                ) {
+                    Ok(result) if result.is_ok_or_exists() => {
+                        steps.push(format!(
+                            "MIB无可用上游PQ，已创建ME277(0x{:04x},T-CONT=0x{:04x},TS=0x{:04x})",
+                            instance, tcont_instance, scheduler
+                        ));
+                        return Ok((instance, "created-pq"));
+                    }
+                    Ok(result) => {
+                        steps.push(format!(
+                            "ME277创建未被ONU接受({})，走安全回退",
+                            result.label_zh()
+                        ));
+                    }
+                    Err(OltError::Protocol(_) | OltError::Timeout(_)) => {
+                        steps.push("ME277创建未获确认，走安全回退".to_string());
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        } else {
+            steps.push("MIB Upload不可用/为空，跳过ME277创建尝试，走安全回退".to_string());
+        }
+
+        // Legacy/non-standard ONUs often accept the queue-0 upstream instance
+        // or null pointer. Both are tried as an explicit fallback candidate
+        // list; the chosen pointer is always recorded in steps_executed.
+        steps.push("无已验证上游PQ，GEM CTP attr4进入默认候选安全回退".to_string());
+        Ok((0x8000, "fallback-default-pq"))
+    }
+
     /// 执行免白名单即插即用完整 G.988 透明桥接下发流水线（自动兼容华为/中兴/烽火/贝尔等各类老光猫）。
     pub fn provision_transparent_bridge(
         &self,
@@ -1435,10 +1819,13 @@ impl OmciMaster {
         let mib = self.discover_mib(transport, family, onu_id, format);
         let tcont_instance = mib.tcont_instances[0];
         steps.push(format!(
-            "MIB探测完成(条目={},T-CONT=0x{:04x},UNI数={},回退={})",
+            "MIB探测完成(条目={},T-CONT=0x{:04x},UNI数={},PQ数={},TS数={},TM选项={:?},回退={})",
             mib.uploaded_entries,
             tcont_instance,
             mib.uni_ports.len(),
+            mib.priority_queues.len(),
+            mib.traffic_schedulers.len(),
+            mib.onu_traffic_management_option,
             if mib.used_fallback { "是" } else { "否" }
         ));
 
@@ -1448,6 +1835,18 @@ impl OmciMaster {
             "T-CONT(0x{:04x})已绑定Alloc-ID={}",
             tcont_instance, spec.alloc_id
         ));
+
+        // Resolve the GEM CTP attr 4 upstream traffic-management pointer from
+        // the ONU's advertised MIB (ME 277 / ME 278 / ONU-G TM option).
+        let (primary_us_tm, primary_source) = self.resolve_upstream_tm_pointer(
+            transport,
+            family,
+            onu_id,
+            format,
+            &mib,
+            tcont_instance,
+            &mut steps,
+        )?;
 
         // 4. GAL Ethernet Profile (ME 272) & MAC Bridge Service Profile (ME 45)
         self.create_gal_ethernet_profile(
@@ -1472,15 +1871,51 @@ impl OmciMaster {
         steps.push(format!("MAC桥接业务模板(0x{:04x})已创建", spec.bridge_id));
 
         // 5. GEM Port Network CTP (ME 268) & GEM Interworking TP (ME 266)
-        self.create_gem_port_ctp(
-            transport,
-            family,
-            onu_id,
-            format,
-            spec.gem_port_id,
-            spec.gem_port_id,
-            tcont_instance,
-        )?;
+        let mut tm_candidates = Vec::with_capacity(3);
+        tm_candidates.push((primary_us_tm, primary_source));
+        if primary_us_tm != 0x8000 {
+            tm_candidates.push((0x8000, "fallback-default-pq"));
+        }
+        if primary_us_tm != 0x0000 {
+            tm_candidates.push((0x0000, "fallback-null"));
+        }
+        let mut chosen_us_tm = None;
+        let mut last_rejection = None;
+        for (candidate, source) in tm_candidates {
+            let result = self.create_gem_port_ctp_raw(
+                transport,
+                family,
+                onu_id,
+                format,
+                spec.gem_port_id,
+                spec.gem_port_id,
+                tcont_instance,
+                candidate,
+            )?;
+            if result.is_ok_or_exists() {
+                steps.push(format!(
+                    "GEM CTP已创建(attr4=0x{:04x},来源={})",
+                    candidate, source
+                ));
+                chosen_us_tm = Some((candidate, source));
+                break;
+            }
+            steps.push(format!(
+                "GEM CTP attr4=0x{:04x}({})被ONU拒绝({})，尝试安全回退",
+                candidate,
+                source,
+                result.label_zh()
+            ));
+            last_rejection = Some((result, candidate));
+        }
+        let (us_tm_pointer, us_tm_source) = chosen_us_tm.ok_or_else(|| {
+            let (result, candidate) = last_rejection.unwrap_or((OmciResult::ParameterError, 0));
+            OltError::Protocol(format!(
+                "创建 GEM 端口网络终结点失败: 所有TM指针候选被拒(最后attr4=0x{:04x}, {})",
+                candidate,
+                result.label_zh()
+            ))
+        })?;
         self.create_gem_interworking_tp(
             transport,
             family,
@@ -1598,6 +2033,8 @@ impl OmciMaster {
             bound_tcont_instance: tcont_instance,
             alloc_id: spec.alloc_id,
             gem_port_id: spec.gem_port_id,
+            us_tm_pointer,
+            us_tm_source: us_tm_source.to_string(),
             bridged_unis,
             unlocked_unis,
             optical_diag,

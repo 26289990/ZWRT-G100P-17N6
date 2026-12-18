@@ -48,6 +48,24 @@ impl Default for MockOpticalMetrics {
 }
 
 /// 仿真从光猫记录到的 OMCI / CTC 配置落地状态（供单测逐项核验）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MockPriorityQueue {
+    pub queue_configuration_option: u8,
+    pub maximum_queue_size: u16,
+    pub allocated_queue_size: u16,
+    pub related_port: u32,
+    pub traffic_scheduler_pointer: u16,
+    pub weight: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MockTrafficScheduler {
+    pub tcont_pointer: u16,
+    pub traffic_scheduler_pointer: u16,
+    pub policy: u8,
+    pub priority_weight: u8,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct MockOntProvisionState {
     pub mib_reset_count: u32,
@@ -56,6 +74,9 @@ pub struct MockOntProvisionState {
     pub mac_bridges: BTreeMap<u16, (bool, u8)>, // bridge_id -> (allow_local_bridging, mac_depth)
     pub gem_ctps: BTreeMap<u16, (u16, u16)>,    // ctp_id -> (gem_port_id, tcont_ptr)
     pub gem_ctp_us_tm: BTreeMap<u16, u16>,      // ctp_id -> attr 4 upstream traffic-management pointer
+    pub gem_ctp_us_tm_attempts: Vec<u16>,
+    pub gem_ctp_rejected_us_tm: Vec<u16>,
+    pub created_priority_queues: Vec<u16>,
     pub gem_itps: BTreeMap<u16, (u16, u16, u16)>, // itp_id -> (ctp_ptr, bridge_ptr, gal_ptr)
     pub bridge_ports: BTreeMap<u16, (u16, u8, u8, u16)>, // inst -> (bridge, port_num, tp_type, tp_ptr)
     pub ext_vlan_rules: BTreeMap<u16, Vec<[u8; 16]>>,
@@ -92,6 +113,13 @@ pub struct MockOnt {
     pub pptp_unis: Vec<u16>,
     pub veip_unis: Vec<u16>,
     pub ani_g_instance: u16,
+    pub priority_queues: BTreeMap<u16, MockPriorityQueue>,
+    pub traffic_schedulers: BTreeMap<u16, MockTrafficScheduler>,
+    pub onu_traffic_management_option: u8,
+    pub upload_mib_attributes: bool,
+    pub allow_create_priority_queue: bool,
+    pub validate_us_tm_pointer: bool,
+    pub reject_us_tm_ptrs: Vec<u16>,
     pub support_mib_upload: bool,
     pub support_optical_test: bool,
     pub optical: MockOpticalMetrics,
@@ -115,6 +143,105 @@ impl MockOnt {
         self
     }
 
+    /// Enable MIB Upload Next attribute payloads (ONU-G TM option, ME 277/278)
+    /// and validate GEM CTP attr4 against the advertised/created ME graph.
+    pub fn with_full_mib(mut self, traffic_management_option: u8) -> Self {
+        self.upload_mib_attributes = true;
+        self.onu_traffic_management_option = traffic_management_option;
+        self.validate_us_tm_pointer = true;
+        self
+    }
+
+    pub fn with_priority_queue(
+        mut self,
+        instance: u16,
+        related_tcont: u16,
+        priority: u16,
+        scheduler: u16,
+    ) -> Self {
+        self.priority_queues.insert(
+            instance,
+            MockPriorityQueue {
+                queue_configuration_option: 1,
+                maximum_queue_size: 0xffff,
+                allocated_queue_size: 4,
+                related_port: (u32::from(related_tcont) << 16) | u32::from(priority),
+                traffic_scheduler_pointer: scheduler,
+                weight: 1,
+            },
+        );
+        self
+    }
+
+    pub fn with_traffic_scheduler(mut self, instance: u16, tcont: u16) -> Self {
+        self.traffic_schedulers.insert(
+            instance,
+            MockTrafficScheduler {
+                tcont_pointer: tcont,
+                traffic_scheduler_pointer: 0,
+                policy: 1,
+                priority_weight: 0,
+            },
+        );
+        self
+    }
+
+    /// ZTE dynamic-MIB variant: complete ONU-G/MIB attributes and queue 0/1.
+    pub fn zte_zteg_dynamic_mib() -> Self {
+        Self::zte_zteg()
+            .with_full_mib(2)
+            .with_traffic_scheduler(0xff00, 0x8000)
+            .with_priority_queue(0x8000, 0x8000, 7, 0xff00)
+            .with_priority_queue(0x8001, 0x8000, 6, 0xff00)
+    }
+
+    /// Huawei-like non-zero PQ instance (0x8042), not the old hard-coded 0x8000.
+    pub fn huawei_hwtc_alt_pq() -> Self {
+        Self::huawei_hwtc()
+            .with_full_mib(2)
+            .with_traffic_scheduler(0xff20, 0x8000)
+            .with_priority_queue(0x8042, 0x8000, 3, 0xff20)
+            // Unrelated T-CONT queue must not be chosen.
+            .with_priority_queue(0x8043, 0x8010, 2, 0xff20)
+    }
+
+    /// Fiberhome-like T-CONT 0x8001 with PQ 0x8123 selected via TS278 link.
+    pub fn fiberhome_fhtt_dynamic_pq() -> Self {
+        Self::fiberhome_fhtt()
+            .with_full_mib(2)
+            .with_traffic_scheduler(0xff20, 0x8001)
+            .with_priority_queue(0x8123, 0x8001, 3, 0xff20)
+            .with_priority_queue(0x8105, 0x8001, 5, 0)
+    }
+
+    /// Nokia-like ONU advertising ONU-G option 1 (rate controlled): attr4
+    /// must point to the serving T-CONT even when ME 277 instances exist.
+    pub fn nokia_alcl_rate_controlled() -> Self {
+        Self::nokia_alcl()
+            .with_full_mib(1)
+            .with_traffic_scheduler(0xff00, 0x8000)
+            .with_priority_queue(0x8020, 0x8000, 7, 0xff00)
+    }
+
+    /// Non-standard ONU without a usable upstream PQ but accepting ME277 Create.
+    /// 0x8000 is occupied by an unrelated T-CONT queue, so creation must pick 0x8001.
+    pub fn generic_pq_create_needed() -> Self {
+        let mut ont = Self::zte_zteg()
+            .with_full_mib(2)
+            .with_traffic_scheduler(0xff00, 0x8000)
+            .with_priority_queue(0x8000, 0x8001, 7, 0xff00);
+        ont.allow_create_priority_queue = true;
+        ont
+    }
+
+    /// ONU whose discovered PQ 0x8042 and default fallback 0x8000 are both
+    /// rejected at GEM CTP Create, but null-pointer fallback is accepted.
+    pub fn huawei_hwtc_attr4_reject_fallback() -> Self {
+        let mut ont = Self::huawei_hwtc_alt_pq();
+        ont.reject_us_tm_ptrs = vec![0x8042, 0x8000];
+        ont
+    }
+
     /// 华为 `HWTC`：4 口 PPTP Ethernet UNI (`0x0101..0x0104`) + 标准 T-CONT (`0x8000`)。
     pub fn huawei_hwtc() -> Self {
         Self {
@@ -130,6 +257,13 @@ impl MockOnt {
             pptp_unis: vec![0x0101, 0x0102, 0x0103, 0x0104],
             veip_unis: Vec::new(),
             ani_g_instance: 0x8001,
+            priority_queues: BTreeMap::new(),
+            traffic_schedulers: BTreeMap::new(),
+            onu_traffic_management_option: 2,
+            upload_mib_attributes: false,
+            allow_create_priority_queue: false,
+            validate_us_tm_pointer: false,
+            reject_us_tm_ptrs: Vec::new(),
             support_mib_upload: true,
             support_optical_test: true,
             optical: MockOpticalMetrics {
@@ -165,6 +299,13 @@ impl MockOnt {
             pptp_unis: vec![0x0101, 0x0102],
             veip_unis: Vec::new(),
             ani_g_instance: 0x8001,
+            priority_queues: BTreeMap::new(),
+            traffic_schedulers: BTreeMap::new(),
+            onu_traffic_management_option: 2,
+            upload_mib_attributes: false,
+            allow_create_priority_queue: false,
+            validate_us_tm_pointer: false,
+            reject_us_tm_ptrs: Vec::new(),
             support_mib_upload: true,
             support_optical_test: true,
             optical: MockOpticalMetrics {
@@ -200,6 +341,13 @@ impl MockOnt {
             pptp_unis: vec![0x0201, 0x0202],
             veip_unis: Vec::new(),
             ani_g_instance: 0x8001,
+            priority_queues: BTreeMap::new(),
+            traffic_schedulers: BTreeMap::new(),
+            onu_traffic_management_option: 2,
+            upload_mib_attributes: false,
+            allow_create_priority_queue: false,
+            validate_us_tm_pointer: false,
+            reject_us_tm_ptrs: Vec::new(),
             support_mib_upload: true,
             support_optical_test: true,
             optical: MockOpticalMetrics {
@@ -235,6 +383,13 @@ impl MockOnt {
             pptp_unis: vec![0x0101],
             veip_unis: vec![0x0001],
             ani_g_instance: 0x8001,
+            priority_queues: BTreeMap::new(),
+            traffic_schedulers: BTreeMap::new(),
+            onu_traffic_management_option: 2,
+            upload_mib_attributes: false,
+            allow_create_priority_queue: false,
+            validate_us_tm_pointer: false,
+            reject_us_tm_ptrs: Vec::new(),
             support_mib_upload: true,
             support_optical_test: true,
             optical: MockOpticalMetrics {
@@ -270,6 +425,13 @@ impl MockOnt {
             pptp_unis: vec![0x0101, 0x0102], // 仅 2 个真实口，验证 0x0103/0x0104 容错跳过
             veip_unis: Vec::new(),
             ani_g_instance: 0x8001,
+            priority_queues: BTreeMap::new(),
+            traffic_schedulers: BTreeMap::new(),
+            onu_traffic_management_option: 2,
+            upload_mib_attributes: false,
+            allow_create_priority_queue: false,
+            validate_us_tm_pointer: false,
+            reject_us_tm_ptrs: Vec::new(),
             support_mib_upload: false,
             support_optical_test: false,
             optical: MockOpticalMetrics::default(),
@@ -298,7 +460,63 @@ impl MockOnt {
         for &v in &self.veip_unis {
             entries.push((me_class::VEIP, v));
         }
+        for &pq in self.priority_queues.keys() {
+            entries.push((me_class::PRIORITY_QUEUE, pq));
+        }
+        for &ts in self.traffic_schedulers.keys() {
+            entries.push((me_class::TRAFFIC_SCHEDULER, ts));
+        }
         entries
+    }
+
+    fn mib_upload_next_payload(&self, class_id: u16, instance: u16) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&class_id.to_be_bytes());
+        out.extend_from_slice(&instance.to_be_bytes());
+        if !self.upload_mib_attributes {
+            // Legacy mock format: class, instance, placeholder attribute mask.
+            out.extend_from_slice(&0x8000u16.to_be_bytes());
+            return out;
+        }
+        match class_id {
+            me_class::ONU_G if instance == 0 => {
+                // Baseline OMCI has a 32-byte contents limit; advertise only
+                // the TM option attribute (bit 12 = attr 4) in this record.
+                out.extend_from_slice(&0x1000u16.to_be_bytes());
+                out.push(self.onu_traffic_management_option);
+            }
+            me_class::PRIORITY_QUEUE => {
+                if let Some(pq) = self.priority_queues.get(&instance) {
+                    // attrs 1,2,3,6,7,8,9,10,11,12 present (attrs 4/5 optional absent).
+                    out.extend_from_slice(&0xe7f0u16.to_be_bytes());
+                    out.push(pq.queue_configuration_option);
+                    out.extend_from_slice(&pq.maximum_queue_size.to_be_bytes());
+                    out.extend_from_slice(&pq.allocated_queue_size.to_be_bytes());
+                    out.extend_from_slice(&pq.related_port.to_be_bytes());
+                    out.extend_from_slice(&pq.traffic_scheduler_pointer.to_be_bytes());
+                    out.push(pq.weight);
+                    out.extend_from_slice(&0u16.to_be_bytes()); // attr 9 back pressure op
+                    out.extend_from_slice(&0u32.to_be_bytes()); // attr 10 back pressure time
+                    out.extend_from_slice(&0xffffu16.to_be_bytes()); // attr 11 occur threshold
+                    out.extend_from_slice(&0u16.to_be_bytes()); // attr 12 clear threshold
+                } else {
+                    out.extend_from_slice(&0x8000u16.to_be_bytes());
+                }
+            }
+            me_class::TRAFFIC_SCHEDULER => {
+                if let Some(ts) = self.traffic_schedulers.get(&instance) {
+                    out.extend_from_slice(&0xf000u16.to_be_bytes()); // attrs 1..4
+                    out.extend_from_slice(&ts.tcont_pointer.to_be_bytes());
+                    out.extend_from_slice(&ts.traffic_scheduler_pointer.to_be_bytes());
+                    out.push(ts.policy);
+                    out.push(ts.priority_weight);
+                } else {
+                    out.extend_from_slice(&0x8000u16.to_be_bytes());
+                }
+            }
+            _ => out.extend_from_slice(&0x8000u16.to_be_bytes()),
+        }
+        out
     }
 
     fn auth_target(req: &OmciMessage) -> Option<(LoidMe, u16)> {
@@ -374,11 +592,7 @@ impl MockOnt {
                 };
                 let entries = self.mib_upload_entries();
                 if let Some(&(cls, inst)) = entries.get(seq) {
-                    let mut c = Vec::with_capacity(6);
-                    c.extend_from_slice(&cls.to_be_bytes());
-                    c.extend_from_slice(&inst.to_be_bytes());
-                    c.extend_from_slice(&0x8000u16.to_be_bytes());
-                    c
+                    self.mib_upload_next_payload(cls, inst)
                 } else {
                     vec![0u8; 6]
                 }
@@ -462,13 +676,59 @@ impl MockOnt {
                 let gem_port_id = u16::from_be_bytes([req.contents[0], req.contents[1]]);
                 let tcont_ptr = u16::from_be_bytes([req.contents[2], req.contents[3]]);
                 let us_tm_ptr = u16::from_be_bytes([req.contents[5], req.contents[6]]);
+                self.state.gem_ctp_us_tm_attempts.push(us_tm_ptr);
                 if !self.tcont_instances.contains(&tcont_ptr) {
                     return OmciResult::ParameterError;
+                }
+                if self.reject_us_tm_ptrs.contains(&us_tm_ptr) {
+                    self.state.gem_ctp_rejected_us_tm.push(us_tm_ptr);
+                    return OmciResult::ParameterError;
+                }
+                if self.validate_us_tm_pointer && us_tm_ptr != 0 {
+                    let target_valid = if self.onu_traffic_management_option == 1 {
+                        self.tcont_instances.contains(&us_tm_ptr)
+                    } else {
+                        self.priority_queues.contains_key(&us_tm_ptr)
+                    };
+                    if !target_valid {
+                        self.state.gem_ctp_rejected_us_tm.push(us_tm_ptr);
+                        return OmciResult::UnknownInstance;
+                    }
                 }
                 self.state
                     .gem_ctps
                     .insert(req.me_instance, (gem_port_id, tcont_ptr));
                 self.state.gem_ctp_us_tm.insert(req.me_instance, us_tm_ptr);
+                OmciResult::Success
+            }
+            me_class::PRIORITY_QUEUE => {
+                if !self.allow_create_priority_queue {
+                    return OmciResult::NotSupported;
+                }
+                if req.contents.len() < 26 || (req.me_instance & 0x8000) == 0 {
+                    return OmciResult::ParameterError;
+                }
+                if self.priority_queues.contains_key(&req.me_instance) {
+                    return OmciResult::InstanceExists;
+                }
+                let queue = MockPriorityQueue {
+                    queue_configuration_option: req.contents[0],
+                    maximum_queue_size: u16::from_be_bytes([req.contents[1], req.contents[2]]),
+                    allocated_queue_size: u16::from_be_bytes([req.contents[3], req.contents[4]]),
+                    related_port: u32::from_be_bytes([
+                        req.contents[9],
+                        req.contents[10],
+                        req.contents[11],
+                        req.contents[12],
+                    ]),
+                    traffic_scheduler_pointer: u16::from_be_bytes([
+                        req.contents[13],
+                        req.contents[14],
+                    ]),
+                    weight: req.contents[15],
+                };
+                self.priority_queues.insert(req.me_instance, queue);
+                self.state.created_priority_queues.push(req.me_instance);
                 OmciResult::Success
             }
             me_class::GEM_INTERWORKING_TP => {
@@ -2095,6 +2355,12 @@ pub(crate) mod tests {
         let bus_guard = bus.lock().unwrap();
         let legacy = bus_guard.ont_by_serial(b"BDCM\x55\x66\x77\x88").unwrap();
         assert_eq!(legacy.state.unlocked_pptp_unis, vec![0x0101, 0x0102]);
+        assert_eq!(
+            legacy.state.gem_ctp_us_tm.values().next().copied(),
+            Some(0x8000),
+            "无 MIB Upload 老猫应走安全默认 attr4=0x8000"
+        );
+        assert!(legacy.state.created_priority_queues.is_empty());
     }
 
     #[test]
@@ -2450,5 +2716,103 @@ pub(crate) mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn provision_single(ont: MockOnt) -> Arc<Mutex<MockFiberBus>> {
+        let (mut engine, bus, _) = make_engine(PonFamily::Gpon, vec![ont], PolicyConfig::transparent());
+        engine.start(true).unwrap();
+        engine.trigger_discovery().unwrap();
+        engine.tick(1).unwrap();
+        engine.tick(2).unwrap();
+        assert_eq!(engine.online_onu_count(), 1, "test ONU must be provisioned");
+        assert!(matches!(
+            engine.onu(1).unwrap().state,
+            OnuState::OmciProvisioned
+        ));
+        bus
+    }
+
+    #[test]
+    fn t10_dynamic_me277_selection_parses_mib_and_onu_g_tm_option() {
+        let (mut engine, bus, _) = make_engine(
+            PonFamily::Gpon,
+            vec![
+                MockOnt::zte_zteg_dynamic_mib(),
+                MockOnt::huawei_hwtc_alt_pq(),
+                MockOnt::fiberhome_fhtt_dynamic_pq(),
+                MockOnt::nokia_alcl_rate_controlled(),
+            ],
+            PolicyConfig::transparent(),
+        );
+        engine.start(true).unwrap();
+        engine.trigger_discovery().unwrap();
+        engine.tick(1).unwrap();
+        engine.tick(2).unwrap();
+        assert_eq!(engine.online_onu_count(), 4, "all four MIB variants must provision");
+        let guard = bus.lock().unwrap();
+        let zte = guard.ont_by_serial(b"ZTEG\x2B\x3C\x4D\x5E").unwrap();
+        assert_eq!(
+            zte.state.gem_ctp_us_tm.values().next().copied(),
+            Some(0x8000),
+            "ZTEG full-MIB variant keeps queue0 0x8000"
+        );
+        let huawei = guard.ont_by_serial(b"HWTC\x1A\x2B\x3C\x4D").unwrap();
+        assert_eq!(
+            huawei.state.gem_ctp_us_tm.values().next().copied(),
+            Some(0x8042),
+            "Huawei-like non-zero upstream PQ must be discovered, not hardcoded"
+        );
+        assert!(!huawei.state.gem_ctp_us_tm.values().any(|&p| p == 0x8043));
+        let fhtt = guard.ont_by_serial(b"FHTT\x3C\x4D\x5E\x6F").unwrap();
+        assert_eq!(
+            fhtt.state.gem_ctp_us_tm.values().next().copied(),
+            Some(0x8123),
+            "Fiberhome PQ linked through TS278 to T-CONT 0x8001 must win"
+        );
+        let nokia = guard.ont_by_serial(b"ALCL\x4D\x5E\x6F\x70").unwrap();
+        assert_eq!(
+            nokia.state.gem_ctp_us_tm.values().next().copied(),
+            Some(0x8000),
+            "ONU-G traffic-management option 1 must use the bound T-CONT"
+        );
+        assert!(!nokia.state.gem_ctp_us_tm.values().any(|&p| p == 0x8020));
+        for ont in &guard.onts {
+            assert!(ont.state.gem_ctp_rejected_us_tm.is_empty());
+            assert!(ont.state.created_priority_queues.is_empty());
+        }
+    }
+
+    #[test]
+    fn t10_create_me277_when_no_usable_upstream_pq() {
+        let bus = provision_single(MockOnt::generic_pq_create_needed());
+        let guard = bus.lock().unwrap();
+        let ont = &guard.onts[0];
+        assert_eq!(
+            ont.state.gem_ctp_us_tm.values().next().copied(),
+            Some(0x8001),
+            "Create ME277 must allocate the first free upstream instance"
+        );
+        assert_eq!(ont.state.created_priority_queues, vec![0x8001]);
+        let created = &ont.priority_queues[&0x8001];
+        assert_eq!(created.related_port >> 16, 0x8000);
+        assert_eq!(created.traffic_scheduler_pointer, 0xff00);
+        assert!(ont.state.gem_ctp_rejected_us_tm.is_empty());
+    }
+
+    #[test]
+    fn t10_gem_ctp_attr4_rejection_retries_safe_fallback() {
+        let bus = provision_single(MockOnt::huawei_hwtc_attr4_reject_fallback());
+        let guard = bus.lock().unwrap();
+        let ont = &guard.onts[0];
+        assert_eq!(
+            ont.state.gem_ctp_us_tm.values().next().copied(),
+            Some(0x0000),
+            "after 0x8042 and 0x8000 are rejected, null fallback must complete provisioning"
+        );
+        assert_eq!(
+            ont.state.gem_ctp_us_tm_attempts,
+            vec![0x8042, 0x8000, 0x0000]
+        );
+        assert_eq!(ont.state.gem_ctp_rejected_us_tm, vec![0x8042, 0x8000]);
     }
 }

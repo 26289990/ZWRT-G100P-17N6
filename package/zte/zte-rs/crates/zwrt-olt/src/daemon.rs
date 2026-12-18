@@ -2092,8 +2092,10 @@ impl OltEngine {
             None => &[LoidMe::Ctc65530, LoidMe::Itu256][..],
             Some(ref me) => std::slice::from_ref(me),
         };
+        let auto_probe = self.auth.me.is_none();
         let mut unsupported = 0;
-        for &me in candidates {
+        let mut first_negative = None;
+        for (candidate_index, &me) in candidates.iter().enumerate() {
             let raw = match self.omci_master.get_loid(transport, family, onu_id, me) {
                 Ok(Some(raw)) => raw,
                 Ok(None) => {
@@ -2143,11 +2145,11 @@ impl OltEngine {
             } else {
                 1
             };
-            return match self
+            let outcome = match self
                 .omci_master
                 .set_loid_auth_status(transport, family, onu_id, me, status)
             {
-                Ok(()) => Ok(status),
+                Ok(()) => status,
                 Err(OltError::Protocol(_) | OltError::Timeout(_)) if status == 1 => {
                     // The peer may have applied the positive SET before its
                     // acknowledgement was lost. Revoke it on the same ME.
@@ -2155,13 +2157,26 @@ impl OltEngine {
                         .omci_master
                         .set_loid_auth_status(transport, family, onu_id, me, 2)
                     {
-                        Ok(()) | Err(OltError::Protocol(_) | OltError::Timeout(_)) => Ok(0),
-                        Err(e) => Err(e),
+                        Ok(()) | Err(OltError::Protocol(_) | OltError::Timeout(_)) => 0,
+                        Err(e) => return Err(e),
                     }
                 }
-                Err(OltError::Protocol(_) | OltError::Timeout(_)) => Ok(status),
-                Err(e) => Err(e),
+                Err(OltError::Protocol(_) | OltError::Timeout(_)) => status,
+                Err(e) => return Err(e),
             };
+            if outcome == 1 || !auto_probe || candidate_index + 1 == candidates.len() {
+                return Ok(outcome);
+            }
+            // Auto mode: a valid LM response with wrong credentials on the
+            // CTC ME must not hide a standard ITU ONU-G credential on
+            // Huawei/Fiberhome-style devices. Try the remaining standard ME,
+            // preserving the first negative status if none succeeds.
+            if first_negative.is_none() {
+                first_negative = Some(outcome);
+            }
+        }
+        if let Some(status) = first_negative {
+            return Ok(status);
         }
         // A timeout, malformed reply or a single forced ME is not evidence
         // that a generic ONU lacks both LOID implementations.
@@ -4349,7 +4364,7 @@ mod auth_tests {
             }
         }
         let both = preset(Itu).with_loid(Ctc, b"other", b"0000000000");
-        for (cfg, pass) in [("auto", false), ("ctc_65530", false), ("itu_256", true)] {
+        for (cfg, pass) in [("auto", true), ("ctc_65530", false), ("itu_256", true)] {
             let rig = discover(
                 PonFamily::Gpon,
                 &format!("auth_mode=loid\nauth_me={cfg}"),
@@ -4357,7 +4372,9 @@ mod auth_tests {
             );
             assert_data(&rig, 1, pass);
             let bus = rig.1.lock().unwrap();
-            assert_eq!(bus.onts[0].auth_requests.len(), 2); // no password read
+            // auto probes both MEs (GET+SET each); forced ME touches only one.
+            let expected_requests = if cfg == "auto" { 4 } else { 2 };
+            assert_eq!(bus.onts[0].auth_requests.len(), expected_requests); // no password read
             assert_eq!(
                 bus.onts[0].auth_status,
                 Some(if pass { (Itu, 1) } else { (Ctc, 2) })

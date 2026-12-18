@@ -643,8 +643,15 @@ int main(void) {
         learn_locked_fn = extract_func(netdev_c, 'static bool zx279133_fttr_learn_sa_locked(')
         learn_fn = extract_func(netdev_c, 'void zx279133_fttr_learn_sa(')
         lookup_locked_fn = extract_func(netdev_c, 'static u16 zx279133_fttr_lookup_mac_locked(')
-        lookup_fn = extract_func(netdev_c, 'static u16 zx279133_fttr_lookup_mac(')
-        gem_in_fn = extract_func(netdev_c, 'static bool zx279133_fttr_gem_in_list(')
+        # 751 adds forward declarations for these two helpers; match the
+        # definitions (including their parameter list/opening brace) so the
+        # harness does not slice in the forward declaration + lookup helper.
+        lookup_fn = extract_func(
+            netdev_c,
+            'static u16 zx279133_fttr_lookup_mac(struct zx279133_eth *eth, const u8 *mac)\n{')
+        gem_in_fn = extract_func(
+            netdev_c,
+            'static bool zx279133_fttr_gem_in_list(const struct zx279133_fttr_gems *gems,\n\t\t\t\t      u16 gem_id)\n{')
 
         harness = self.root / 'test_766.c'
         harness.write_text('''
