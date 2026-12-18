@@ -436,7 +436,7 @@ index b78f6a097..3dea78240 100644
 +static DEFINE_MUTEX(zx279133_wifi_retire_lock);
  static atomic_t zx279133_wifi_static_key_refs = ATOMIC_INIT(0);
  static bool wifi_wmm_qos = true;
- static bool wifi_d15_en = true;
+ static bool wifi_d15_en;
 @@ -408,6 +410,26 @@ zx279133_mtk_woe_vport_ndev_rcu(const struct zx279133_eth *eth, u8 vport)
  	    vport > ZX279133_WIFI_DYN_VPORT_MAX)
  		return NULL;

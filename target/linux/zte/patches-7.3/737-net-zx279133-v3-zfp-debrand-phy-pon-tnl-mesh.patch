@@ -5383,8 +5383,8 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  
  module_param_cb(wifi_d15_en, &zx279133_wifi_d15_en_ops, &wifi_d15_en, 0644);
  MODULE_PARM_DESC(wifi_d15_en,
--		 "Auto-bind WLAN netdevs for D-15 NPU fastpath when hardware WOE is disabled (default: Y)");
-+		 "Auto-bind WLAN netdevs for zfp-wifi NPU fastpath when hardware WOE is disabled (default: Y)");
+-		 "Auto-bind WLAN netdevs for D-15 NPU fastpath when hardware WOE is disabled (default: N)");
++		 "Auto-bind WLAN netdevs for zfp-wifi NPU fastpath when hardware WOE is disabled (default: N)");
  
  static int zx279133_wifi_wmm_qos_set(const char *val,
  				     const struct kernel_param *kp)
