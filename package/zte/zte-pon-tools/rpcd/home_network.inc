@@ -29,9 +29,189 @@ static bool rpc_netdev_is_up(const char *ifname)
 	return false;
 }
 
+/*
+ * Wi-Fi radio state discovery.
+ *
+ * MT7993 single-wiphy builds expose either one Wi-Fi 7 MLD netdev (e.g.
+ * zte-mld0, covering both bands) or per-band VAPs (phy0.0-ap0 / phy0.1-ap0).
+ * Never assume fixed interface names: walk /sys/class/net, identify wireless
+ * netdevs through sysfs (phy80211 / wireless / uevent DEVTYPE=wlan, with a
+ * name fallback) and combine operstate, carrier and IFF_UP flags.
+ */
+#define RPC_WIFI_BAND_24	0x01U
+#define RPC_WIFI_BAND_5		0x02U
+#define RPC_WIFI_BAND_BOTH	(RPC_WIFI_BAND_24 | RPC_WIFI_BAND_5)
+
+/* Match MLD/MLO device names such as zte-mld0, mld0 or phy0-mld0. */
+static bool rpc_wifi_name_is_mld(const char *ifname)
+{
+	static const char *const tags[] = { "mld", "mlo" };
+	size_t n;
+
+	if (!ifname || ifname[0] == '\0')
+		return false;
+	n = strlen(ifname);
+	for (size_t t = 0U; t < sizeof(tags) / sizeof(tags[0]); t++) {
+		size_t tl = strlen(tags[t]);
+
+		for (size_t i = 0U; i + tl < n; i++) {
+			if ((i == 0U || !isalnum((unsigned char)ifname[i - 1U])) &&
+			    strncmp(ifname + i, tags[t], tl) == 0 &&
+			    isdigit((unsigned char)ifname[i + tl]))
+				return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * Map a wireless netdev name to its band mask.
+ *   - MLD/MLO netdevs span both radios on this platform.
+ *   - Single-band MT7993 VAPs follow phy<N>.<band>-ap<M> / -sta<M>, where
+ *     band 0 is 2.4 GHz and band 1 is 5 GHz (matches zwrt-wifid naming).
+ * Returns 0 when the name carries no usable band hint.
+ */
+static unsigned int rpc_wifi_ifname_bands(const char *ifname)
+{
+	const char *p;
+	char *endp = NULL;
+	unsigned long idx;
+
+	if (!ifname || ifname[0] == '\0')
+		return 0U;
+	if (rpc_wifi_name_is_mld(ifname))
+		return RPC_WIFI_BAND_BOTH;
+	if (strncmp(ifname, "phy", 3) != 0 || !isdigit((unsigned char)ifname[3]))
+		return 0U;
+	p = ifname + 3;
+	while (isdigit((unsigned char)*p))
+		p++;
+	if (*p != '.')
+		return 0U;
+	p++;
+	if (!isdigit((unsigned char)*p))
+		return 0U;
+	idx = strtoul(p, &endp, 10);
+	if (!endp || *endp != '-')
+		return 0U;
+	if (idx == 0UL)
+		return RPC_WIFI_BAND_24;
+	if (idx == 1UL)
+		return RPC_WIFI_BAND_5;
+	return 0U;
+}
+
+static bool rpc_wifi_netdev_is_wireless(const char *net_root, const char *ifname)
+{
+	char path[192];
+	struct stat sb;
+	char uevent[256];
+
+	if (!net_root || !ifname || ifname[0] == '\0')
+		return false;
+	if (snprintf(path, sizeof(path), "%s/%.63s/phy80211", net_root, ifname) < (int)sizeof(path) &&
+	    stat(path, &sb) == 0)
+		return true;
+	if (snprintf(path, sizeof(path), "%s/%.63s/wireless", net_root, ifname) < (int)sizeof(path) &&
+	    stat(path, &sb) == 0)
+		return true;
+	if (rpc_wifi_name_is_mld(ifname) ||
+	    strncmp(ifname, "wlan", 4) == 0 ||
+	    strncmp(ifname, "wl", 2) == 0 ||
+	    strncmp(ifname, "phy", 3) == 0 ||
+	    strncmp(ifname, "rax", 3) == 0 ||
+	    strncmp(ifname, "ra", 2) == 0 ||
+	    strncmp(ifname, "ath", 3) == 0)
+		return true;
+	/* Any other driver-assigned name still carries DEVTYPE=wlan in uevent. */
+	if (snprintf(path, sizeof(path), "%s/%.63s/uevent", net_root, ifname) < (int)sizeof(path) &&
+	    rpc_read_file_raw(path, uevent, sizeof(uevent)) > 0) {
+		char *p = strstr(uevent, "DEVTYPE=wlan");
+
+		if (p) {
+			char c = p[12];
+
+			if (c == '\0' || c == '\n' || c == '\r')
+				return true;
+		}
+	}
+	return false;
+}
+
+static bool rpc_wifi_netdev_is_up(const char *net_root, const char *ifname)
+{
+	char path[192];
+	char buf[32];
+
+	if (snprintf(path, sizeof(path), "%s/%.63s/operstate", net_root, ifname) < (int)sizeof(path) &&
+	    rpc_read_line(path, buf, sizeof(buf))) {
+		if (strcmp(buf, "up") == 0)
+			return true;
+		if (strcmp(buf, "down") == 0 ||
+		    strcmp(buf, "lowerlayerdown") == 0 ||
+		    strcmp(buf, "notpresent") == 0)
+			return false;
+	}
+	if (snprintf(path, sizeof(path), "%s/%.63s/carrier", net_root, ifname) < (int)sizeof(path) &&
+	    rpc_read_i32(path, -1) == 1)
+		return true;
+	if (snprintf(path, sizeof(path), "%s/%.63s/flags", net_root, ifname) < (int)sizeof(path) &&
+	    rpc_read_line(path, buf, sizeof(buf))) {
+		unsigned long fl = strtoul(buf, NULL, 0);
+
+		/*
+		 * IFF_UP: interface administratively up. A Wi-Fi AP may be
+		 * started without carrier yet, so IFF_RUNNING is not required.
+		 */
+		return (fl & 0x1UL) != 0UL;
+	}
+	return false;
+}
+
+static unsigned int rpc_wifi_scan_up(const char *net_root)
+{
+	DIR *dir;
+	struct dirent *ent;
+	unsigned int bands = 0U;
+	bool unknown_band_up = false;
+
+	if (!net_root)
+		return 0U;
+	dir = opendir(net_root);
+	if (!dir)
+		return 0U;
+	while ((ent = readdir(dir)) != NULL) {
+		unsigned int dev_bands;
+
+		if (ent->d_name[0] == '\0' ||
+		    strcmp(ent->d_name, ".") == 0 ||
+		    strcmp(ent->d_name, "..") == 0)
+			continue;
+		if (!rpc_wifi_netdev_is_wireless(net_root, ent->d_name))
+			continue;
+		if (!rpc_wifi_netdev_is_up(net_root, ent->d_name))
+			continue;
+		dev_bands = rpc_wifi_ifname_bands(ent->d_name);
+		if (dev_bands != 0U)
+			bands |= dev_bands;
+		else
+			unknown_band_up = true;
+	}
+	closedir(dir);
+
+	/*
+	 * A single-band wireless interface whose name carries no band hint:
+	 * report Wi-Fi as up rather than claiming both radios are off. Only
+	 * used when no band-classified interface is up.
+	 */
+	if (unknown_band_up && bands == 0U)
+		bands = RPC_WIFI_BAND_BOTH;
+	return bands;
+}
+
 static void rpc_read_wifi(struct rpc_wifi_info *wifi)
 {
-	char state[24];
+	unsigned int bands;
 
 	memset(wifi, 0, sizeof(*wifi));
 
@@ -65,10 +245,9 @@ static void rpc_read_wifi(struct rpc_wifi_info *wifi)
 		}
 	}
 
-	if (rpc_read_line("/sys/class/net/phy0.1-ap0/operstate", state, sizeof(state)))
-		wifi->ap5_up = (strcmp(state, "up") == 0);
-	if (rpc_read_line("/sys/class/net/phy0.0-ap0/operstate", state, sizeof(state)))
-		wifi->ap24_up = (strcmp(state, "up") == 0);
+	bands = rpc_wifi_scan_up("/sys/class/net");
+	wifi->ap5_up = (bands & RPC_WIFI_BAND_5) != 0U;
+	wifi->ap24_up = (bands & RPC_WIFI_BAND_24) != 0U;
 }
 
 static bool rpc_read_autorate_rtt(double *out_rtt_ms)
