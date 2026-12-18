@@ -339,11 +339,20 @@ pub fn launch_flash(id: &str, ops: &dyn OtaOps) -> Result<String, String> {
         if !state.keep_config {
             cmd.arg("-n");
         }
-        let status = cmd.arg(FIRMWARE_READY_PATH).stdin(Stdio::null())
-            .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| e.to_string())?;
-        if !status.success() {
-            return Err("系统未能接管升级，请检查固件和配置备份".into());
-        }
+        // Spawning is the last point at which the handoff plan may be invalidated.
+        // Once the child runs, OpenWrt stage2 takes over: it kills remaining
+        // processes (including this worker) and the sysupgrade child can exit
+        // non-zero or signaled while the flash is still proceeding. Its exit
+        // status is not a failure signal, and handoff.json must remain in place
+        // for stage2's g100_bind_handoff. Post-reboot boot-confirm owns the
+        // outcome.
+        let mut child = cmd.arg(FIRMWARE_READY_PATH)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("系统未能接管升级，请检查固件和配置备份: {e}"))?;
+        let _ = child.wait();
         Ok(())
     })();
     if let Err(reason) = result {
