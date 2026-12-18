@@ -318,12 +318,12 @@ fn print_cli_help() {
          \x20 status                                                 输出当前 OLT 状态及光模块 JSON\n\
          \x20 diag                                                   输出 UX3326S 光模块实时诊断 JSON\n\
          \x20 laser-off                                              一次性安全关光并拉低 GPIO6 复位\n\
-         \x20 serve [--state-file 路径] [--auth-config 路径] [--policy transparent|surveillance] [--isolate on|off] [--enable-laser]\n\
+         \x20 serve [--state-file 路径] [--auth-config 路径] [--policy transparent|surveillance] [--isolate on|off] [--data-grant-bytes 0|256..19120] [--enable-laser]\n\
          \x20                                                        按需前台运行测距与监控服务（开光须由系统服务监管）\n\
          \x20 onus                                                   列出在线从光猫列表 JSON\n\
          \x20 discover [--state-file 路径]                           向运行中服务转发一次静默发现窗口（离线拒绝）\n\
          \x20 mode [制式]                                            查询或请求切换 PON 制式\n\
-         \x20 policy [transparent|surveillance] [--vlan N]           查询或设置监控隔离策略\n\
+         \x20 policy [transparent|surveillance] [--vlan N] [--rate-kbps N] [--data-grant-bytes N]  查询或设置策略/上行BWmap授权\n\
          \x20 alarms [--all]                                         查询光衰/断纤/掉电告警\n\
          \x20 isolate [on|off|status]                                控制或查询 fttr0 客户端隔离\n\
          \x20 reg-peek <hex_addr>                                    读取 ZX279201 SPI 寄存器（调试）\n\

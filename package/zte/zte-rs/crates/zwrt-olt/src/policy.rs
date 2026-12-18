@@ -89,6 +89,24 @@ impl BusinessMode {
 }
 
 /// 业务策略完整配置。
+pub const MIN_DATA_GRANT_BYTES: u32 = 256;
+/// GPON 非对称 125µs 上行 GTC 帧 19440B：首保护 128B + OMCI 授权 192B
+/// 后，单 ONU 剩余全部给业务 T-CONT 的最大授权为 19440-128-192 = 19120B。
+pub const MAX_GPON_DATA_GRANT_BYTES: u32 = 19_120;
+pub const DEFAULT_GPON_DATA_GRANT_BYTES: u32 = 1024;
+
+/// 校验可配置的业务上行 BWmap 授权字节数；0 表示恢复出厂默认。
+pub fn validate_data_grant_bytes(bytes: u32) -> Result<u32> {
+    if bytes == 0 || (MIN_DATA_GRANT_BYTES..=MAX_GPON_DATA_GRANT_BYTES).contains(&bytes) {
+        Ok(bytes)
+    } else {
+        Err(OltError::InvalidArg(format!(
+            "上行 BWmap 业务授权字节必须在 {}..={}（0=默认），收到 {}",
+            MIN_DATA_GRANT_BYTES, MAX_GPON_DATA_GRANT_BYTES, bytes
+        )))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyConfig {
     pub mode: BusinessMode,
@@ -100,6 +118,9 @@ pub struct PolicyConfig {
     pub surveillance_pbit: u8,
     /// 单台从光猫上行限速上限（kbps，`None` 表示不限速）。
     pub upstream_rate_limit_kbps: Option<u32>,
+    /// 每 125µs 帧单台在线从光猫的业务 T-CONT 基础授权字节（`None`/UCI 0=按制式默认）。
+    /// 多 ONU 时 daemon 会按帧预算继续安全裁剪并上报实际值，绝不重叠授权。
+    pub data_grant_bytes: Option<u32>,
     /// 广播风暴阈值（pps，`0` 表示不限制）。
     pub broadcast_storm_pps_limit: u32,
     /// 每台从光猫 MAC 学习上限（`0` 表示不限制）。
@@ -116,6 +137,7 @@ impl PolicyConfig {
             surveillance_base_vlan: None,
             surveillance_pbit: 0,
             upstream_rate_limit_kbps: None,
+            data_grant_bytes: None,
             broadcast_storm_pps_limit: 0,
             mac_learning_depth: 0,
             anti_loop_enabled: false,
@@ -129,6 +151,7 @@ impl PolicyConfig {
             surveillance_base_vlan: None,
             surveillance_pbit: 4,
             upstream_rate_limit_kbps: Some(50_000),
+            data_grant_bytes: None,
             broadcast_storm_pps_limit: 200,
             mac_learning_depth: 16,
             anti_loop_enabled: true,
@@ -164,6 +187,7 @@ pub struct OnuResourcePlan {
     pub traffic_gem_id: u16,
     pub isolated_vlan: Option<u16>,
     pub upstream_rate_limit_kbps: Option<u32>,
+    pub data_grant_bytes: Option<u32>,
     pub bridge_spec: BridgeProvisionSpec,
 }
 
@@ -669,14 +693,18 @@ impl MonitoringPolicy {
             traffic_gem_id,
             isolated_vlan,
             upstream_rate_limit_kbps: self.config.upstream_rate_limit_kbps,
+            data_grant_bytes: self.config.data_grant_bytes,
             bridge_spec,
         })
     }
 
-    /// 根据限速策略计算每 125us 帧允许分配的最大授权字节数（防单摄像头跑满上行拥塞）。
+    /// 根据可配置业务授权与限速策略计算每 125us 帧的基础授权字节数。
+    /// `data_grant_bytes` 是主要配置；`upstream_rate_limit_kbps` 若非空则再取较小值
+    /// （保留旧限速行为，并与显式授权取安全交集）。多 ONU 帧预算裁剪在 daemon 中执行。
     pub fn grant_size_bytes(&self, family: PonFamily, default_grant_bytes: u32) -> u32 {
+        let mut grant = self.config.data_grant_bytes.unwrap_or(default_grant_bytes);
         let Some(kbps) = self.config.upstream_rate_limit_kbps else {
-            return default_grant_bytes;
+            return grant;
         };
         // kbps * 1000 / 8 bits/byte / 8000 frames/sec = kbps / 64 bytes per 125us frame
         let limit_bytes = (kbps / 64).max(128);
@@ -687,7 +715,8 @@ impl MonitoringPolicy {
             PonFamily::Epon1G => 15_625,
             PonFamily::Epon10G => 156_250,
         };
-        default_grant_bytes.min(limit_bytes).min(max_frame_bytes / 2)
+        grant = grant.min(limit_bytes).min(max_frame_bytes / 2);
+        grant
     }
 
     /// 记录一次从光猫光模块采样并执行基线比对与告警判定，返回本次新触发的告警列表。

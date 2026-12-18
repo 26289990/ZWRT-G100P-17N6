@@ -290,6 +290,7 @@ pub struct ServeOptions {
     pub auth_config: Option<PathBuf>,
     pub policy_mode: BusinessMode,
     pub isolate_override: Option<bool>,
+    pub data_grant_bytes: Option<u32>,
     pub enable_laser: bool,
 }
 
@@ -300,6 +301,7 @@ impl Default for ServeOptions {
             auth_config: None,
             policy_mode: BusinessMode::TransparentBridge,
             isolate_override: None,
+            data_grant_bytes: None,
             enable_laser: false,
         }
     }
@@ -323,6 +325,7 @@ pub enum CliCommand {
         mode: Option<BusinessMode>,
         base_vlan: Option<u16>,
         rate_limit_kbps: Option<u32>,
+        data_grant_bytes: Option<u32>,
     },
     Alarms {
         include_history: bool,
@@ -398,9 +401,20 @@ pub fn parse_cli_command(args: &[&str]) -> Result<CliCommand> {
                         opts.enable_laser = true;
                         idx += 1;
                     }
+                    "--data-grant-bytes" => {
+                        let raw = args.get(idx + 1).ok_or_else(|| {
+                            OltError::InvalidArg("参数 --data-grant-bytes 缺少字节数".to_string())
+                        })?;
+                        let value = raw.parse::<u32>().map_err(|_| {
+                            OltError::InvalidArg(format!("无效上行授权字节数: {}", raw))
+                        })?;
+                        let value = crate::policy::validate_data_grant_bytes(value)?;
+                        opts.data_grant_bytes = (value != 0).then_some(value);
+                        idx += 2;
+                    }
                     _ => {
                         return Err(OltError::InvalidArg(
-                            "serve 可选参数：--state-file, --auth-config, --policy, --isolate, --enable-laser".into(),
+                            "serve 可选参数：--state-file, --auth-config, --policy, --isolate, --data-grant-bytes, --enable-laser".into(),
                         ));
                     }
                 }
@@ -443,6 +457,7 @@ pub fn parse_cli_command(args: &[&str]) -> Result<CliCommand> {
             let mut mode = None;
             let mut base_vlan = None;
             let mut rate_limit_kbps = None;
+            let mut data_grant_bytes = None;
             let mut idx = 1usize;
             while idx < args.len() {
                 match args[idx] {
@@ -466,6 +481,16 @@ pub fn parse_cli_command(args: &[&str]) -> Result<CliCommand> {
                         rate_limit_kbps = Some(v);
                         idx += 2;
                     }
+                    "--data-grant-bytes" => {
+                        let raw = args.get(idx + 1).ok_or_else(|| {
+                            OltError::InvalidArg("参数 --data-grant-bytes 缺少字节数".to_string())
+                        })?;
+                        let v = raw.parse::<u32>().map_err(|_| {
+                            OltError::InvalidArg(format!("无效上行授权字节数: {}", raw))
+                        })?;
+                        data_grant_bytes = Some(crate::policy::validate_data_grant_bytes(v)?);
+                        idx += 2;
+                    }
                     "status" => {
                         idx += 1;
                     }
@@ -479,6 +504,7 @@ pub fn parse_cli_command(args: &[&str]) -> Result<CliCommand> {
                 mode,
                 base_vlan,
                 rate_limit_kbps,
+                data_grant_bytes,
             })
         }
         "alarms" | "alarm" => {
@@ -514,6 +540,17 @@ pub fn parse_cli_command(args: &[&str]) -> Result<CliCommand> {
 }
 
 /// 统一多制式 OLT 编排引擎。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BwmapGrantPlan {
+    requested: u32,
+    effective: u32,
+    max_per_data: Option<u32>,
+    data_onus: usize,
+    total_slots: usize,
+    frame_bytes: u32,
+    clamped: bool,
+}
+
 pub struct OltEngine {
     pon_port: u8,
     hal: Box<dyn PonMacHal>,
@@ -1164,6 +1201,9 @@ impl OltEngine {
         if let Some(iso) = opts.isolate_override {
             cfg.client_isolate = iso;
         }
+        if let Some(bytes) = opts.data_grant_bytes {
+            cfg.data_grant_bytes = Some(bytes);
+        }
         // Auth changes use a supervised restart, never replace credentials
         // underneath an active data plane.
         let startup = self
@@ -1499,8 +1539,13 @@ impl OltEngine {
                 mode,
                 base_vlan,
                 rate_limit_kbps,
+                data_grant_bytes,
             } => {
-                if mode.is_some() || base_vlan.is_some() || rate_limit_kbps.is_some() {
+                if mode.is_some()
+                    || base_vlan.is_some()
+                    || rate_limit_kbps.is_some()
+                    || data_grant_bytes.is_some()
+                {
                     let mut cfg = match mode {
                         Some(m) => PolicyConfig::from_mode(m),
                         None => self.policy.config().clone(),
@@ -1516,6 +1561,9 @@ impl OltEngine {
                     }
                     if let Some(r) = rate_limit_kbps {
                         cfg.upstream_rate_limit_kbps = if r == 0 { None } else { Some(r) };
+                    }
+                    if let Some(bytes) = data_grant_bytes {
+                        cfg.data_grant_bytes = (bytes != 0).then_some(bytes);
                     }
                     self.apply_policy_config(cfg)?;
                 }
@@ -1598,6 +1646,7 @@ impl OltEngine {
                 .count() as u64,
         );
         j.kv_u64("当前活跃告警数", self.policy.active_alarms().len() as u64);
+        j.kv_raw_json("上行BWmap", &self.bwmap_status_json());
         j.kv_raw_json("光模块", diag);
         j.end_obj();
         j.finish()
@@ -1707,6 +1756,10 @@ impl OltEngine {
         if let Some(rate) = cfg.upstream_rate_limit_kbps {
             j.kv_u64("单终端上行限速kbps", u64::from(rate));
         }
+        j.kv_u64(
+            "配置上行BWmap授权字节",
+            u64::from(cfg.data_grant_bytes.unwrap_or(0)),
+        );
         j.kv_u64("广播风暴阈值pps", u64::from(cfg.broadcast_storm_pps_limit));
         j.kv_u64("单终端MAC学习上限", u64::from(cfg.mac_learning_depth));
         j.kv_bool("防环保护", cfg.anti_loop_enabled);
@@ -2758,6 +2811,105 @@ impl OltEngine {
         Ok(())
     }
 
+    /// 计算当前在线 ONU 数下的安全 BWmap 业务授权计划。
+    ///
+    /// 每个 active 时隙先扣除 192B OMCI/PLOAM 授权，时隙之间保留 64B guard；
+    /// 帧首预留 128B。单 GPON ONU 时业务授权上限 19440-128-192=19120B；
+    /// 多 ONU 时所有业务 T-CONT 等分剩余帧预算（向上取整向下取整字节），
+    /// 实际授权不会超过该值，避免相邻授权重叠/越界。
+    fn bwmap_grant_plan(&self) -> BwmapGrantPlan {
+        let family = self.family();
+        let default_data_grant: u32 = match family {
+            PonFamily::Gpon => 1024,
+            PonFamily::GponSym | PonFamily::XgPon => 2048,
+            PonFamily::XgsPon => 4096,
+            PonFamily::Epon1G => 1024,
+            PonFamily::Epon10G => 4096,
+        };
+        let requested = self.policy.grant_size_bytes(family, default_data_grant);
+        let frame_bytes = family.upstream_frame_bytes();
+        let mut total_slots = 0usize;
+        let mut data_onus = 0usize;
+        for onu in self.onus.values() {
+            if onu.state == OnuState::AuthPending {
+                total_slots += 1;
+            } else if onu.carries_data() {
+                total_slots += 1;
+                data_onus += 1;
+            }
+        }
+        if frame_bytes == 0 || total_slots == 0 {
+            return BwmapGrantPlan {
+                requested,
+                effective: requested,
+                max_per_data: None,
+                data_onus,
+                total_slots,
+                frame_bytes,
+                clamped: false,
+            };
+        }
+        let fixed = 128u32
+            .saturating_add(192u32.saturating_mul(total_slots as u32))
+            .saturating_add(64u32.saturating_mul(total_slots.saturating_sub(1) as u32));
+        let max_per_data = if data_onus > 0 {
+            Some(if frame_bytes > fixed {
+                (frame_bytes - fixed) / data_onus as u32
+            } else {
+                0
+            })
+        } else {
+            None
+        };
+        let effective = if data_onus == 0 {
+            requested
+        } else {
+            requested.min(max_per_data.unwrap_or(0))
+        };
+        BwmapGrantPlan {
+            requested,
+            effective,
+            max_per_data,
+            data_onus,
+            total_slots,
+            frame_bytes,
+            clamped: data_onus > 0 && effective < requested,
+        }
+    }
+
+    fn bwmap_status_json(&self) -> String {
+        let plan = self.bwmap_grant_plan();
+        let cfg_bytes = self.policy.config().data_grant_bytes.unwrap_or(0);
+        let default_bytes: u32 = match self.family() {
+            PonFamily::Gpon => 1024,
+            PonFamily::GponSym | PonFamily::XgPon => 2048,
+            PonFamily::XgsPon => 4096,
+            PonFamily::Epon1G => 1024,
+            PonFamily::Epon10G => 4096,
+        };
+        let mut j = JsonWriter::new();
+        j.begin_obj();
+        j.kv_u64("配置字节", u64::from(cfg_bytes));
+        j.kv_u64("默认字节", u64::from(default_bytes));
+        j.kv_u64("请求字节", u64::from(plan.requested));
+        j.kv_u64("有效字节", u64::from(plan.effective));
+        j.kv_u64("单帧字节", u64::from(plan.frame_bytes));
+        j.kv_u64("数据ONU数", plan.data_onus as u64);
+        j.kv_u64("占用时隙数", plan.total_slots as u64);
+        j.kv_bool("已裁剪", plan.clamped);
+        if plan.frame_bytes > 0 {
+            // bytes per 125us frame * 8 bits * 8000 frames/s / 1000 = kbps
+            let kbps = u64::from(plan.effective).saturating_mul(64);
+            j.kv_u64("业务上行上限kbps", kbps);
+            j.kv_f64("业务上行上限Mbps", kbps as f64 / 1000.0);
+        }
+        if let Some(max) = plan.max_per_data {
+            j.kv_u64("多ONU单台上限字节", u64::from(max));
+        }
+        j.end_obj();
+        j.finish()
+    }
+
     /// 按所有在线从光猫重算并下发 BWmap/GATE 授权表，同时同步活跃 GEM 至内核 `fttr_gem_list`。
     fn refresh_bwmap_and_gems(&self) -> Result<()> {
         let family = self.family();
@@ -2766,14 +2918,17 @@ impl OltEngine {
         let mut cursor: u32 = 128; // 留出帧头保护间隔
         let guard_gap: u32 = 64;
 
-        let default_data_grant: u32 = match family {
-            PonFamily::Gpon => 1024,
-            PonFamily::GponSym | PonFamily::XgPon => 2048,
-            PonFamily::XgsPon => 4096,
-            PonFamily::Epon1G => 1024,
-            PonFamily::Epon10G => 4096,
-        };
-        let data_grant = self.policy.grant_size_bytes(family, default_data_grant);
+        let plan = self.bwmap_grant_plan();
+        if plan.data_onus > 0 && plan.frame_bytes > 0 && plan.effective == 0 {
+            return Err(OltError::InvalidArg(format!(
+                "上行BWmap授权预算不足: {}个ONU占{}时隙，单帧{}B无法为{}个数据ONU分配业务grant",
+                self.onus.len(),
+                plan.total_slots,
+                plan.frame_bytes,
+                plan.data_onus
+            )));
+        }
+        let data_grant = plan.effective;
 
         for onu in self.onus.values() {
             if onu.state == OnuState::AuthPending {
@@ -3410,6 +3565,7 @@ mod tests {
                 auth_config: Some(PathBuf::from("/tmp/test-auth.conf")),
                 policy_mode: BusinessMode::SurveillanceIsolated,
                 isolate_override: Some(true),
+                data_grant_bytes: None,
                 enable_laser: true,
             })
         );
@@ -3608,6 +3764,7 @@ mod tests {
             state_file: state_path.clone(),
             policy_mode: BusinessMode::SurveillanceIsolated,
             isolate_override: Some(true),
+            data_grant_bytes: None,
             enable_laser: true,
         };
         let stop_flag = AtomicBool::new(false);
@@ -3785,6 +3942,7 @@ mod tests {
                 state_file: state.clone(),
                 policy_mode: BusinessMode::TransparentBridge,
                 isolate_override: None,
+                data_grant_bytes: None,
                 enable_laser,
             };
             let err = engine.run_serve_loop(&opts, &AtomicBool::new(false), Some(1)).unwrap_err();
@@ -4122,6 +4280,7 @@ mod tests {
             state_file: state_path.clone(),
             policy_mode: BusinessMode::TransparentBridge,
             isolate_override: None,
+            data_grant_bytes: None,
             enable_laser: true,
         };
         let stop_flag = AtomicBool::new(false);
@@ -4704,5 +4863,196 @@ mod auth_tests {
             Some(&0x8000),
             "GEM CTP must reference the ONU default upstream priority-queue ME"
         );
+    }
+
+    #[test]
+    fn data_grant_cli_and_policy_validation_boundaries() {
+        use crate::policy::{
+            validate_data_grant_bytes, MAX_GPON_DATA_GRANT_BYTES, MIN_DATA_GRANT_BYTES,
+        };
+        assert_eq!(MIN_DATA_GRANT_BYTES, 256);
+        assert_eq!(MAX_GPON_DATA_GRANT_BYTES, 19_120);
+        for value in [0, 256, 1024, 2048, 4096, 8192, 16_384, 19_120] {
+            assert!(validate_data_grant_bytes(value).is_ok(), "value={value}");
+        }
+        for value in [1, 255, 19_121, 65_535] {
+            assert!(validate_data_grant_bytes(value).is_err(), "value={value}");
+        }
+        assert_eq!(
+            parse_cli_command(&["policy", "--data-grant-bytes", "4096"]).unwrap(),
+            CliCommand::Policy {
+                mode: None,
+                base_vlan: None,
+                rate_limit_kbps: None,
+                data_grant_bytes: Some(4096),
+            }
+        );
+        assert_eq!(
+            parse_cli_command(&["policy", "--data-grant-bytes", "0"]).unwrap(),
+            CliCommand::Policy {
+                mode: None,
+                base_vlan: None,
+                rate_limit_kbps: None,
+                data_grant_bytes: Some(0),
+            }
+        );
+        assert!(parse_cli_command(&["policy", "--data-grant-bytes", "255"]).is_err());
+        assert!(parse_cli_command(&["policy", "--data-grant-bytes", "19121"]).is_err());
+        match parse_cli_command(&["serve", "--data-grant-bytes", "2048"]).unwrap() {
+            CliCommand::Serve(opts) => assert_eq!(opts.data_grant_bytes, Some(2048)),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert!(parse_cli_command(&["serve", "--data-grant-bytes", "19121"]).is_err());
+        let mut cfg = PolicyConfig::transparent();
+        cfg.data_grant_bytes = Some(4096);
+        let policy = MonitoringPolicy::new(
+            cfg.clone(),
+            Box::new(crate::policy::MemoryFttrSysfs::new()),
+        );
+        assert_eq!(policy.grant_size_bytes(PonFamily::Gpon, 1024), 4096);
+        cfg.upstream_rate_limit_kbps = Some(100_000);
+        // Legacy limit takes the lower safe intersection: 100000/64 = 1562B.
+        let policy = MonitoringPolicy::new(
+            cfg,
+            Box::new(crate::policy::MemoryFttrSysfs::new()),
+        );
+        assert_eq!(policy.grant_size_bytes(PonFamily::Gpon, 1024), 1562);
+    }
+
+    #[test]
+    fn gpon_data_grant_configurable_ladder_single_onu() {
+        for requested in [1024u32, 2048, 4096, 8192, 16_384, 19_120] {
+            let mut cfg = PolicyConfig::transparent();
+            cfg.data_grant_bytes = Some(requested);
+            let (mut engine, bus, _) = make_engine(
+                PonFamily::Gpon,
+                vec![MockOnt::zte_zteg()],
+                cfg,
+            );
+            engine.start(true).unwrap();
+            engine.trigger_discovery().unwrap();
+            engine.tick(1).unwrap();
+            {
+                let bus = bus.lock().unwrap();
+                let omci = bus
+                    .last_bwmap
+                    .iter()
+                    .find(|g| g.alloc_or_llid == 1)
+                    .expect("ONU1 OMCI grant");
+                let data = bus
+                    .last_bwmap
+                    .iter()
+                    .find(|g| g.alloc_or_llid == 256)
+                    .expect("ONU1 traffic grant");
+                assert_eq!(omci.grant_size, 192);
+                assert_eq!(omci.start_time, 128);
+                assert_eq!(data.start_time, omci.start_time + omci.grant_size);
+                assert_eq!(data.grant_size, requested, "requested={requested}");
+                assert_eq!(
+                    data.start_time + data.grant_size - 1,
+                    320 + requested - 1
+                );
+                assert_ne!(data.flags & grant_flags::END_OF_MAP, 0);
+                assert_ne!(data.flags & grant_flags::END_OF_FRAME, 0);
+                if requested == 19_120 {
+                    assert_eq!(data.start_time + data.grant_size - 1, 19_439);
+                }
+            }
+            let status = engine.status_json();
+            assert!(status.contains("\"上行BWmap\":{"), "{status}");
+            assert!(status.contains(&format!("\"有效字节\":{requested}")), "{status}");
+            assert!(status.contains("\"已裁剪\":false"), "{status}");
+        }
+    }
+
+    #[test]
+    fn gpon_two_online_onus_bwmap_no_hole_and_dynamic_grant_clamp() {
+        let (mut engine, bus, _) = make_engine(
+            PonFamily::Gpon,
+            vec![MockOnt::huawei_hwtc(), MockOnt::zte_zteg()],
+            PolicyConfig::transparent(),
+        );
+        engine.start(true).unwrap();
+        engine.trigger_discovery().unwrap();
+        engine.tick(1).unwrap();
+        engine.tick(2).unwrap();
+        engine.tick(10).unwrap();
+        engine.tick(11).unwrap();
+        assert_eq!(engine.online_onu_count(), 2, "two ONUs must be online");
+
+        // Default 1024B each: every ONU's OMCI→data allocation is contiguous
+        // (no legacy 16-byte hole), guard gap is exactly 64B, and all fit the frame.
+        let plans: Vec<(u16, u16)> = engine
+            .onus()
+            .values()
+            .map(|onu| (onu.onu_id, onu.plan.alloc_id))
+            .collect();
+        {
+            let bus = bus.lock().unwrap();
+            let grants = &bus.last_bwmap;
+            assert_eq!(grants.len(), 4);
+            for (idx, &(onu_id, alloc_id)) in plans.iter().enumerate() {
+                let omci_idx = grants
+                    .iter()
+                    .position(|g| g.alloc_or_llid == onu_id)
+                    .expect("OMCI grant present");
+                let data_idx = grants
+                    .iter()
+                    .position(|g| g.alloc_or_llid == alloc_id)
+                    .expect("data grant present");
+                assert_eq!(data_idx, omci_idx + 1);
+                let omci = &grants[omci_idx];
+                let data = &grants[data_idx];
+                assert_eq!(omci.grant_size, 192);
+                assert_eq!(
+                    data.start_time,
+                    omci.start_time + omci.grant_size,
+                    "ONU {onu_id} OMCI→data must be byte-contiguous (no 16B hole)"
+                );
+                assert_eq!(data.grant_size, 1024);
+                assert_ne!(omci.flags & grant_flags::FIRST_OF_BURST, 0);
+                assert_eq!(omci.flags & grant_flags::LAST_OF_BURST, 0);
+                assert_eq!(data.flags & grant_flags::FIRST_OF_BURST, 0);
+                assert_ne!(data.flags & grant_flags::LAST_OF_BURST, 0);
+                if idx + 1 < plans.len() {
+                    let next_omci = &grants[data_idx + 1];
+                    assert_eq!(next_omci.start_time, data.start_time + data.grant_size + 64);
+                }
+            }
+            let last = grants.last().unwrap();
+            assert_ne!(last.flags & grant_flags::END_OF_MAP, 0);
+            assert_ne!(last.flags & grant_flags::END_OF_FRAME, 0);
+        }
+
+        // Request the single-ONU maximum with two active ONUs: each gets the
+        // dynamic frame budget floor((19440 - 128 - 2*192 - 64)/2) = 9432B;
+        // the second data grant ends exactly at byte 19439 (no overlap/overflow).
+        let mut cfg = PolicyConfig::transparent();
+        cfg.data_grant_bytes = Some(19_120);
+        engine.apply_policy_config(cfg).unwrap();
+        let plan = engine.bwmap_grant_plan();
+        assert_eq!(plan.requested, 19_120);
+        assert_eq!(plan.max_per_data, Some(9432));
+        assert_eq!(plan.effective, 9432);
+        assert!(plan.clamped && plan.data_onus == 2);
+        {
+            let bus = bus.lock().unwrap();
+            let grants = &bus.last_bwmap;
+            let data_grants: Vec<_> = grants.iter().filter(|g| g.grant_size == 9432).collect();
+            assert_eq!(data_grants.len(), 2);
+            assert_eq!(data_grants[0].start_time, 320);
+            assert_eq!(data_grants[1].start_time, 320 + 9432 + 64 + 192);
+            let last = grants.last().unwrap();
+            assert_eq!(last.alloc_or_llid, plans[1].1);
+            assert_eq!(last.grant_size, 9432);
+            assert_eq!(last.start_time + last.grant_size - 1, 19_439);
+            assert_ne!(last.flags & grant_flags::END_OF_MAP, 0);
+            assert_ne!(last.flags & grant_flags::END_OF_FRAME, 0);
+        }
+        let status = engine.status_json();
+        assert!(status.contains("\"请求字节\":19120"), "{status}");
+        assert!(status.contains("\"有效字节\":9432"), "{status}");
+        assert!(status.contains("\"已裁剪\":true"), "{status}");
+        assert!(status.contains("\"数据ONU数\":2"), "{status}");
     }
 }

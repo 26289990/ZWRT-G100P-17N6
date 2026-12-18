@@ -48,6 +48,22 @@ sanitize_olt_policy() {
 	esac
 }
 
+# 业务上行 BWmap grant（字节/125us）：0=按制式默认；256..=19120 可调。
+# 非法值安全回退 0，daemon 内仍会按在线 ONU 数与帧预算二次安全裁剪。
+sanitize_olt_data_grant_bytes() {
+	case "$1" in
+	''|*[!0-9]*) printf '0' ;;
+	*)
+		[ "${#1}" -le 5 ] || { printf '0'; return; }
+		if [ "$1" -eq 0 ] || { [ "$1" -ge 256 ] && [ "$1" -le 19120 ]; }; then
+			printf '%s' "$1"
+		else
+			printf '0'
+		fi
+		;;
+	esac
+}
+
 olt_log_err() {
 	if command -v logger >/dev/null 2>&1; then
 		logger -t zwrt-olt -p daemon.err "$1" 2>/dev/null || true
@@ -309,10 +325,12 @@ start_service() {
 
 	raw_mode="$("$UCI_BIN" -q get zwrt-olt.main.mode || echo gpon)"
 	raw_policy="$("$UCI_BIN" -q get zwrt-olt.main.policy_mode || echo transparent)"
+	raw_data_grant="$("$UCI_BIN" -q get zwrt-olt.main.data_grant_bytes 2>/dev/null || echo 0)"
 	bridge="$("$UCI_BIN" -q get zwrt-olt.main.bridge 2>/dev/null || true)"
 	[ -n "$bridge" ] || bridge="$ZWRT_OLT_BRIDGE"
 	mode="$(sanitize_olt_mode "$raw_mode")"
 	policy="$(sanitize_olt_policy "$raw_policy")"
+	data_grant="$(sanitize_olt_data_grant_bytes "$raw_data_grant")"
 
 	isolate_flag="off"
 	[ "$policy" = "surveillance" ] && isolate_flag="on"
@@ -321,6 +339,7 @@ start_service() {
 	auth_tmp="$(stage_olt_auth_config "$mode")" || auth_tmp=""
 	set -- "$spi_dir" "$bridge" --mode "$mode" serve --state-file "$ZWRT_OLT_STATE_FILE" \
 		--auth-config "$ZWRT_OLT_AUTH_FILE" --policy "$policy" --isolate "$isolate_flag" --enable-laser
+	[ "$data_grant" = 0 ] || set -- "$@" --data-grant-bytes "$data_grant"
 
 	# A repeated procd set does not restart an unchanged instance. Compare
 	# the supervisor's actual argv (including the bridge) under the lifecycle lock.

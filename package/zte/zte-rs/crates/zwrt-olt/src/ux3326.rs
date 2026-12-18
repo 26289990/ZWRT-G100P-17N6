@@ -2869,9 +2869,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a local read-only ZWRT_OLT_FACTORY_MTD image"]
+    // This is the only ignored test in zwrt-olt: it needs a local 2 MiB
+    // read-only factory MTD dump selected by ZWRT_OLT_FACTORY_MTD. All
+    // protocol/codec/calibration behavior is covered by non-ignored tests;
+    // run with: ZWRT_OLT_FACTORY_MTD=/path/factory-mtd.bin cargo test -p zwrt-olt -- --ignored
+    #[ignore = "requires ZWRT_OLT_FACTORY_MTD=/path/to/2-MiB read-only factory MTD dump (real-image extraction test, not skipped protocol coverage)"]
     fn real_factory_mtd_extracts_and_verifies_500_bytes() {
-        let path = std::env::var_os("ZWRT_OLT_FACTORY_MTD").unwrap();
+        let path = std::env::var_os("ZWRT_OLT_FACTORY_MTD")
+            .expect("set ZWRT_OLT_FACTORY_MTD to a 2 MiB read-only factory MTD dump");
         let image = fs::read(path).unwrap();
         assert_eq!(image.len(), 2 * 1024 * 1024);
         let factory = Ux3326Calibration::load_from_mtd_bytes(&image, "mtd3").unwrap();
