@@ -5,7 +5,7 @@
 //! and shared PUB/URSM routing (`rsm_des_0/1`). Zero vendor OUI or serial-number whitelist locks.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::bus::Zx279201Bus;
 use crate::fabric;
@@ -39,6 +39,10 @@ const SYM_EXT_BURST_T3_OPER: u8 = 78;
 const SYM_DISCOVERY_ONU_ID: u8 = 0xfe;
 const SYM_SN_ALLOC_ID: u16 = 0xff;
 const DBA_FRAME_BYTES: u32 = 19_440;
+/// TDBA `dba_cycmap*` is a 12-bit cycle counter decremented once per 125 us GPON frame.
+/// 0x0FFF keeps a committed BWmap granting for the maximum ~512 ms; software must re-arm it
+/// (BwmapKeeper) before the counter reaches zero.
+const BWMAP_MAX_CYCLES: u32 = 0x0FFF;
 
 /// Sub_Caculate_Sn_Acquisition_Eqd uses TRDIS.BDIS in addition to TRDIS.FDIS.
 pub const DEFAULT_TARGET_SSTART_BYTES: u32 = reg::GURX_TRDIS_DEFAULT >> 16;
@@ -278,11 +282,54 @@ pub fn msg_deactivate_onu_id(onu_id: u8) -> ControlMsg {
     }
 }
 
+/// Remembers the most recently committed GPON BWmap so it can be re-armed before it expires.
+///
+/// The TDBA `dba_cycmap*` register is a 12-bit down-counter clocked once per 125 us frame.
+/// One commit is valid for at most 4095 frames (~512 ms), after which hardware stops issuing
+/// upstream grants until software commits the table again. Keeping the last grant table lets
+/// the OMCI transport and the serve loop refresh it without rebuilding the grants each time.
+#[derive(Clone, Default)]
+pub struct BwmapKeeper {
+    last: Arc<Mutex<Option<(Arc<dyn Zx279201Bus>, PonFamily, Vec<GponBwmapEntry>, u32)>>>,
+}
+
+impl BwmapKeeper {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn record(
+        &self,
+        bus: &Arc<dyn Zx279201Bus>,
+        family: PonFamily,
+        entries: &[GponBwmapEntry],
+        cycles: u32,
+    ) {
+        if let Ok(mut guard) = self.last.lock() {
+            *guard = Some((bus.clone(), family, entries.to_vec(), cycles));
+        }
+    }
+
+    /// Re-commits the most recent BWmap (no-op before the first commit).
+    pub fn rearm(&self) -> Result<()> {
+        let saved = match self.last.lock() {
+            Ok(guard) => guard.clone(),
+            Err(_) => return Ok(()),
+        };
+        let Some((bus, family, entries, cycles)) = saved else {
+            return Ok(());
+        };
+        let hal = GponMacHal::new(bus, family)?;
+        hal.commit_raw_bwmap(0, &entries, cycles)
+    }
+}
+
 /// ZX279201 GPON / Symmetric GPON MAC HAL (`GURX` + `GDTX` + `TDBA` + `URSM`).
 pub struct GponMacHal {
     bus: Arc<dyn Zx279201Bus>,
     family: PonFamily,
     target_sstart_bytes: u32,
+    bwmap_keeper: Option<BwmapKeeper>,
 }
 
 impl GponMacHal {
@@ -297,11 +344,18 @@ impl GponMacHal {
             bus,
             family,
             target_sstart_bytes: DEFAULT_TARGET_SSTART_BYTES,
+            bwmap_keeper: None,
         })
     }
 
     pub fn bus(&self) -> &Arc<dyn Zx279201Bus> {
         &self.bus
+    }
+
+    /// Shares the last committed BWmap with the serve loop / OMCI transport for re-arming.
+    pub fn with_bwmap_keeper(mut self, keeper: BwmapKeeper) -> Self {
+        self.bwmap_keeper = Some(keeper);
+        self
     }
 
     /// Performs full cold-boot scrub of all GPON indirect hardware RAMs (`Drv_Init_MacRam`):
@@ -576,6 +630,9 @@ impl GponMacHal {
 
         // 6. Release BWmap write bus back to hardware DTX (`0x030aca = 0`)
         self.bus.write32(cpu_ctrl, 0)?;
+        if let Some(keeper) = &self.bwmap_keeper {
+            keeper.record(&self.bus, self.family, entries, cycles);
+        }
         Ok(())
     }
 
@@ -1010,7 +1067,7 @@ impl PonMacHal for GponMacHal {
             .enumerate()
             .map(|(idx, grant)| self.grant_to_bwmap(grant, idx == last_idx))
             .collect();
-        self.commit_raw_bwmap(pon, &entries, 1)
+        self.commit_raw_bwmap(pon, &entries, BWMAP_MAX_CYCLES)
     }
 
     fn bind_alloc(&self, pon: u8, alloc_id: u16, onu_id: u16, enable: bool) -> Result<()> {

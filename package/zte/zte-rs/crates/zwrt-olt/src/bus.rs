@@ -33,7 +33,7 @@ pub const DEFAULT_FTTR_GEM_LIST_PATH: &str = "/sys/class/net/fttr0/fttr_gem_list
 pub const DEFAULT_MINIOLT_IFACE: &str = "mini-olt";
 pub const MAX_FTTR_GEMS: usize = 100;
 /// Default bounded receive timeout for `mini-olt` raw OMCI sockets (never blocks indefinitely).
-pub const DEFAULT_OMCI_RECV_TIMEOUT_MS: u64 = 1_500;
+pub const DEFAULT_OMCI_RECV_TIMEOUT_MS: u64 = 6_000;
 
 /// Exact 16-byte `/dev/peripheral` ioctl payload (`struct zx201_miniolt_request`).
 #[repr(C)]

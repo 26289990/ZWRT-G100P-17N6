@@ -523,6 +523,7 @@ pub struct OltEngine {
     auth_snapshot_file: Option<PathBuf>,
     policy: MonitoringPolicy,
     spi_bus: Option<Arc<dyn Zx279201Bus>>,
+    bwmap_keeper: Option<crate::gpon::BwmapKeeper>,
     safety_guard: Option<LaserSafetyGuard>,
     ux3326: Option<Ux3326Transceiver>,
     led: Box<dyn PonLedController>,
@@ -556,6 +557,7 @@ impl OltEngine {
             auth_snapshot_file: None,
             policy,
             spi_bus: None,
+            bwmap_keeper: None,
             safety_guard: None,
             ux3326: None,
             led: Box::new(LinuxPonLedController::default()),
@@ -577,6 +579,12 @@ impl OltEngine {
     /// Attaches the underlying SPI register bus for GPIO6 and fail-safe laser-off control.
     pub fn with_spi_bus(mut self, spi_bus: Arc<dyn Zx279201Bus>) -> Self {
         self.spi_bus = Some(spi_bus);
+        self
+    }
+
+    /// Shares the GPON BWmap keeper so the serve loop can keep the upstream TDM grants alive.
+    pub fn with_bwmap_keeper(mut self, keeper: crate::gpon::BwmapKeeper) -> Self {
+        self.bwmap_keeper = Some(keeper);
         self
     }
 
@@ -1029,7 +1037,7 @@ impl OltEngine {
                     let follow = self.tick(now_secs)?;
                     merge_tick_summary(&mut summary, follow);
                 }
-            } else {
+            } else if self.online_onu_count() == 0 {
                 // Broadcast Upstream_Overhead + Extended_Burst_Length every 3 steady ticks (~6 s)
                 // to wake newly attached O2 ONUs without perturbing O3 ONUs on every tick, while
                 // opening an SN quiet window on EVERY steady tick (~2 s) so O3 ONUs always receive
@@ -1041,6 +1049,9 @@ impl OltEngine {
                 let follow = self.tick(now_secs)?;
                 merge_tick_summary(&mut summary, follow);
             }
+            // With a provisioned ONU online, the steady discovery window is skipped above:
+            // a running long-cycle CBA map keeps TDBA busy, so a simultaneous one-shot SN
+            // window never clears `SN_START` and the next commit would fail.
         }
 
         self.sync_pon_led();
@@ -1169,6 +1180,7 @@ impl OltEngine {
         self.auth_snapshot_file = self.auth.enabled().then(|| opts.state_file.clone());
         let mut loop_res: Result<()> = Ok(());
         let mut steps = 0usize;
+        let mut last_bwmap_rearm = std::time::Instant::now();
         while !stop_flag.load(Ordering::SeqCst) {
             let now_secs = current_unix_secs();
             if let Err(e) = self.handle_discover_ipc_if_pending(&opts.state_file, now_secs) {
@@ -1208,6 +1220,18 @@ impl OltEngine {
                 let slice = remaining.min(50);
                 thread::sleep(Duration::from_millis(slice));
                 remaining = remaining.saturating_sub(slice);
+                // The TDBA cycle counter is 12-bit (4095 frames = ~512 ms at 125 us/frame).
+                // While a provisioned ONU is online and no ranging window is active, re-commit
+                // the last BWmap often enough to keep its upstream grants alive.
+                if self.online_onu_count() > 0
+                    && !self.has_ranging_onus()
+                    && last_bwmap_rearm.elapsed() >= Duration::from_millis(120)
+                {
+                    if let Some(keeper) = &self.bwmap_keeper {
+                        let _ = keeper.rearm();
+                    }
+                    last_bwmap_rearm = std::time::Instant::now();
+                }
             }
             if loop_res.is_err() {
                 break;

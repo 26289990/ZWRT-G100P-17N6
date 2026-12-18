@@ -90,6 +90,7 @@ pub struct LinuxOmciTransport {
     sock: Mutex<Option<MiniOltRawSocket>>,
     timeout: Duration,
     cancel: Option<&'static AtomicBool>,
+    bwmap_keeper: Option<gpon::BwmapKeeper>,
 }
 
 impl LinuxOmciTransport {
@@ -99,7 +100,14 @@ impl LinuxOmciTransport {
             sock: Mutex::new(None),
             timeout: Duration::from_millis(DEFAULT_OMCI_RECV_TIMEOUT_MS),
             cancel: None,
+            bwmap_keeper: None,
         }
+    }
+
+    /// Re-arms the GPON downlink BWmap before each OMCI exchange.
+    pub fn with_bwmap_keeper(mut self, keeper: gpon::BwmapKeeper) -> Self {
+        self.bwmap_keeper = Some(keeper);
+        self
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
@@ -159,6 +167,12 @@ where
 
 impl OmciTransport for LinuxOmciTransport {
     fn exchange(&self, family: PonFamily, onu_id: u16, tx_omci: &[u8]) -> Result<Vec<u8>> {
+        // Re-arm the downlink BWmap before every request: the hardware cycle counter expires
+        // after at most 4095 frames (~512 ms), which otherwise starves the ONU's upstream OMCC
+        // grant while a multi-request provisioning exchange is in flight.
+        if let Some(keeper) = &self.bwmap_keeper {
+            keeper.rearm()?;
+        }
         let wire = encode_miniolt_tx_frame(family, onu_id, tx_omci)?;
         let mut guard = self
             .sock
@@ -170,15 +184,34 @@ impl OmciTransport for LinuxOmciTransport {
         let sock = guard.as_ref().expect("socket initialized");
         sock.send_wire(&wire)?;
         let deadline = Instant::now() + self.timeout;
-        exchange_wire_with_deadline(onu_id, deadline, self.cancel, |dl, cancel, buf| {
-            sock.recv_wire_deadline(buf, dl, cancel)
-        })
+        // A reply released late (e.g. after a BWmap rewrite) belongs to an earlier
+        // transaction; skip it instead of failing this one on a TCI mismatch.
+        let tci = tx_omci.get(..2);
+        loop {
+            let payload =
+                exchange_wire_with_deadline(onu_id, deadline, self.cancel, |dl, cancel, buf| {
+                    sock.recv_wire_deadline(buf, dl, cancel)
+                })?;
+            if tci.is_none() || payload.get(..2) == tci {
+                return Ok(payload);
+            }
+        }
     }
 }
 
-fn build_hal(bus: Arc<dyn Zx279201Bus>, family: PonFamily) -> Result<Box<dyn PonMacHal>> {
+fn build_hal(
+    bus: Arc<dyn Zx279201Bus>,
+    family: PonFamily,
+    bwmap_keeper: Option<gpon::BwmapKeeper>,
+) -> Result<Box<dyn PonMacHal>> {
     match family {
-        PonFamily::Gpon | PonFamily::GponSym => Ok(Box::new(GponMacHal::new(bus, family)?)),
+        PonFamily::Gpon | PonFamily::GponSym => {
+            let mut hal = GponMacHal::new(bus, family)?;
+            if let Some(keeper) = bwmap_keeper {
+                hal = hal.with_bwmap_keeper(keeper);
+            }
+            Ok(Box::new(hal))
+        }
         PonFamily::XgPon | PonFamily::XgsPon => Ok(Box::new(XgponMacHal::new(bus, family)?)),
         PonFamily::Epon1G | PonFamily::Epon10G => Ok(Box::new(EponMacHal::new(bus, family)?)),
     }
@@ -763,7 +796,8 @@ pub fn run_cli(args: &[String]) -> i32 {
         };
     }
 
-    let hal = match build_hal(bus.clone(), family) {
+    let bwmap_keeper = gpon::BwmapKeeper::new();
+    let hal = match build_hal(bus.clone(), family, Some(bwmap_keeper.clone())) {
         Ok(h) => h,
         Err(e) => {
             eprintln!("{}", format_olt_error_zh(&e));
@@ -778,10 +812,15 @@ pub fn run_cli(args: &[String]) -> i32 {
     let mut engine = OltEngine::new(
         pon_port,
         hal,
-        Box::new(LinuxOmciTransport::new(omci_iface).with_cancel_flag(&SERVE_STOP_FLAG)),
+        Box::new(
+            LinuxOmciTransport::new(omci_iface)
+                .with_cancel_flag(&SERVE_STOP_FLAG)
+                .with_bwmap_keeper(bwmap_keeper.clone()),
+        ),
         policy,
     )
-    .with_spi_bus(bus.clone());
+    .with_spi_bus(bus.clone())
+    .with_bwmap_keeper(bwmap_keeper);
 
     let needs_transceiver = matches!(
         parsed_cmd,
