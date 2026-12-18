@@ -1,12 +1,22 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-static bool rpc_netdev_is_up(const char *ifname)
+#ifndef RPC_WAN_PROC_DEV
+#define RPC_WAN_PROC_DEV "/proc/net/dev"
+#endif
+#ifndef RPC_WAN_PROC_ROUTE
+#define RPC_WAN_PROC_ROUTE "/proc/net/route"
+#endif
+#ifndef RPC_WAN_SYS_NET
+#define RPC_WAN_SYS_NET "/sys/class/net"
+#endif
+
+static bool rpc_netdev_is_up_at(const char *net_root, const char *ifname)
 {
-	char path[128];
+	char path[192];
 	char buf[32];
 
-	if (!ifname || ifname[0] == '\0')
+	if (!net_root || !ifname || ifname[0] == '\0')
 		return false;
-	if (snprintf(path, sizeof(path), "/sys/class/net/%.32s/operstate", ifname) >= (int)sizeof(path))
+	if (snprintf(path, sizeof(path), "%s/%.32s/operstate", net_root, ifname) >= (int)sizeof(path))
 		return false;
 	if (rpc_read_line(path, buf, sizeof(buf))) {
 		if (strcmp(buf, "up") == 0)
@@ -16,10 +26,10 @@ static bool rpc_netdev_is_up(const char *ifname)
 		    strcmp(buf, "notpresent") == 0)
 			return false;
 	}
-	if (snprintf(path, sizeof(path), "/sys/class/net/%.32s/carrier", ifname) < (int)sizeof(path) &&
+	if (snprintf(path, sizeof(path), "%s/%.32s/carrier", net_root, ifname) < (int)sizeof(path) &&
 	    rpc_read_i32(path, -1) == 1)
 		return true;
-	if (snprintf(path, sizeof(path), "/sys/class/net/%.32s/flags", ifname) < (int)sizeof(path) &&
+	if (snprintf(path, sizeof(path), "%s/%.32s/flags", net_root, ifname) < (int)sizeof(path) &&
 	    rpc_read_line(path, buf, sizeof(buf))) {
 		unsigned long fl = strtoul(buf, NULL, 0);
 
@@ -27,6 +37,11 @@ static bool rpc_netdev_is_up(const char *ifname)
 		return (fl & 0x41UL) == 0x41UL;
 	}
 	return false;
+}
+
+static bool rpc_netdev_is_up(const char *ifname)
+{
+	return rpc_netdev_is_up_at(RPC_WAN_SYS_NET, ifname);
 }
 
 /*
@@ -312,6 +327,94 @@ static bool rpc_read_autorate_rtt(double *out_rtt_ms)
 	return true;
 }
 
+#define RPC_WAN_MAX_CANDIDATES	24U
+
+struct rpc_wan_candidate {
+	char     name[32];
+	uint64_t rx_bytes;
+	uint64_t tx_bytes;
+	uint32_t route_metric;
+	uint32_t dial_idx;
+	uint8_t  kind;		/* 0 = lower layer, 1 = pppoe-wan, 2 = mdial, 3 = pppoe-mdial */
+	uint8_t  legacy_rank;
+	bool     up;
+	bool     has_default;
+};
+
+static struct rpc_wan_candidate g_wan_cands[RPC_WAN_MAX_CANDIDATES];
+
+/* Mark candidates that hold an IPv4 default route in /proc/net/route. */
+static void rpc_wan_mark_default_routes(char *buf, size_t count)
+{
+	char *p = buf;
+
+	while (p && *p != '\0') {
+		char *eol = strchr(p, '\n');
+		char *line = p;
+		char iface[32], dest[16], mask[16], flags_s[16];
+		unsigned long dest_v, mask_v, flags_v, metric_v;
+		size_t i;
+
+		if (eol) {
+			*eol = '\0';
+			p = eol + 1;
+		} else {
+			p += strlen(p);
+		}
+		if (sscanf(line, "%31s %15s %*s %15s %*s %*s %lu %15s",
+			   iface, dest, flags_s, &metric_v, mask) != 5)
+			continue;
+		if (strcmp(iface, "Iface") == 0)
+			continue;
+		dest_v = strtoul(dest, NULL, 16);
+		mask_v = strtoul(mask, NULL, 16);
+		flags_v = strtoul(flags_s, NULL, 16);
+		/* IPv4 default route: destination 0.0.0.0/0 and RTF_UP. */
+		if (dest_v != 0UL || mask_v != 0UL || (flags_v & 0x1UL) == 0UL)
+			continue;
+		for (i = 0U; i < count; i++) {
+			struct rpc_wan_candidate *c = &g_wan_cands[i];
+
+			if (strcmp(c->name, iface) != 0)
+				continue;
+			if (!c->has_default || metric_v < (unsigned long)c->route_metric) {
+				c->has_default = true;
+				c->route_metric = metric_v > 0xffffffffUL ?
+						  0xffffffffU : (uint32_t)metric_v;
+			}
+			break;
+		}
+	}
+}
+
+/*
+ * Primary-exit ordering:
+ *   - Logical WAN devices (PPPoE/L3) always beat lower layers (pon/eth0).
+ *   - Among logical WAN devices: up beats down, default-route carrier beats
+ *     non-default, lower route metric beats higher, then newer mdial kind
+ *     (pppoe-mdial > mdial > pppoe-wan) and lower dial index break ties.
+ *   - Lower layers keep the legacy pon.* > pon > eth0 ranking.
+ */
+static bool rpc_wan_candidate_better(const struct rpc_wan_candidate *a,
+				     const struct rpc_wan_candidate *b)
+{
+	if (a->kind == 0U && b->kind == 0U)
+		return a->legacy_rank > b->legacy_rank;
+	if (a->kind != 0U && b->kind != 0U) {
+		if (a->up != b->up)
+			return a->up;
+		if (a->has_default != b->has_default)
+			return a->has_default;
+		if (a->has_default && a->route_metric != b->route_metric)
+			return a->route_metric < b->route_metric;
+		if (a->kind != b->kind)
+			return a->kind > b->kind;
+		if (a->dial_idx != b->dial_idx)
+			return a->dial_idx < b->dial_idx;
+	}
+	return strcmp(a->name, b->name) < 0;
+}
+
 static uint64_t rpc_bytes_to_bps(uint64_t bytes, uint64_t dt_ms)
 {
 	if (dt_ms == 0ULL || bytes == 0ULL)
@@ -509,12 +612,14 @@ static void rpc_wan_rate_sample(struct rpc_wan_rate_state *st,
 static void rpc_read_wan(const struct zte_pon_shm *snap, bool has_shm,
 			 uint64_t now_ms, struct rpc_wan_info *wan)
 {
-	int best_rank = -1;
+	size_t cand_count = 0U;
+	int best = -1;
+	bool has_logical = false;
 	char *p;
 
 	memset(wan, 0, sizeof(*wan));
 
-	if (rpc_read_file_raw("/proc/net/dev", g_home_scratch, sizeof(g_home_scratch)) > 0) {
+	if (rpc_read_file_raw(RPC_WAN_PROC_DEV, g_home_scratch, sizeof(g_home_scratch)) > 0) {
 		p = g_home_scratch;
 		while (*p != '\0') {
 			char *eol = strchr(p, '\n');
@@ -522,8 +627,10 @@ static void rpc_read_wan(const struct zte_pon_shm *snap, bool has_shm,
 			char *colon;
 			char *name;
 			size_t nlen;
-			int rank = -1;
-			bool up = false;
+			struct rpc_wan_candidate *c;
+			uint8_t kind;
+			uint8_t legacy_rank = 0U;
+			uint32_t dial_idx = 0U;
 			unsigned long long rx_b = 0ULL, tx_b = 0ULL;
 
 			if (eol) {
@@ -542,40 +649,84 @@ static void rpc_read_wan(const struct zte_pon_shm *snap, bool has_shm,
 			nlen = strlen(name);
 			while (nlen > 0U && isspace((unsigned char)name[nlen - 1U]))
 				name[--nlen] = '\0';
-			if (nlen == 0U)
+			if (nlen == 0U || cand_count >= RPC_WAN_MAX_CANDIDATES)
 				continue;
 
 			if (strcmp(name, "pppoe-wan") == 0) {
-				up = rpc_netdev_is_up(name);
-				rank = up ? 7 : 3;
+				kind = 1U;
+			} else if (strncmp(name, "pppoe-mdial", 11) == 0 &&
+				   isdigit((unsigned char)name[11])) {
+				char *endp = NULL;
+
+				dial_idx = (uint32_t)strtoul(name + 11, &endp, 10);
+				if (!endp || *endp != '\0')
+					continue;
+				kind = 3U;
+			} else if (strncmp(name, "mdial", 5) == 0 &&
+				   isdigit((unsigned char)name[5])) {
+				char *endp = NULL;
+
+				dial_idx = (uint32_t)strtoul(name + 5, &endp, 10);
+				if (!endp || *endp != '\0')
+					continue;
+				kind = 2U;
 			} else if (strncmp(name, "pon.", 4) == 0 && name[4] != '\0') {
-				up = rpc_netdev_is_up(name);
-				rank = up ? 6 : 2;
+				kind = 0U;
 			} else if (strcmp(name, "pon") == 0) {
-				up = rpc_netdev_is_up(name);
-				rank = up ? 5 : 1;
+				kind = 0U;
 			} else if (strcmp(name, "eth0") == 0) {
-				up = rpc_netdev_is_up(name);
-				rank = up ? 4 : 0;
+				kind = 0U;
 			} else {
 				continue;
 			}
 
-			if (rank <= best_rank)
-				continue;
 			if (sscanf(colon + 1,
 				   "%llu %*u %*u %*u %*u %*u %*u %*u %llu",
 				   &rx_b, &tx_b) != 2)
 				continue;
 
-			best_rank = rank;
-			rpc_copy_str(wan->ifname, sizeof(wan->ifname), name);
-			wan->up = up;
-			wan->rx_bytes = (uint64_t)rx_b;
-			wan->tx_bytes = (uint64_t)tx_b;
-			if (best_rank == 7)
-				break;
+			c = &g_wan_cands[cand_count];
+			memset(c, 0, sizeof(*c));
+			rpc_copy_str(c->name, sizeof(c->name), name);
+			c->kind = kind;
+			c->dial_idx = dial_idx;
+			c->rx_bytes = (uint64_t)rx_b;
+			c->tx_bytes = (uint64_t)tx_b;
+			c->up = rpc_netdev_is_up(name);
+			if (kind == 0U) {
+				if (strncmp(name, "pon.", 4) == 0)
+					legacy_rank = c->up ? 6U : 2U;
+				else if (strcmp(name, "pon") == 0)
+					legacy_rank = c->up ? 5U : 1U;
+				else
+					legacy_rank = c->up ? 4U : 0U;
+				c->legacy_rank = legacy_rank;
+			} else {
+				has_logical = true;
+			}
+			cand_count++;
 		}
+	}
+
+	if (cand_count > 0U &&
+	    rpc_read_file_raw(RPC_WAN_PROC_ROUTE, g_home_scratch, sizeof(g_home_scratch)) > 0)
+		rpc_wan_mark_default_routes(g_home_scratch, cand_count);
+
+	for (size_t i = 0U; i < cand_count; i++) {
+		if (has_logical && g_wan_cands[i].kind == 0U)
+			continue;
+		if (best < 0 ||
+		    rpc_wan_candidate_better(&g_wan_cands[i], &g_wan_cands[best]))
+			best = (int)i;
+	}
+
+	if (best >= 0) {
+		const struct rpc_wan_candidate *c = &g_wan_cands[best];
+
+		rpc_copy_str(wan->ifname, sizeof(wan->ifname), c->name);
+		wan->up = c->up;
+		wan->rx_bytes = c->rx_bytes;
+		wan->tx_bytes = c->tx_bytes;
 	}
 
 	if (wan->ifname[0] != '\0') {
