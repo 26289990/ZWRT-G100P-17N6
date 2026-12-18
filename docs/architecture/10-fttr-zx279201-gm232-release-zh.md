@@ -109,3 +109,14 @@
 
 - 基线main/origin main `9b51fd9be43863d4ff378d0305a1347f4b57eb57` 是祖先；RC1 tag `v3.0.5-fttr-rc1`→`6c9f1c499d…`保持不动/不复用；main未修改/未强推，仍可FF待封板批准。
 - RC2新提交：`3012584cac`（t14）、`469beb0c1d`（shared-LOID）及本报告/校验文档提交；新 annotated tag `v3.0.5-fttr-rc2` 指向最终RC2提交并push origin；精确 tag object、target commit、相对main ahead数记录于交付根 `RELEASE-TAG.txt`，tag不复用。RC2归档与tag对应二进制哈希：512M `43c3212b…`、core `81dbdec0…`、APK `45f3881c…`。
+
+## 11. RC2 现场补充实测 Addendum（tag 后 docs-only，2026-12-18）
+
+> 本节为 RC2 tag `v3.0.5-fttr-rc2` / 归档发布后的现场补充观测，仅追加文档（不改镜像、二进制、RC2 tar 或 tag；tag仍指向 `4829c71d1d…`，归档内报告为tag时快照）。现场最终 UCI：`auth_mode=loid_pw`、`auth_me=auto`、`allow_shared_loid=1`、`data_grant_bytes=4096`（config md5 `3b853a3a69a4c337d774dc6c30f6285e`；grant试验前备份 `/tmp/zwrt-olt.before-grant-test.uci`；镜像默认仍0/0不变）。
+
+1. **共享LOID在线3台**：设 `allow_shared_loid=1` 后稳定窗口达到 **online3 / bridged3**，均 `authenticated/auth_status=1/auth_me=ctc_65530/loid=subGateway`：STAR0290A998（#1，GEM256，桥接5口）、ZTEGD293AF5C GM232（#2，GEM257，桥接5口）、FTTC20250926（#3，GEM258，桥接2口）；H3C ZTEGD1F0E231（#4）`rejected/auth_status=0/auth_me=none/loid=""`。这实证共享LOID策略可在三只不同serial ONU上同时认证并各自分配GEM/桥接。release只读快照（`evidence/t17_main_rc2_posttag_grant4096_live_20261218.txt`）：`运行状态=running、故障状态=false、在线从光猫数=3、已完成桥接下发数=3`；同时存在1条活跃警告告警 `optical_rx_overload`（从光猫#2 GM232，接收光功率读数0.00dBm高于-7.0dBm阈值），提示多ONU/光路读数异常，需衰减/光路复核，不等同故障但属于待处理警告。
+2. **data_grant_bytes=4096B 实设与状态回读**：现场设置 `zwrt-olt.main.data_grant_bytes='4096'` 并重启daemon后，`zwrt-olt policy`/state只读核对：`上行BWmap={配置字节:4096, 默认字节:1024, 请求字节:4096, 有效字节:4096, 单帧字节:19440, 数据ONU数:3, 占用时隙数:3, 已裁剪:false, 业务上行上限kbps:262144, 业务上行上限Mbps:262.14, 多ONU单台上限字节:6202}`，daemon running/故障false。说明配置放大与预算计算/状态上报在真机生效；262.14Mbps为当前分配的理论业务上限，不等于实测吞吐。**4096B下GM232 raw/FFE上传吞吐与UDP/IPv6 transport matrix尚未实测**；此时跳板机对GM232 LAN `192.168.10.1` ping/telnet不可达（主猫PON侧该GM232曾authenticated/桥接），缺稳定LAN窗口。回滚默认：`uci set zwrt-olt.main.data_grant_bytes='0'; uci commit zwrt-olt; /etc/init.d/zwrt-olt restart` 或恢复备份；未将未测得吞吐写成通过。
+3. **SFP sysfs真机状态机（补充§7）**：现场实测 SFP mux sysfs 状态切换：`mode auto → sfp1g（present=0/active=sfp/speed=1000）→ eth → auto → sfp（speed=2500）→ auto` 全部成功；dmesg显示 `Combo port switched SFP 1000base-x`、`Combo port switched SFP 2500base-x`、`XMAC3 configured`、以及切回RJ45相关日志；写入非法值返回 `EINVAL`；最终恢复 `auto / active=eth / present=0`（当前无物理SFP模块）。因此 SFP 的软件状态机/串行器切换路径从仅静态验证提升为**sysfs真机状态机已验证**；但**物理模块插拔、DDM、真实1000/2500BASE-X link、光模块兼容与回切RJ45带业务仍待验**，不宣称SFP全通过。
+4. **accept_any真机尝试**：captain在allow_shared=1下试 `auth_mode=accept_any`，四只ONU（GM232/FTTC/STAR/H3C）均未认证（前3 authenticated? 实际结果rejected0、H3C rejected0），已回滚 `loid_pw`；当前线上如上UCI。`accept_any`无LOID ME放行仅mock覆盖，真机未成功，H3C/OpenWrt设备仍需侧端补LOID/CTC或后续适配。
+5. **边界**：GM232 PON侧authenticated/桥接与LAN侧192.168.10.1不可达可同时出现（多ONU/重启后光路或厂商LAN地址波动）；RC2窗口完整GM232 HTTP/TCP成功组、4096B吞吐与UDP/IPv6真机`--execute`仍列为待补验，不影响本节已核对的状态字段与多ONU认证/桥接事实；RC2仍为未封板候选。
+
