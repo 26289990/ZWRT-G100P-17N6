@@ -4,6 +4,8 @@
 
 **FerroOS（铁核）** 是面向中兴 ZX279133 平台 G100 系列光猫的 Rust 驱动 Wi-Fi 7 & FTTR 光路由社区固件（前身为 ZWRT G100 系列），在 LuCI 中统一管理光纤接入、ZFP V4.0 硬件转发、自适应低延迟无线、无线漫游和下联光口。
 
+> **发布状态：`v3.0.5-fttr` 正式版（GA）** — **运营者明确确认不再等待真机待验项，按已知限制发布**。本正式版由发版前完整代码审查后的最终修复源码重新构建（非旧RC2二进制；512M sysupgrade MD5 `f6dc989998b55c9e1ed95358f48820f3`、SHA256 `53cc5526c1791ffe58e8c475dfa729879e9b2b54eddb0e3cd127fe2f60b21b29`、stripped `zte-core` MD5 `1102b06d178242e2ac9ac146b2074306`、`npu.ko` MD5 `3ae8e827d2ae0c8e12efa5ed37cfefec`）。最终GA未再刷机，硬件实测证据来自前序RC2；发布通过编译/单测/打包校验。已验证范围与完整已知限制见 [FTTR 正式发布报告](docs/architecture/10-fttr-zx279201-gm232-release-zh.md)：GM232 多ONU窗口不稳定/当前 rejected；共享LOID现场验证 FTTC+STAR online2 及曾 online3；UDP/IPv6/1500B/分片矩阵仅脚本/自检未真机 `--execute`；4096B grant 已回读生效但 FFE 上传吞吐未复测；SFP 仅 sysfs 状态机验证（无物理模块 `present=0`，插拔/DDM/真实 link 未测）；H3C/OpenWrt 在 `loid_pw` 未通过需侧配置，`accept_any` 真机未通过；多拨/固件槽位仅单测/契约/静态验证；ignored 工厂 MTD 测试需真实只读 2MiB dump。发布不表示这些待验项已通过。
+
 **[下载 v3.0.5][release]** · [SHA-256 校验清单][sums] · [安装与迁移](docs/INSTALL_GUIDE_ZH.md) · [OTA 更新清单][ota] · [问题反馈](https://github.com/Heroicus/ZWRT-G100S-17N3/issues)
 
 ## 选择固件
@@ -53,7 +55,7 @@ v2.2.0 / v2.2.1 / v2.3.0 / v2.3.1 / v3.0.0 / v3.0.1 / v3.0.2 / v3.0.3 / v3.0.4 �
 | --- | --- |
 | 平台与硬件 | [设备树与内核](target/linux/zte/) · [硬件档案](docs/HARDWARE_ROADMAP_ZH.md) · [01 NPU、流控与调频](docs/architecture/01-zx279133-npu-sqm-cpufreq.md) · [IPsec SEC 硬件加速指南](docs/IPSEC_SEC_OFFLOAD_GUIDE_ZH.md) |
 | 无线与漫游 | [mt76 驱动](package/kernel/mt76/) · [Wi-Fi 7 开关](docs/WIFI7_SWITCHES_ZH.md) · [MLO 与 Mesh](docs/WIFI7_MLO_MESH_GUIDE_ZH.md) · [无线实测](docs/G100_WIFI_VALIDATION_ZH.md) · [02 无线卸载](docs/architecture/02-mt7993-woe-ps-and-wifi7-mlo.md) · [04 FTTR 漫游](docs/architecture/04-fttr-roaming.md) |
-| 光口与管理 | [Rust 核心](package/zte/zte-rs/) · [光猫功能验证](docs/PON_VALIDATION_ZH.md) · [03 Mini-OLT 与 10G-EPON](docs/architecture/03-zx279201-miniolt-and-10gepon.md) · [05 LuCI 界面](docs/architecture/05-luci-single-entry-and-quickstart-card.md) · [09 多拨上网与页面审计](docs/architecture/09-multidial-and-ui-audit-zh.md) · [10 FTTR 发布验证与吞吐报告](docs/architecture/10-fttr-zx279201-gm232-release-zh.md) |
+| 光口与管理 | [Rust 核心](package/zte/zte-rs/) · [光猫功能验证](docs/PON_VALIDATION_ZH.md) · [03 Mini-OLT 与 10G-EPON](docs/architecture/03-zx279201-miniolt-and-10gepon.md) · [05 LuCI 界面](docs/architecture/05-luci-single-entry-and-quickstart-card.md) · [09 多拨上网与页面审计](docs/architecture/09-multidial-and-ui-audit-zh.md) · [10 FTTR 正式发布报告](docs/architecture/10-fttr-zx279201-gm232-release-zh.md) · [11 上行 BWmap 授权与 RC 验证](docs/architecture/11-upstream-bwmap-grant-and-rc-verification-zh.md) · [12 前端/rpcd 发版前 Review](docs/architecture/12-frontend-rpcd-release-review-zh.md) |
 | 安装与升级 | [512M 安装指南](docs/INSTALL_GUIDE_ZH.md) · [256M 移植指南](docs/G100P_256M_PORT_ZH.md) · [07 OTA 接口](docs/architecture/07-zte-ota-api.md) · [08 升级、签名与遥测](docs/architecture/08-upgrade-and-telemetry-contracts.md) |
 | 开发与验证 | [构建与迁移工具](tools/g100s-17n3/) · [自动化测试](tests/) · [补丁与软件包索引](docs/architecture/PATCH-INDEX.md) · [社区技术文章](docs/COMMUNITY-POST.md) |
 
