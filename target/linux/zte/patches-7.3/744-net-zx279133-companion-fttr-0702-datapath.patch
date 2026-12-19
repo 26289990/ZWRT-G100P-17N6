@@ -1504,7 +1504,7 @@ index 332f6b8bc..9775baefd 100644
  }
  
  static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
-@@ -2803,7 +3806,7 @@ zx279133_lan_netdev_xmit(struct zx279133_lan_service *service,
+@@ -2808,7 +3811,7 @@ zx279133_lan_netdev_xmit(struct zx279133_lan_service *service,
  		return NETDEV_TX_BUSY;
  
  	skb->dev = eth->ndev;
@@ -1513,7 +1513,7 @@ index 332f6b8bc..9775baefd 100644
  	if (ret == NETDEV_TX_BUSY)
  		skb->dev = ndev;
  
-@@ -3264,7 +4267,7 @@ static netdev_tx_t zx279133_ge_xmit(struct zx279133_lan_service *service,
+@@ -3269,7 +4272,7 @@ static netdev_tx_t zx279133_ge_xmit(struct zx279133_lan_service *service,
  		return NETDEV_TX_OK;
  	}
  
@@ -1543,19 +1543,20 @@ index 6da24e0bf..e3908b241 100644
  #define ZX279133_DATAPATH_USER_WAN	BIT(0)
  #define ZX279133_DATAPATH_USER_LAN	BIT(1)
  #define ZX279133_DATAPATH_USER_PORT(p)	BIT(2 + (p))
-@@ -1236,7 +1243,11 @@ struct zx279133_eth {
+@@ -1236,7 +1243,12 @@ struct zx279133_eth {
  	bool zx201_tagging;
  	bool companion_miniolt;
  	struct net_device __rcu *miniolt_ndev;
 +	struct net_device __rcu *fttr_ndev;
  	struct net_device __rcu *companion_lan_ndev;
++	int companion_lan_speed;
 +	spinlock_t fttr_mac_lock;
 +	struct zx279133_fttr_mac_entry *fttr_mac_tbl;
 +	struct zx279133_fttr_gems __rcu *fttr_gems;
  	u8 primary_xmac_index;
  	u8 primary_hw_port;
  	struct zx279133_phys_port phys_ports[ZX279133_MAX_PHYS_PORTS];
-@@ -1903,8 +1914,53 @@ int zx279133_wan_vlan_update(struct zx279133_eth *eth, __be16 proto,
+@@ -1903,8 +1915,53 @@ int zx279133_wan_vlan_update(struct zx279133_eth *eth, __be16 proto,
  			    u16 vid, bool add);
  void zx279133_hardware_unprepare(struct zx279133_eth *eth);
  void zx279133_shutdown(struct zx279133_eth *eth);

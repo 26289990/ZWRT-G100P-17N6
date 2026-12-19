@@ -242,6 +242,8 @@ pub struct PondCtx {
     pub led_pon_mode: i8,
     pub led_los_mode: i8,
     pub next_led_poll_ms: u64,
+    /* Peer ONU census periodic merge (peers.rs) */
+    pub next_peers_sync_ms: u64,
 
     pub log_to_stderr: bool,
 }
@@ -298,6 +300,7 @@ impl PondCtx {
             led_pon_mode: -1,
             led_los_mode: -1,
             next_led_poll_ms: 0,
+            next_peers_sync_ms: 0,
             log_to_stderr: true,
         })
     }

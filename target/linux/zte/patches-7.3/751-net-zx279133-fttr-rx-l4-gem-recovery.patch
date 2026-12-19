@@ -19,7 +19,7 @@ MAC) still returns 0 and follows the original eth0 path.
 ---
 --- a/drivers/net/ethernet/zte/zx279133-netdev.c
 +++ b/drivers/net/ethernet/zte/zx279133-netdev.c
-@@ -2364,6 +2364,47 @@
+@@ -2369,6 +2369,47 @@
  	return false;
  }
  
@@ -69,7 +69,7 @@ MAC) still returns 0 and follows the original eth0 path.
  					  unsigned long now, unsigned long age)
 --- a/drivers/net/ethernet/zte/zx279133.h
 +++ b/drivers/net/ethernet/zte/zx279133.h
-@@ -1963,6 +1963,8 @@
+@@ -1964,6 +1964,8 @@
  int zx279133_fttr_rx_isolate_learn(struct zx279133_eth *eth,
  				   struct net_device *fndev,
  				   const struct sk_buff *skb, u16 gem_id);

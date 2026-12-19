@@ -45,6 +45,9 @@ static STOP_FLAG: AtomicBool = AtomicBool::new(false);
 static RELOAD_FLAG: AtomicBool = AtomicBool::new(false);
 static SIG_PIPE_WR: AtomicI32 = AtomicI32::new(-1);
 
+/// Peer ONU census merge cadence (upstream `ZTE_PEERS_SYNC_MS`).
+const ZTE_PEERS_SYNC_MS: u64 = 60_000;
+
 extern "C" fn on_signal(sig: c_int) {
     let byte: u8 = if sig == SIGHUP {
         RELOAD_FLAG.store(true, Ordering::Relaxed);
@@ -1007,6 +1010,7 @@ pub fn main_zte_pond(args: &[String]) -> i32 {
         }
     }
     ctx.next_sock_check_ms = monotonic_ms() + 2000;
+    ctx.next_peers_sync_ms = monotonic_ms() + ZTE_PEERS_SYNC_MS;
 
     ctx.sync_rt_counts();
     let mut shm = match ShmEngine::init(&ctx.rt) {
@@ -1074,6 +1078,12 @@ pub fn main_zte_pond(args: &[String]) -> i32 {
         if ctx.pon_fd >= 0 && now_ms >= ctx.next_led_poll_ms {
             ctx.next_led_poll_ms = now_ms + 1000;
             sync_kernel_state(&mut ctx, &mut shm, &mut carrier_wd);
+        }
+        if ctx.pon_fd >= 0 && now_ms >= ctx.next_peers_sync_ms {
+            ctx.next_peers_sync_ms = now_ms + ZTE_PEERS_SYNC_MS;
+            if !mode_is_epon(ctx.cfg.pon_mode) {
+                let _ = crate::peers::sync(ctx.pon_fd, false);
+            }
         }
         if ctx.datapath_dirty {
             if now_ms >= ctx.datapath_due_ms {
@@ -1310,6 +1320,9 @@ pub fn main_zte_pond(args: &[String]) -> i32 {
         }
     }
     if ctx.pon_fd >= 0 {
+        if !mode_is_epon(ctx.cfg.pon_mode) {
+            let _ = crate::peers::sync(ctx.pon_fd, true);
+        }
         unsafe {
             close(ctx.pon_fd);
         }

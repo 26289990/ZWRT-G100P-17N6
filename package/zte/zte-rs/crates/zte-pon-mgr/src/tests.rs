@@ -314,6 +314,12 @@ fn test_natural_sort_and_lan_candidates() {
     assert!(!is_physical_lan_candidate_name("br-lan"));
     assert!(!is_physical_lan_candidate_name("wan"));
     assert!(!is_physical_lan_candidate_name("wan0"));
+    assert!(!is_physical_lan_candidate_name("fttr0"));
+    assert!(!is_physical_lan_candidate_name("fttr1"));
+    assert!(!is_physical_lan_candidate_name("fttr12"));
+    assert!(!is_physical_lan_candidate_name("mini-olt"));
+    assert!(is_physical_lan_candidate_name("fttrwan"));
+    assert!(is_physical_lan_candidate_name("lan2"));
     assert!(!is_physical_lan_candidate_name("ra0"));
     assert!(!is_physical_lan_candidate_name("rai0"));
     assert!(!is_physical_lan_candidate_name("rax1"));
@@ -976,6 +982,8 @@ fn test_cli_argv0_delegation_bind_req_cleanup_and_usage() {
         ("datapath", "ponctl:datapath"),
         ("gemport", "ponctl:datapath"),
         ("mib", "ponctl:mib-dump"),
+        ("peers-json", "ponctl:peers --json"),
+        ("clear-peers", "ponctl:peers clear"),
     ] {
         let (rc, stdout, _) = dispatch(&ctx, &args(&["zte-pon-mgr", sub]), true);
         assert_eq!(rc, 0);

@@ -339,11 +339,11 @@ Boards without these DT properties see zero behavioral or ERAM/PPU change.
  	       FIELD_PREP(ZX279133_QMG_LOW16_MASK, desc_in_lo),
  	       eth->base + ZX279133_QMG_DESC_IN);
  	writel(FIELD_PREP(ZX279133_QMG_VR_TOTAL_MASK, 70) |
-@@ -844,8 +853,28 @@
+@@ -844,8 +853,54 @@
  static_assert(ARRAY_SIZE(zx279133_ssch_offsets) ==
  	      ARRAY_SIZE(((struct zx279133_eth *)0)->ssch_saved));
  
-+u32 zx279133_ssch_companion_fill(struct zx279133_eth *eth)
++static u32 zx279133_ssch_rate_fill(struct zx279133_eth *eth, u64 kbps)
 +{
 +	u64 clock = 0;
 +	unsigned int i;
@@ -356,24 +356,50 @@ Boards without these DT properties see zero behavioral or ERAM/PPU change.
 +	clock = div64_u64(clock * 768ULL, 1000ULL);
 +	if (!clock)
 +		return 0x1fffffffU;
-+	/* Pace 10GBASE-R XMAC0 companion uplink to 2.2 Gb/s for 2.5G RJ45 PHY */
-+	return (u32)min_t(u64, DIV_ROUND_UP_ULL(2200000ULL * 32000ULL * 1025ULL, clock),
++	return (u32)min_t(u64, DIV_ROUND_UP_ULL(kbps * 32000ULL * 1025ULL, clock),
 +			  0x1fffffffULL);
++}
++
++/*
++ * The ZX279201 forwards the 10GBASE-R uplink into per-port queues of about
++ * 64 KB without flow control. Pace the companion uplink slightly below the
++ * negotiated RJ45 speed so a block-ack burst or a routed flow cannot
++ * overflow the egress port queue.
++ */
++static u64 zx279133_companion_lan_kbps(struct zx279133_eth *eth)
++{
++	switch (READ_ONCE(eth->companion_lan_speed)) {
++	case SPEED_10:
++		return 9200ULL;
++	case SPEED_100:
++		return 92000ULL;
++	case SPEED_1000:
++		return 920000ULL;
++	default:
++		return 2200000ULL;
++	}
++}
++
++/* Whole uplink: follow the RJ45 link speed, default to 2.5G pacing. */
++u32 zx279133_ssch_companion_fill(struct zx279133_eth *eth)
++{
++	return zx279133_ssch_rate_fill(eth, zx279133_companion_lan_kbps(eth));
 +}
 +
  static int zx279133_ssch_prepare(struct zx279133_eth *eth)
  {
++	u32 comp_port = 4U + eth->primary_xmac_index;
 +	u32 comp_fill = eth->zx201_tagging ?
 +			zx279133_ssch_companion_fill(eth) : 0x1fffffffU;
  	unsigned int i;
  	u32 gate;
  	int ret = 0;
-@@ -888,10 +917,15 @@
+@@ -888,10 +943,15 @@
  			goto out_gate;
  	}
  	for (i = 0; i < ZX279133_SSCH_PORT_COUNT; i++) {
 -		ret = zx279133_ssch_ind_write_locked(eth, 1, i, 0x1fffffffU);
-+		bool pace_comp = eth->zx201_tagging && i == 4U &&
++		bool pace_comp = eth->zx201_tagging && i == comp_port &&
 +				 comp_fill < 0x1fffffffU;
 +
 +		ret = zx279133_ssch_ind_write_locked(eth, 1, i,
@@ -386,9 +412,12 @@ Boards without these DT properties see zero behavioral or ERAM/PPU change.
  		if (ret)
  			goto out_gate;
  	}
-@@ -909,7 +943,8 @@
+@@ -909,7 +969,11 @@
  	       eth->base + ZX279133_SSCH_FILL_TIME);
  	writel(250000000, eth->base + ZX279133_SSCH_AGING_TIME);
++	if (eth->zx201_tagging)
++		writel(GENMASK(7, 0) << (eth->primary_xmac_index * 8U),
++		       eth->base + ZX279133_SSCH_QUEUE_ENABLE1);
  	writel((eth->ssch_saved[0] & ~ZX279133_SSCH_FLAT_CFG_MASK) |
 -	       (zx279133_qos_enabled() ? 0x3003U : 0x3002U),
 +	       (eth->zx201_tagging ? 0x3043U :

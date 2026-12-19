@@ -386,7 +386,7 @@ return view.extend({
 		}, '删除节点') : '';
 		blocks.push(E('div', { 'class': 'button-row', 'style': 'margin-top:14px;display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;' }, [
 			E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral zmesh-btn', 'click': ui.hideModal }, '关闭'),
-			(node.is_fttr_onu || node.fttr_merged) ? E('a', { 'class': 'btn zmesh-btn', 'href': L.url('admin/network/zte-fttr') }, '前往 FTTR 全光组网详情') : '',
+			(node.is_fttr_onu || node.fttr_merged) ? E('a', { 'class': 'btn zmesh-btn', 'href': L.url('admin/ont/olt') }, '前往下联光口（Mini-OLT）') : '',
 			isTpStockRe ? E('span', { 'class': 'zmesh-pill zmesh-pill-muted', 'title': '该型号入网后原厂固件默认关闭独立 Web 页面，参数由主路由统一管理' }, '独立后台不可访问') : '',
 			nodeUrl ? E('a', { 'class': 'btn zmesh-btn', 'href': nodeUrl, 'target': '_blank', 'rel': 'noopener' }, '访问该节点后台 (' + node.ip + ')') : '',
 			delBtn
@@ -707,10 +707,10 @@ return view.extend({
 
 			(fttr && fttr.rogue_alarm) ? E('div', { 'class': 'zmesh-banner zmesh-banner-err' }, [
 				E('span', {}, '告警：检测到 FTTR 光路长发光流氓从光猫告警（槽位 #' + fttr.rogue_slot + ' 已自动硬件隔离），请检查光纤尾纤与从光猫状态。'),
-				E('a', { 'class': 'zmesh-btn', 'href': L.url('admin/network/zte-fttr') }, '前往 FTTR 光路排障')
+				E('a', { 'class': 'zmesh-btn', 'href': L.url('admin/ont/olt') }, '前往下联光口排障')
 			]) : (weakOnu ? E('div', { 'class': 'zmesh-banner ' + (weakOnu.optical_health.level === 'err' ? 'zmesh-banner-err' : 'zmesh-banner-warn') }, [
 				E('span', {}, '光路提醒：从光猫 [' + (weakOnu.alias || weakOnu.fttr_sn) + '] 当前收光 ' + Number(weakOnu.onu_rx_dbm).toFixed(1) + ' dBm，' + (Number(weakOnu.onu_rx_dbm) > -8 ? '光功率偏强，建议检查是否需要加装光衰减器或分光器。' : '光衰偏大，请检查隐形光纤是否有折弯挤压。')),
-				E('a', { 'class': 'zmesh-btn', 'href': L.url('admin/network/zte-fttr') }, '查看光功率 DDM')
+				E('a', { 'class': 'zmesh-btn', 'href': L.url('admin/ont/olt') }, '查看下联光功率 DDM')
 			]) : ''),
 
 			(d.sched_mute_all || d.sched_mute_guest || d.sched_mute_led || d.guest_remaining_sec > 0) ? E('div', { 'class': 'zmesh-banner zmesh-banner-warn' }, [

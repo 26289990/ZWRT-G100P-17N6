@@ -166,11 +166,48 @@ struct zte_pon_epon_info {
 #define ZTE_PON_IOC_GET_EPON_INFO	_IOR(ZTE_PON_IOC_MAGIC, 0x0b, struct zte_pon_epon_info)
 #endif
 
+/*
+ * Peer ONU census UAPI (upstream 4d623cf0). Kernel headers define
+ * ZTE_PON_MAX_PEERS once the driver patch lands; this byte-identical fallback
+ * lets the C reference tools build against older headers and degrade to
+ * -ENOTTY when the running kernel driver has no peer table.
+ */
+#ifndef ZTE_PON_MAX_PEERS
+#define ZTE_PON_MAX_PEERS		256U
+
+struct zte_pon_peer {
+	uint8_t sn[8];		/* 4-byte vendor ID + 4-byte vendor-specific SN */
+	uint16_t onu_id;	/* last ONU-ID the OLT assigned to this SN */
+	uint8_t pon_mode;	/* enum zte_pon_mode it was seen in */
+	uint8_t reserved;
+	uint32_t reg_cnt;	/* registrations, repeated copies not counted */
+	uint64_t first_ns;	/* CLOCK_BOOTTIME */
+	uint64_t last_ns;
+};
+
+struct zte_pon_peers {
+	uint64_t epoch;		/* changes when the table starts over */
+	uint64_t now_ns;	/* CLOCK_BOOTTIME of this snapshot */
+	uint32_t assign_rx;	/* Assign_ONU-ID messages received */
+	uint32_t assign_bad;
+	uint32_t foreign_rx;	/* PLOAM addressed to another ONU-ID */
+	uint32_t unconfirmed;
+	uint32_t evicted;
+	uint32_t count;
+	struct zte_pon_peer peers[ZTE_PON_MAX_PEERS];
+};
+
+#define ZTE_PON_IOC_GET_PEERS		_IOR(ZTE_PON_IOC_MAGIC, 0x0c, struct zte_pon_peers)
+#define ZTE_PON_IOC_CLEAR_PEERS		_IO(ZTE_PON_IOC_MAGIC, 0x0d)
+#endif
+
 #define ZTE_POND_VERSION		"2.1.0"
 #define ZTE_PON_SOCK_PATH		"/var/run/zte-pond.sock"
 #define ZTE_PON_FACTORY_CACHE		"/tmp/zte-pon-factory"
 #define ZTE_PON_CALIB_LOCK		"/var/lock/zte-pon-calib.lock"
 #define ZTE_PON_CALIB_STATE		"/var/run/zte-pon-calib.state"
+#define ZTE_PON_PEERS_FILE		"/etc/zte-pon-peers"
+#define ZTE_PON_PEERS_LOCK		"/var/lock/zte-pon-peers.lock"
 
 #define ZTE_MAX_MIBS			512U
 #define ZTE_MAX_ATTRS			16U
@@ -301,6 +338,8 @@ struct zte_uci_cfg {
 	char epon_auth_mode[16];
 	uint8_t ctc_oui[3];
 	uint8_t ge_ports;
+	bool olt_time; /* set the clock from the OLT */
+	bool olt_time_utc; /* interpret OLT Synchronize Time as UTC */
 };
 
 int zte_load_uci_cfg(const char *pon_cfg_path, const char *legacy_zte_cfg_path,
@@ -503,6 +542,7 @@ struct zte_pond_ctx {
 	int8_t led_pon_mode;
 	int8_t led_los_mode;
 	uint64_t next_led_poll_ms;
+	uint64_t next_peers_sync_ms;
 
 	/* Event ring */
 	struct zte_pond_event events[ZTE_MAX_EVENTS];
@@ -525,6 +565,14 @@ void zte_aes128_cmac(const uint8_t key[16], const uint8_t *msg, size_t len,
 void zte_sha256(const uint8_t *msg, size_t len, uint8_t digest[32]);
 void zte_hmac_sha256(const uint8_t *key, size_t key_len,
 		     const uint8_t *msg, size_t len, uint8_t mac[32]);
+
+/*
+ * ONUs seen on this PON port (pon_peers.c). All return 0 or a negative errno,
+ * -ENOTTY when the kernel driver does not keep the list.
+ */
+int zte_peers_sync(int pon_fd, bool flush);
+int zte_peers_show(int pon_fd, bool as_json);
+int zte_peers_clear(int pon_fd);
 
 /* OMCI MIB engine (omci_mib.c) */
 void zte_omci_mib_reset(struct zte_pond_ctx *ctx);

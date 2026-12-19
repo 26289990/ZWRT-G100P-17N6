@@ -65,7 +65,7 @@ export default {
 			const max_ht = (band == '6g') ?
 				[ 'HE80', 'HE160', 'EHT160', 'EHT320' ] :
 				(band == '5g' ?
-					[ 'HE20', 'HE40', 'HE80', 'HE160' ] :
+					[ 'HE20', 'HE40', 'HE80', 'HE160', 'EHT80', 'EHT160' ] :
 					[ 'HE20', 'HE40' ]);
 			const chans = (band == '6g') ?
 				[ 'auto', '5', '21', '37', '53', '69', '85', '101', '117', '133', '149', '165', '181', '197', '213' ] :
@@ -99,9 +99,11 @@ export default {
 			return (req in allowed_6g) ? req : 'HE160';
 		}
 		if (band == '5g') {
-			if (req == 'EHT320' || req == 'EHT160')
+			/* MT7993 (G100S) is Wi-Fi 7 / EHT160 capable; preserve the radio's
+			 * current EHT mode instead of downgrading it to HE on Mesh takeover. */
+			if (req == 'EHT320')
 				return 'HE160';
-			const allowed_5g = [ 'HE20', 'HE40', 'HE80', 'HE160', 'EHT80', 'VHT80', 'VHT160', 'HT40' ];
+			const allowed_5g = [ 'HE20', 'HE40', 'HE80', 'HE160', 'EHT80', 'EHT160', 'VHT80', 'VHT160', 'HT40' ];
 			return (req in allowed_5g) ? req : 'HE80';
 		}
 		const allowed_2g = [ 'HE20', 'HE40', 'HT20', 'HT40' ];

@@ -49,6 +49,16 @@ function formatEventsText(list) {
 	}).join('\n');
 }
 
+function fmtPeerTime(sec) {
+	var n = Number(sec);
+	if (!(n > 0))
+		return '-';
+	var d = new Date(n * 1000);
+	function two(x) { return String(x).padStart(2, '0'); }
+	return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) +
+		' ' + two(d.getHours()) + ':' + two(d.getMinutes());
+}
+
 function eventTone(kind) {
 	var k = String(kind || '').toLowerCase();
 	if (/err|fail|alarm|los|stop|crash|warn/.test(k)) return 'err';
@@ -215,6 +225,8 @@ return view.extend({
 	omciQuery: '',
 	selectedOmciIdx: null,
 	eventsList: null,
+	peersData: null,
+	peersWrap: null,
 	eventFilter: 'all',
 	eventQuery: '',
 	eventRawMode: false,
@@ -235,7 +247,8 @@ return view.extend({
 				return {};
 			}),
 			api.execMgr('events').catch(function() { return '运行事件读取失败，服务可能未启动。'; }),
-			callOltOverview().catch(function() { return null; })
+			callOltOverview().catch(function() { return null; }),
+			api.execMgrJson('peers-json', null)
 		]);
 	},
 
@@ -563,6 +576,87 @@ return view.extend({
 		]);
 	},
 
+	peersBadgeText: function() {
+		var d = this.peersData;
+		return (d && d.supported)
+			? ('发现 ' + (d.count || 0) + ' 台从光猫')
+			: '不可用';
+	},
+
+	renderPeers: function() {
+		var d = this.peersData;
+		if (!d)
+			return E('div', { 'class': 'zont-empty' }, '未能读取同一 PON 口下的从光猫列表。');
+		if (!d.supported)
+			return E('div', { 'class': 'zont-empty' },
+				'从光猫列表不可用：' + (d.error || '-'));
+
+		var peers = Array.isArray(d.peers) ? d.peers : [];
+		var body = peers.length
+			? E('div', { 'class': 'zont-table-wrap' }, [
+				E('table', { 'class': 'zont-table' }, [
+					E('thead', {}, [
+						E('tr', {}, [
+							E('th', {}, 'ONU-ID'),
+							E('th', {}, '序列号'),
+							E('th', {}, '注册次数'),
+							E('th', {}, '首次发现'),
+							E('th', {}, '最近注册'),
+							E('th', {}, '备注')
+						])
+					]),
+					E('tbody', {}, peers.map(function(p) {
+						return E('tr', {}, [
+							E('td', { 'class': 'zont-mono' }, String(p.onu_id)),
+							E('td', { 'class': 'zont-mono' }, p.sn || '-'),
+							E('td', { 'class': 'zont-mono' }, String(p.regs || 0)),
+							E('td', { 'class': 'zont-mono' }, fmtPeerTime(p.first)),
+							E('td', { 'class': 'zont-mono' }, fmtPeerTime(p.last)),
+							E('td', {}, p.self
+								? api.badge('ok', '本机', false)
+								: (p.replaced ? api.badge('muted', '已替换', false) : ''))
+						]);
+					}))
+				])
+			])
+			: E('div', { 'class': 'zont-empty' }, '尚未记录到同一 PON 口下的从光猫。');
+
+		return E('div', {}, [
+			body,
+			E('div', { 'class': 'zont-card-sub', 'style': 'margin-top:8px;' },
+				'自 ' + fmtPeerTime(d.since) + ' 起记录 · 已被替换 ' + (d.replaced || 0) +
+				' 台 · 本次载入后听到注册 ' + (d.assign_rx || 0) + ' 次')
+		]);
+	},
+
+	refreshPeers: function(badgeEl) {
+		var self = this;
+		return api.execMgrJson('peers-json').then(function(d) {
+			self.peersData = d;
+			if (badgeEl)
+				badgeEl.textContent = self.peersBadgeText();
+			if (self.peersWrap)
+				dom.content(self.peersWrap, self.renderPeers());
+		}).catch(function(err) {
+			api.notify('error', '读取从光猫列表失败：' + (err && err.message ? err.message : String(err)));
+		});
+	},
+
+	clearPeers: function(btn, badgeEl) {
+		var self = this;
+		if (typeof window !== 'undefined' && window.confirm &&
+		    !window.confirm('确定清除已记录的从光猫列表？此操作不可撤销。'))
+			return;
+		btn.disabled = true;
+		api.execMgr('clear-peers').then(function() {
+			return self.refreshPeers(badgeEl);
+		}).catch(function(err) {
+			api.notify('error', '清除从光猫记录失败：' + (err && err.message ? err.message : String(err)));
+		}).then(function() {
+			btn.disabled = false;
+		});
+	},
+
 	render: function(res) {
 		var self = this;
 		var status = (res && res[0]) || {};
@@ -571,6 +665,7 @@ return view.extend({
 		var fttr = status.fttr || {};
 		var oltOverview = (res && res[2]) || null;
 		this.eventsList = parseEvents(res && res[1]);
+		this.peersData = (res && res[3]) || null;
 		var epon = api.isEpon(drv);
 		var hasFttr = api.flagOn(fttr.present);
 
@@ -938,10 +1033,46 @@ return view.extend({
 			this.consoleWrapEl
 		]);
 
+		var peersBadge = api.badge('info', this.peersBadgeText(), false);
+		this.peersWrap = E('div', {}, [ this.renderPeers() ]);
+		var peersCard = E('div', { 'class': 'zont-card' }, [
+			E('div', { 'class': 'zont-card-head' }, [
+				E('div', { 'class': 'zont-card-head-left' }, [
+					E('h3', { 'class': 'zont-card-title' }, [
+						api.svgIcon('network', 18),
+						E('span', {}, '同一 PON 口下的从光猫')
+					])
+				]),
+				E('div', { 'class': 'zont-card-head-right' }, [
+					peersBadge,
+					E('button', {
+						'type': 'button',
+						'class': 'zont-btn-outline',
+						'click': function(ev) {
+							var b = ev.currentTarget;
+							b.disabled = true;
+							self.refreshPeers(peersBadge).then(function() { b.disabled = false; });
+						}
+					}, '刷新'),
+					E('button', {
+						'type': 'button',
+						'class': 'zont-btn-outline',
+						'click': function(ev) {
+							self.clearPeers(ev.currentTarget, peersBadge);
+						}
+					}, '清除记录')
+				])
+			]),
+			E('div', { 'class': 'zont-card-sub' },
+				'仅统计在本机监听期间于该 PON 口完成注册的从光猫，按序列号去重；长期在线的从光猫不会被发现，因此数量是最小值，会随时间增长。'),
+			this.peersWrap
+		]);
+
 		return E('div', { 'class': 'zont-page' }, [
 			headerEl,
 			this.loadError ? E('div', { 'class': 'alert-message error' }, '设备信息读取异常：' + this.loadError) : '',
 			E('div', { 'class': 'zont-grid-2' }, [ actionCard, backupCard ]),
+			peersCard,
 			this.renderMiniOltControlCard(fttr, oltOverview),
 			diagCard
 		]);

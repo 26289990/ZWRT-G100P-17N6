@@ -50,8 +50,9 @@ endef
 
 define Package/zte-pon-tools/install
 	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults \
-		$(1)/lib/preinit $(1)/usr/bin $(1)/usr/sbin $(1)/usr/lib/rpcd
+		$(1)/lib/preinit $(1)/lib/upgrade/keep.d $(1)/usr/bin $(1)/usr/sbin $(1)/usr/lib/rpcd
 	$(INSTALL_CONF) ./files/pon.config $(1)/etc/config/pon
+	$(INSTALL_DATA) ./files/zte-pon-tools.keep $(1)/lib/upgrade/keep.d/zte-pon-tools
 	$(INSTALL_BIN) ./files/zte-pon-mac.init $(1)/etc/init.d/zte-pon-mac
 	$(INSTALL_BIN) ./files/zte-pond.init $(1)/etc/init.d/zte-pond
 	$(INSTALL_BIN) ./files/99-zte-onu-network $(1)/etc/uci-defaults/99-zte-onu-network

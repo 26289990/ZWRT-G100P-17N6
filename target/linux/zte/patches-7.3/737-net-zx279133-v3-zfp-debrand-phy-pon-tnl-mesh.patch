@@ -497,7 +497,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	ret = phy_init_hw(phydev);
  	if (ret)
  		goto out;
-@@ -521,42 +740,190 @@
+@@ -521,42 +740,201 @@
  	return ret;
  }
  
@@ -597,6 +597,17 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +			return ret;
 +		ret = regmap_clear_bits(map, ZX201_RJ45_PMA_CTRL,
 +					BMCR_SPEED100);
++		if (ret)
++			return ret;
++		/*
++		 * A 10M or 100M SGMII link leaves its speed in SR_MII_CTRL,
++		 * and the PCS does not receive 2500BASE-X with that. OEM
++		 * xpcs_hsgmii_mode_conf() sets 1000M/Full here as well.
++		 */
++		ret = regmap_update_bits(map, ZX201_RJ45_MII_CTRL,
++					 BMCR_SPEED100 | BMCR_SPEED1000 |
++					 BMCR_FULLDPLX,
++					 BMCR_SPEED1000 | BMCR_FULLDPLX);
 +		if (ret)
 +			return ret;
 +		ret = zx201_pcs_restart(map, ZX201_RJ45_PMA_CTRL);
@@ -709,7 +720,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  }
  
  static void zx201_disable_pon(void *context)
-@@ -741,6 +1108,118 @@
+@@ -741,6 +1119,118 @@
  }
  static DEVICE_ATTR_ADMIN_RO(miniolt_gpon_counters);
  
@@ -828,7 +839,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  static int zx201_rj45_phy_status(struct device *dev, unsigned int *speed,
  				bool *full_duplex)
  {
-@@ -749,7 +1228,7 @@
+@@ -749,7 +1239,7 @@
  	bool link;
  	int ret;
  
@@ -837,7 +848,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	if (!np)
  		return -ENODEV;
  	phydev = of_phy_find_device(np);
-@@ -757,44 +1236,104 @@
+@@ -757,44 +1247,104 @@
  	if (!phydev)
  		return -ENODEV;
  
@@ -973,7 +984,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	ssize_t len;
  	int ret;
  
-@@ -803,13 +1342,20 @@
+@@ -803,13 +1353,20 @@
  		ret = regmap_read(map, ZX201_UNI_RX_STATUS, &cpu_rx);
  	if (!ret)
  		ret = regmap_read(map, ZX201_RJ45_PLL_STATUS, &rj45_pll);
@@ -1000,7 +1011,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	if (ret)
  		return ret;
  	len += sysfs_emit_at(buf, len,
-@@ -870,6 +1416,16 @@
+@@ -870,6 +1427,16 @@
  
  struct zx201_bus {
  	struct spi_device *spi;
@@ -1017,7 +1028,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	u32 frame_gap_us;
  	bool split_write;
  };
-@@ -1070,8 +1626,152 @@
+@@ -1070,8 +1637,152 @@
  	return devm_gpiochip_add_data(dev, &zg->gc, zg);
  }
  
@@ -1170,7 +1181,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	struct zx201_bus *bus;
  	struct regmap *regmap;
  	unsigned int id;
-@@ -1082,6 +1782,8 @@
+@@ -1082,6 +1793,8 @@
  	if (!bus)
  		return -ENOMEM;
  	bus->spi = spi;
@@ -1179,7 +1190,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	bus->split_write = of_property_read_bool(spi->dev.of_node, "zte,split-write");
  	of_property_read_u32(spi->dev.of_node, "zte,frame-gap-us", &bus->frame_gap_us);
  	if (bus->frame_gap_us > 1000)
-@@ -1090,6 +1792,7 @@
+@@ -1090,6 +1803,7 @@
  	regmap = devm_regmap_init(&spi->dev, NULL, bus, &zx201_regmap_config);
  	if (IS_ERR(regmap))
  		return dev_err_probe(&spi->dev, PTR_ERR(regmap), "regmap setup failed\n");
@@ -1187,7 +1198,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	ret = regmap_read(regmap, ZX201_ID_REG, &id);
  	if (ret)
  		return dev_err_probe(&spi->dev, ret, "chip ID read failed\n");
-@@ -1104,9 +1807,10 @@
+@@ -1104,9 +1818,10 @@
  		dev_info(&spi->dev, "ZX279201 management interface, chip ID %08x\n", id);
  	}
  
@@ -1201,7 +1212,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	ret = devm_add_action_or_reset(&spi->dev, zx201_disable_ports, regmap);
  	if (ret)
  		return ret;
-@@ -1114,11 +1818,32 @@
+@@ -1114,11 +1829,32 @@
  	ret = zx201_configure_cpu_port(regmap);
  	if (ret)
  		return dev_err_probe(&spi->dev, ret, "XMAC0 innerport 10GBASE-R setup failed\n");
@@ -4738,19 +4749,22 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	eth_hw_addr_random(ndev);
  	netif_carrier_off(ndev);
  
-@@ -2315,20 +2316,29 @@
+@@ -2315,20 +2316,34 @@
  
  static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
  {
 +	struct zx279133_eth *eth = *(struct zx279133_eth **)netdev_priv(ndev);
  	struct phy_device *phydev = ndev->phydev;
-+	bool was_up;
++	bool was_up, respeed = false;
  
  	if (!phydev)
  		return;
  
 +	was_up = netif_carrier_ok(ndev);
  	if (phydev->link) {
++		/* The speed can change with the carrier staying up */
++		respeed = READ_ONCE(eth->companion_lan_speed) != phydev->speed;
++		WRITE_ONCE(eth->companion_lan_speed, phydev->speed);
  		netif_carrier_on(ndev);
 -		netdev_info(ndev, "Link is Up - %dMbps/%s\n",
 -			    phydev->speed,
@@ -4762,18 +4776,20 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
 +				    phydev->duplex == DUPLEX_FULL ?
 +				    "Full" : "Half");
  	} else {
++		respeed = READ_ONCE(eth->companion_lan_speed) != 0;
++		WRITE_ONCE(eth->companion_lan_speed, 0);
  		netif_carrier_off(ndev);
 -		netdev_info(ndev, "Link is Down\n");
 -	}
 +		if (was_up)
 +			netdev_info(ndev, "Link is Down\n");
 +	}
-+	if (was_up != !!phydev->link)
++	if (was_up != !!phydev->link || respeed)
 +		zx279133_wan_port_schedule_sync(eth);
  }
  
  static int zx279133_companion_lan_bind_phy(struct net_device *ndev)
-@@ -2385,15 +2395,129 @@
+@@ -2385,15 +2400,129 @@
  
  	phy_start(ndev->phydev);
  	phy_start_aneg(ndev->phydev);
@@ -4903,7 +4919,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  }
  
  static int zx279133_companion_lan_get_link_ksettings(struct net_device *ndev,
-@@ -2412,14 +2536,23 @@
+@@ -2412,14 +2541,23 @@
  	return phy_ethtool_set_link_ksettings(ndev, cmd);
  }
  
@@ -4927,7 +4943,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	.get_link = zx279133_companion_lan_get_link,
  	.get_ts_info = ethtool_op_get_ts_info,
  };
-@@ -2437,10 +2570,16 @@
+@@ -2437,10 +2575,16 @@
  	.ndo_open = zx279133_companion_lan_open,
  	.ndo_stop = zx279133_companion_lan_stop,
  	.ndo_start_xmit = zx279133_companion_lan_xmit,
@@ -4946,7 +4962,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  };
  
  static void zx279133_companion_lan_unregister(void *data)
-@@ -2450,6 +2589,9 @@
+@@ -2450,6 +2594,9 @@
  
  	if (!ndev)
  		return;
@@ -4956,7 +4972,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	RCU_INIT_POINTER(eth->companion_lan_ndev, NULL);
  	synchronize_net();
  	unregister_netdev(ndev);
-@@ -2487,9 +2629,11 @@
+@@ -2487,9 +2634,11 @@
  	SET_NETDEV_DEV(ndev, eth->dev);
  	ndev->netdev_ops = &zx279133_companion_lan_ops;
  	ndev->ethtool_ops = &zx279133_companion_lan_ethtool_ops;
@@ -4969,7 +4985,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	ndev->tstats = devm_netdev_alloc_pcpu_stats(eth->dev,
  						    struct pcpu_sw_netstats);
  	if (!ndev->tstats)
-@@ -2497,7 +2641,7 @@
+@@ -2497,7 +2646,7 @@
  	eth_hw_addr_set(ndev, eth->ndev->dev_addr);
  	ndev->hw_features |= eth->ndev->hw_features &
  			     (NETIF_F_HW_CSUM | NETIF_F_RXCSUM |
@@ -4978,7 +4994,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	ndev->hw_features |= NETIF_F_HW_TC;
  	ndev->features |= ndev->hw_features;
  	ndev->vlan_features |= eth->ndev->vlan_features &
-@@ -2915,12 +3059,12 @@
+@@ -2915,12 +3064,12 @@
  	return zx279133_vlan_config_sync(zx279133_lan_service_to_eth(service), vids);
  }
  
@@ -4993,7 +5009,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  				      u8 port_idx, u8 mac_idx, u8 hw_port,
  				      struct net_device *ndev)
  {
-@@ -2942,7 +3086,7 @@
+@@ -2942,7 +3091,7 @@
  	return 0;
  }
  
@@ -5002,7 +5018,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  					u8 port_idx)
  {
  	struct zx279133_eth *eth = zx279133_lan_service_to_eth(service);
-@@ -2974,7 +3118,7 @@
+@@ -2974,7 +3123,7 @@
  	synchronize_net();
  }
  
@@ -5011,7 +5027,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  				  u8 port_idx)
  {
  	struct zx279133_eth *eth = zx279133_lan_service_to_eth(service);
-@@ -3056,7 +3200,7 @@
+@@ -3056,7 +3205,7 @@
  	return ret;
  }
  
@@ -5020,7 +5036,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  				   u8 port_idx)
  {
  	struct zx279133_eth *eth = zx279133_lan_service_to_eth(service);
-@@ -3070,7 +3214,7 @@
+@@ -3070,7 +3219,7 @@
  	mutex_unlock(&eth->datapath_lock);
  }
  
@@ -5029,7 +5045,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  				      u8 mac_idx, int speed, int duplex)
  {
  	struct zx279133_eth *eth = zx279133_lan_service_to_eth(service);
-@@ -3091,7 +3235,7 @@
+@@ -3091,7 +3240,7 @@
  	zx279133_wan_port_schedule_sync(eth);
  }
  
@@ -5038,7 +5054,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  					u8 mac_idx)
  {
  	struct zx279133_eth *eth = zx279133_lan_service_to_eth(service);
-@@ -3109,7 +3253,7 @@
+@@ -3109,7 +3258,7 @@
  	zx279133_wan_port_schedule_sync(eth);
  }
  
@@ -5047,7 +5063,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  					  struct sk_buff *skb,
  					  struct net_device *ndev, u8 hw_port)
  {
-@@ -3123,21 +3267,21 @@
+@@ -3123,21 +3272,21 @@
  	return zx279133_start_xmit_common(skb, eth->ndev, ndev);
  }
  
@@ -5072,7 +5088,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  int zx279133_pon_prepare(struct zx279133_eth *eth, bool datapath)
  {
  	int ret;
-@@ -3230,14 +3374,14 @@
+@@ -3230,14 +3379,14 @@
  	.netdev_setup_tc = zx279133_lan_netdev_setup_tc,
  	.port_wan_set = zx279133_lan_port_wan_set,
  	.vlan_sync = zx279133_lan_vlan_sync,

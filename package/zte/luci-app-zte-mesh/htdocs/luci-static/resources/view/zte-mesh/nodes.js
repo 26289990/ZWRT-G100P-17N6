@@ -617,7 +617,7 @@ return view.extend({
 						self.sendNodeCmd(n, cmd, actName + ' ' + dispName, container);
 					}
 				}, n.blocked ? '恢复光路' : '光路隔离'));
-				actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': L.url('admin/network/zte-fttr') }, '光路详情'));
+				actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': L.url('admin/ont/olt') }, '下联光口详情'));
 				actions.push(E('button', {
 					'type': 'button',
 					'class': 'zmesh-btn zmesh-btn-sm zmesh-btn-danger',
@@ -669,7 +669,7 @@ return view.extend({
 				else if (nodeAdminUrl)
 					actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': nodeAdminUrl, 'target': '_blank', 'rel': 'noopener' }, '打开后台'));
 				if (n.fttr_merged)
-					actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': L.url('admin/network/zte-fttr') }, '光路详情'));
+					actions.push(E('a', { 'class': 'zmesh-btn zmesh-btn-sm', 'href': L.url('admin/ont/olt') }, '下联光口详情'));
 				if (caps.firmware_upgrade && n.online !== false) {
 					actions.push(E('button', {
 						'type': 'button',

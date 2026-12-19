@@ -74,6 +74,45 @@ fn cmd_l2br(dev_path: &str, as_json: bool) -> i32 {
     0
 }
 
+fn cmd_peers(dev_path: &str, action: Option<&str>, as_json: bool) -> i32 {
+    if let Some(a) = action {
+        if a != "clear" {
+            eprintln!("zte-ponctl: unknown peers action '{a}'");
+            return 1;
+        }
+    }
+    let err = match open_pon_rdonly(dev_path) {
+        Ok((fd, _info)) => {
+            let rc = if action.is_some() {
+                crate::peers::clear(fd)
+            } else {
+                crate::peers::show(fd, as_json)
+            };
+            unsafe {
+                close(fd);
+            }
+            rc
+        }
+        Err(e) => e,
+    };
+    if err >= 0 {
+        return 0;
+    }
+    let why = if err == -crate::os_ffi::ENOTTY {
+        String::from("not supported by the running kernel driver")
+    } else if err == -crate::os_ffi::EOPNOTSUPP {
+        String::from("not available in EPON modes")
+    } else {
+        std::io::Error::from_raw_os_error(-err).to_string()
+    };
+    if as_json && action.is_none() {
+        println!("{{\"supported\":false,\"error\":\"{why}\"}}");
+        return 0;
+    }
+    eprintln!("zte-ponctl: ONU list: {why}");
+    1
+}
+
 fn cmd_status_json(dev_path: &str, pon_cfg_path: &str, sock_path: &str) -> i32 {
     let mut fac = load_factory_info(false).unwrap_or_default();
     let mut ucfg = load_uci_cfg_or_default(Some(pon_cfg_path), Some("/etc/config/zte-pon"), Some(&fac));
@@ -834,6 +873,8 @@ Commands:\n\
   calibrate-bin [--force] <blob> [bus]  Program 1028B/1024B binary BOSA image\n\
   flows | datapath | gemport  Show active OMCI T-CONT/GEM/VLAN flows\n\
   l2br [--json|-j]          Show pure-L2 optical bridge offload status\n\
+  peers [--json|-j]        List the ONUs seen on this PON port (deduplicated)\n\
+  peers clear              Forget the ONUs recorded so far\n\
   sn|mac|loid|loid-password|regid [val]  Get or set credential\n\
   watch [secs]              Monitor live PON counters (default 15s)\n"
     );
@@ -905,6 +946,7 @@ pub fn main_zte_ponctl(args: &[String]) -> i32 {
         }
         "l2br-json" => cmd_l2br(dev_path, true),
         "l2br" => cmd_l2br(dev_path, json_flag),
+        "peers" => cmd_peers(dev_path, arg1, json_flag),
         "status" | "info" => {
             if json_flag {
                 cmd_status_json(dev_path, pon_cfg_path, sock_path)

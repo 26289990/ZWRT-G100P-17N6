@@ -1,7 +1,7 @@
 {
 	"admin/ont/mesh": {
 		"title": "Mesh 组网",
-		"order": 40,
+		"order": 35,
 		"action": {
 			"type": "firstchild"
 		},

@@ -1643,7 +1643,7 @@ index e3908b241..db629cbb2 100644
 +#include "zx279133-tcf-queue.h"
  #include "zx279133-usb.h"
  #include "zx279133-qos.h"
-@@ -1382,6 +1384,8 @@ struct zx279133_eth {
+@@ -1383,6 +1385,8 @@ struct zx279133_eth {
  	u64 tx_sw_csum_packets;
  	atomic64_t rx_irq_count;
  	atomic64_t idm_local_irq_count;
@@ -1652,7 +1652,7 @@ index e3908b241..db629cbb2 100644
  	struct zx279133_rx_stats rx_stats[2];
  	atomic64_t rx_refill_retry_work_runs;
  	u16 rx_refill_deficit;
-@@ -1511,10 +1515,11 @@ struct zx279133_eth {
+@@ -1512,10 +1516,11 @@ struct zx279133_eth {
  	bool wifi_woe_hw_active;
  	bool wifi_woe_ppu_armed;
  	bool wifi_red_relaxed;
@@ -1665,7 +1665,7 @@ index e3908b241..db629cbb2 100644
  	spinlock_t wifi_reorder_lock;
  	DECLARE_BITMAP(wifi_sta_slot_used, ZX279133_WIFI_MAX_STA_SLOTS);
  	DECLARE_BITMAP(wifi_wcid_valid, ZX279133_WIFI_MAX_WCIDS);
-@@ -1551,6 +1556,7 @@ struct zx279133_eth {
+@@ -1552,6 +1557,7 @@ struct zx279133_eth {
  	struct delayed_work wifi_sta_work;
  #ifdef CONFIG_DEBUG_FS
  	struct dentry *wifi_debugfs;
@@ -1673,7 +1673,7 @@ index e3908b241..db629cbb2 100644
  #endif
  	int irqs[ZX279133_NUM_IRQS];
  };
-@@ -1859,6 +1865,8 @@ irqreturn_t zx279133_idm_wifi_irq(int irq, void *data);
+@@ -1860,6 +1866,8 @@ irqreturn_t zx279133_idm_wifi_irq(int irq, void *data);
  irqreturn_t zx279133_idm_rls_irq(int irq, void *data);
  bool zx279133_idm_rls_wanted(const struct zx279133_eth *eth);
  void zx279133_idm_sync_rls_irq(struct zx279133_eth *eth);

@@ -1257,3 +1257,15 @@ fn test_ponctl_omci_dump_epon_0x8809_oam_and_gpon_regression() {
     assert!(mixed_human.contains("EPON-OAM 0x8809"));
     assert!(mixed_human.contains("ONU-G(256)"));
 }
+
+#[test]
+fn mib_reset_clears_stale_olt_identity() {
+    let mut ctx = PondCtx::new_boxed();
+    ctx.olt_equipment_id = String::from("OLT-STALE");
+    ctx.olt_version = String::from("V9.9");
+    ctx.mib_data_sync = 1;
+    omci_mib::mib_reset(&mut ctx);
+    assert!(ctx.olt_equipment_id.is_empty());
+    assert!(ctx.olt_version.is_empty());
+    assert_eq!(ctx.mib_data_sync, 0);
+}

@@ -8,7 +8,9 @@ pub mod calib_bin;
 pub mod ctx;
 pub mod omci_flow;
 pub mod omci_mib;
+pub mod olt_time;
 pub mod os_ffi;
+pub mod peers;
 pub mod ponctl;
 pub mod pond;
 

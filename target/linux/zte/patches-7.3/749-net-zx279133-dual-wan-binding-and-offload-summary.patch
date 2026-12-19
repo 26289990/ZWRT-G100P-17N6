@@ -959,7 +959,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133.h b/drivers/net/ethernet/zte/zx27
 index 3d045ba6d..eae03f6c6 100644
 --- a/drivers/net/ethernet/zte/zx279133.h
 +++ b/drivers/net/ethernet/zte/zx279133.h
-@@ -1481,6 +1481,10 @@ struct zx279133_eth {
+@@ -1482,6 +1482,10 @@ struct zx279133_eth {
  	bool se_age_done;
  #ifdef CONFIG_DEBUG_FS
  	struct dentry *np_debugfs_dir;
@@ -970,7 +970,7 @@ index 3d045ba6d..eae03f6c6 100644
  #endif
  	bool ppu_mcode_prepared;
  	bool ppu_prolog_active;
-@@ -1813,6 +1817,10 @@ int zx279133_wan_port_bringup(struct zx279133_eth *eth);
+@@ -1814,6 +1818,10 @@ int zx279133_wan_port_bringup(struct zx279133_eth *eth);
  void zx279133_program_spa_uc_macs(struct zx279133_eth *eth);
  int zx279133_lan_vport_wan_set(struct zx279133_eth *eth, u16 vport, bool wan);
  bool zx279133_multi_hw_port_present(const struct zx279133_eth *eth, u8 hw_port);
@@ -981,7 +981,7 @@ index 3d045ba6d..eae03f6c6 100644
  u8 zx279133_multi_active_wan_port(const struct zx279133_eth *eth);
  int zx279133_multi_sync_port_modes(struct zx279133_eth *eth, u8 active_wan);
  int zx279133_np_set_global_wan_port(struct zx279133_eth *eth, u8 hw_port);
-@@ -1849,6 +1857,13 @@ int zx279133_fast_age_read_clear(struct zx279133_eth *eth, u32 age,
+@@ -1850,6 +1858,13 @@ int zx279133_fast_age_read_clear(struct zx279133_eth *eth, u32 age,
  int zx279133_flow_offload_init(struct zx279133_eth *eth);
  void zx279133_flow_offload_flush(struct zx279133_eth *eth);
  int zx279133_flow_offload_reset(struct zx279133_eth *eth);

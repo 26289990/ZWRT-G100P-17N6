@@ -1001,6 +1001,8 @@ pub fn format_config_json(ucfg: &UciCfg) -> String {
     j.kv_str("oam_profile", &ucfg.oam_profile);
     j.kv_str("epon_auth_mode", &ucfg.epon_auth_mode);
     j.kv_u64("ge_ports", ucfg.ge_ports as u64);
+    j.kv_bool("olt_time", ucfg.olt_time);
+    j.kv_bool("olt_time_utc", ucfg.olt_time_utc);
     j.end_obj();
     j.into_string()
 }

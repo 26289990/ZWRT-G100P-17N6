@@ -25,7 +25,7 @@ use crate::uci_store::UciStore;
 use std::io::{self, Write};
 use std::path::Path;
 
-const USAGE: &str = "Usage: zte-pon-mgr {boot|apply|reinit|stop|register|calibrate|sync-factory|backup-param|backup-calib|collect-debug|capture-omci|capture-omci-json|hw-regs|events|status-json|capabilities|l2br|l2br-json|bind-context|bind-wan|bind-iptv|bind-bridge|unbind-bridge|factory|ddm|datapath|mib|status}\n";
+const USAGE: &str = "Usage: zte-pon-mgr {boot|apply|reinit|stop|register|calibrate|sync-factory|backup-param|backup-calib|collect-debug|capture-omci|capture-omci-json|hw-regs|events|status-json|capabilities|l2br|l2br-json|peers-json|clear-peers|bind-context|bind-wan|bind-iptv|bind-bridge|unbind-bridge|factory|ddm|datapath|mib|status}\n";
 
 /// Strip C-style `argv[0]` when present (e.g. `"zte-pon-mgr"`, `"/usr/sbin/zte-pon-mgr"`, `"zte-core"`),
 /// while also remaining compatible if a caller passes subcommand args directly.
@@ -192,6 +192,8 @@ pub(crate) fn dispatch(ctx: &SysCtx, args: &[String], capture: bool) -> (i32, St
         "mib" | "mib-dump" => run_ponctl_delegate(ctx, &["mib-dump"], capture),
         "l2br" => run_ponctl_delegate(ctx, &["l2br"], capture),
         "l2br-json" => run_ponctl_delegate(ctx, &["l2br-json"], capture),
+        "peers-json" => run_ponctl_delegate(ctx, &["peers", "--json"], capture),
+        "clear-peers" => run_ponctl_delegate(ctx, &["peers", "clear"], capture),
         "fttr-status" => run_ponctl_delegate(ctx, &["fttr-status"], capture),
         "bind-context" => (0, cmd_bind_context(ctx, &uci), String::new()),
         "bind-wan" => match cmd_bind_wan(ctx, &mut uci, rest) {

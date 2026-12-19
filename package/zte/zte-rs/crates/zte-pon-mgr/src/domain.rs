@@ -466,6 +466,16 @@ pub fn is_physical_lan_candidate_name(p: &str) -> bool {
     if matches!(p, "lo" | "pon" | "wan") {
         return false;
     }
+    // FTTR downstream / mini-OLT netdevs are never physical LAN candidates
+    // (upstream 977721b3: `fttr[0-9]*|mini-olt`).
+    if p == "mini-olt" {
+        return false;
+    }
+    if let Some(rest) = p.strip_prefix("fttr") {
+        if rest.as_bytes().first().is_some_and(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
     if let Some(rest) = p.strip_prefix("pon") {
         if rest.as_bytes().first().is_some_and(|b| b.is_ascii_digit()) {
             return false;

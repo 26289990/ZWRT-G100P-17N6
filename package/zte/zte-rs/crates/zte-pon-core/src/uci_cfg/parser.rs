@@ -245,6 +245,17 @@ pub fn apply_common_pon_opt(cfg: &mut UciCfg, key: &str, val: &str, only_if_empt
                 }
             }
         }
+        "olt_time" if !val.is_empty() && !only_if_empty => {
+            if val.eq_ignore_ascii_case("utc") {
+                cfg.olt_time = true;
+                cfg.olt_time_utc = true;
+            } else {
+                cfg.olt_time = val != "0";
+            }
+        }
+        "olt_time_utc" if !val.is_empty() && !only_if_empty => {
+            cfg.olt_time_utc = val != "0";
+        }
         _ => {}
     }
 }
@@ -522,4 +533,33 @@ pub fn format_factory_cache(info: &FactoryInfo) -> String {
         info.loid_passwd,
         info.mac
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn olt_time_options_match_upstream_defaults() {
+        let cfg = UciCfg::default();
+        assert!(cfg.olt_time, "OLT time sync is enabled by default");
+        assert!(!cfg.olt_time_utc, "default interpretation is local time");
+
+        let mut c = UciCfg::default();
+        apply_common_pon_opt(&mut c, "olt_time", "0", false);
+        assert!(!c.olt_time);
+        apply_common_pon_opt(&mut c, "olt_time", "1", false);
+        assert!(c.olt_time && !c.olt_time_utc);
+        apply_common_pon_opt(&mut c, "olt_time", "utc", false);
+        assert!(c.olt_time && c.olt_time_utc);
+        apply_common_pon_opt(&mut c, "olt_time", "1", false);
+        assert!(c.olt_time && c.olt_time_utc, "olt_time 1 does not clear utc");
+        apply_common_pon_opt(&mut c, "olt_time_utc", "0", false);
+        assert!(!c.olt_time_utc);
+        apply_common_pon_opt(&mut c, "olt_time_utc", "1", false);
+        assert!(c.olt_time_utc);
+        // Legacy zte-pon file (only_if_empty) must not override the primary config.
+        apply_common_pon_opt(&mut c, "olt_time", "0", true);
+        assert!(c.olt_time);
+    }
 }

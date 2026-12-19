@@ -524,6 +524,9 @@ fn build_alarm_snapshot(ctx: &mut PondCtx) {
 pub fn mib_reset(ctx: &mut PondCtx) {
     ctx.mibs.clear();
     ctx.tables.clear();
+    // A stale OLT identity must not survive re-registration (upstream 83c8ddbd).
+    ctx.olt_equipment_id.clear();
+    ctx.olt_version.clear();
     ctx.mib_data_sync = 0;
     ctx.upload_recs.clear();
     ctx.alarm_recs.clear();
@@ -1980,6 +1983,9 @@ pub fn handle_pdu(ctx: &mut PondCtx, rx: &[u8], tx: &mut [u8]) -> Result<usize, 
 
         OMCI_ACT_SYNC_TIME => {
             let sync_body = [OMCI_RES_SUCCESS, 0x00];
+            if class_id == 256 && entity_id == 0 {
+                crate::olt_time::olt_time_apply(ctx, class_id, entity_id, payload);
+            }
             ctx.last_tx = PondLastTx {
                 valid: true,
                 tci,

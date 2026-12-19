@@ -106,6 +106,10 @@ pub struct UciCfg {
     pub epon_auth_mode: String,
     pub ctc_oui: [u8; 3],
     pub ge_ports: u8,
+    /// Set the system clock from the OLT OMCI Synchronize Time (ME 256, action 24).
+    pub olt_time: bool,
+    /// Interpret the OLT Synchronize Time as UTC instead of local time.
+    pub olt_time_utc: bool,
 }
 
 impl Default for UciCfg {
@@ -149,6 +153,8 @@ impl Default for UciCfg {
             epon_auth_mode: String::from("auto"),
             ctc_oui: [0x11, 0x11, 0x11],
             ge_ports: 4,
+            olt_time: true,
+            olt_time_utc: false,
         }
     }
 }
