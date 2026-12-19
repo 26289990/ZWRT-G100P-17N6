@@ -102,7 +102,7 @@ function upstreamWavelength(mode) {
 	return '1310/1490nm';
 }
 
-/* End-to-End SVG Topology: [运营商 OLT] ==上行 PON==> [FTTR 主网关] ==下行 FTTR==> [分光器] ==> [从光猫 #0..#15] */
+/* Topology: [上行 OLT] ==上行 PON==> [FTTR 主网关] ==下行 FTTR==> [从光猫] */
 function renderTopologySvg(data, selectedSn, onSelectOnu) {
 	var up = data.upstream_pon || {};
 	var olt = data.olt || {};
@@ -154,20 +154,15 @@ function renderTopologySvg(data, selectedSn, onSelectOnu) {
 		svgEl('text', { x: 372, y: midY - 20, 'text-anchor': 'middle', fill: 'var(--zfttr-text)', 'font-size': 13, 'font-weight': 700 }, [ data.board_model || 'FTTR 主网关' ]),
 		svgEl('text', { x: 372, y: midY - 2, 'text-anchor': 'middle', fill: 'var(--zfttr-accent)', 'font-size': 11, 'font-weight': 600 }, [ 'ZX279201 OLT + UX3326 (fttr0)' ]),
 		svgEl('text', { x: 372, y: midY + 15, 'text-anchor': 'middle', fill: 'var(--zfttr-muted)', 'font-size': 11 }, [ '1490nm TX: ' + fmtDbm(olt.tx_dbm) ]),
-		svgEl('text', { x: 372, y: midY + 31, 'text-anchor': 'middle', fill: 'var(--zfttr-muted)', 'font-size': 10.5 }, [ '0-CPU ZFP+0x0c | 在线 ' + (olt.online_count || 0) + ' 台' ])
+		svgEl('text', { x: 372, y: midY + 31, 'text-anchor': 'middle', fill: 'var(--zfttr-muted)', 'font-size': 10.5 }, [ '在线 ' + (olt.online_count || 0) + ' 台' ])
 	]));
 
-	/* Trunk Fiber Master -> 1:N Optical Splitter */
+	/* FTTR downstream (no unmeasured splitter count is shown). */
 	svg.appendChild(svgEl('line', {
-		x1: 475, y1: midY, x2: 565, y2: midY,
+		x1: 475, y1: midY, x2: 623, y2: midY,
 		stroke: oltColor, 'stroke-width': 3,
 		'stroke-dasharray': olt.laser_on ? null : '5,4'
 	}));
-	svg.appendChild(svgEl('g', {}, [
-		svgEl('circle', { cx: 595, cy: midY, r: 28, fill: 'var(--zfttr-surface)', stroke: oltColor, 'stroke-width': 1.8 }),
-		svgEl('text', { x: 595, y: midY - 3, 'text-anchor': 'middle', fill: 'var(--zfttr-text)', 'font-size': 11, 'font-weight': 700 }, [ '1:' + Math.max(4, onus.length) ]),
-		svgEl('text', { x: 595, y: midY + 12, 'text-anchor': 'middle', fill: 'var(--zfttr-muted)', 'font-size': 10 }, [ '分光器' ])
-	]));
 
 	/* 3. Sub-ONU Nodes */
 	if (onus.length === 0) {
@@ -181,7 +176,7 @@ function renderTopologySvg(data, selectedSn, onSelectOnu) {
 		}));
 		svg.appendChild(svgEl('text', {
 			x: 842, y: midY + 4, 'text-anchor': 'middle', fill: 'var(--zfttr-muted)', 'font-size': 12
-		}, [ olt.laser_on ? '等待 FTTR 从光猫接入测距...' : '下行激光器已关闭' ]));
+		}, [ olt.laser_on ? '尚无 FTTR 从光猫接入' : '下行激光器已关闭' ]));
 		return svg;
 	}
 
