@@ -9,6 +9,18 @@
 #define RPC_WAN_SYS_NET "/sys/class/net"
 #endif
 
+/* Authoritative PON registration verdict for the home status pill. */
+static bool rpc_pon_is_online(bool has_shm, const struct zte_pon_shm *snap)
+{
+	if (!has_shm || snap == NULL || snap->drv_present == 0U)
+		return false;
+	if (snap->onu_state_num == 5 || snap->service_ready != 0U)
+		return true;
+	return strncmp(snap->onu_state_str, "O5", 2) == 0 ||
+	       strncmp(snap->onu_state_str, "o5", 2) == 0 ||
+	       strcmp(snap->onu_state_str, "EPON_LINK_UP") == 0;
+}
+
 static bool rpc_netdev_is_up_at(const char *net_root, const char *ifname)
 {
 	char path[192];

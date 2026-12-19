@@ -1791,11 +1791,13 @@ return view.extend({
 
 			/* Header status pill */
 			var ponOnline = pon.present === true && isPonStateOnline(pon);
-			/* A reported WAN interface is authoritative for internet reachability.
-			 * PON O5 alone does not mean the broadband session is connected
-			 * (wrong PPPoE credentials, all multi-dial lines down, etc.). */
+			/* Connectivity is decided once in the backend (home.internet.*).
+			 * Fall back to the legacy client derivation only for older rpcd. */
+			var internet = d.internet || {};
 			var wanKnown = !!wan.ifname && typeof wan.up === 'boolean';
-			var netOk = wanKnown ? wan.up === true : ponOnline;
+			var netOk = typeof internet.up === 'boolean'
+				? internet.up === true
+				: (wanKnown ? wan.up === true : ponOnline);
 			if (netOk) {
 				refs.statusWrap.className = 'status';
 				refs.statusText.textContent = '运行正常';

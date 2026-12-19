@@ -421,6 +421,25 @@ static int rpc_zte_pon_home(struct ubus_context *ctx, struct ubus_object *obj,
 		else
 			rpc_add_null(&g_rbuf, "rtt_ms");
 		blobmsg_close_table(&g_rbuf, tbl);
+
+		/* Authoritative connectivity verdict: one place decides what the
+		 * header pill shows. A reported WAN interface is authoritative;
+		 * PON O5 alone is not internet. UI consumes internet.up/reason. */
+		{
+			bool wan_known = wan.ifname[0] != '\0';
+			bool pon_online = rpc_pon_is_online(has_shm, &snap);
+			bool internet_up = wan_known ? wan.up : pon_online;
+
+			tbl = blobmsg_open_table(&g_rbuf, "internet");
+			blobmsg_add_u8(&g_rbuf, "up", internet_up ? 1 : 0);
+			blobmsg_add_string(&g_rbuf, "reason",
+					  internet_up ? "ok" :
+					  (pon_online ? "wan_down" : "pon_offline"));
+			blobmsg_add_u8(&g_rbuf, "wan_known", wan_known ? 1 : 0);
+			blobmsg_add_u8(&g_rbuf, "wan_up", wan.up ? 1 : 0);
+			blobmsg_add_u8(&g_rbuf, "pon_online", pon_online ? 1 : 0);
+			blobmsg_close_table(&g_rbuf, tbl);
+		}
 	}
 
 	/* 10. Physical 6-port matrix + USB storage mount */
