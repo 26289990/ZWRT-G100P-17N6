@@ -2,6 +2,7 @@
 #include <endian.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -614,35 +615,50 @@ const char *zx201_laser_lease_name(const struct fttr_ctx *ctx)
 	}
 }
 
+static int zx201_fttr_ctrl_write(const char *val)
+{
+	glob_t g;
+	int rc = -ENOENT;
+
+	if (glob("/sys/bus/spi/devices/*/fttr_ctrl", 0, NULL, &g) != 0)
+		return -ENOENT;
+	for (size_t i = 0; i < g.gl_pathc; i++) {
+		int fd = open(g.gl_pathv[i], O_WRONLY | O_CLOEXEC);
+
+		if (fd < 0)
+			continue;
+		if (write(fd, val, strlen(val)) == (ssize_t)strlen(val)) {
+			close(fd);
+			rc = 0;
+			break;
+		}
+		close(fd);
+	}
+	globfree(&g);
+	return rc;
+}
+
 int zx201_olt_set_laser(struct fttr_ctx *ctx, bool on)
 {
-	uint32_t cur = 0, next, dtx = 0, dtx_next;
-	int rc;
+	uint32_t dtx = 0, dtx_next;
+	int rc = 0;
 
 	if (on) {
 		/* Ensure UX3326 GPIO6 (RST_N / enable) is released HIGH */
 		(void)zx201_reg_write(ctx, ZX201_REG_GPIO_OUT, ZX201_UX3326_RST_N_BIT);
-	}
-
-	/* Read-modify-write BIT(0) only, preserving bits 31..1 of 0x004400 */
-	rc = zx201_reg_read(ctx, ZX201_REG_TX_DIS, &cur);
-	if (rc < 0) {
-		if (on)
-			return rc;
-		/* Switching off must not depend on a read: kernel TX_DIS write
-		 * masks to BIT(0) only, so writing 1 is safe.
+		/* 0x004400 is an alias of TOP CRM on ZX279201 and is write-blocked
+		 * by the kernel allowlist.  The real gate is fttr_ctrl: enabling
+		 * it marks the OLT active, tx_disable=0 clears pondis_soft and
+		 * sets zx201_laser_allowed before the TX_CFG write below.
 		 */
-		cur = 0;
-	}
-	next = on ? (cur & ~1U) : (cur | 1U);
-	if (next != cur) {
-		int wrc = zx201_reg_write(ctx, ZX201_REG_TX_DIS, next);
-
-		if (wrc < 0) {
-			if (on)
-				return wrc;
-			rc = wrc;
-		}
+		rc = zx201_fttr_ctrl_write("enable=1");
+		if (rc < 0)
+			return rc;
+		rc = zx201_fttr_ctrl_write("tx_disable=0");
+		if (rc < 0)
+			return rc;
+	} else {
+		(void)zx201_fttr_ctrl_write("tx_disable=1");
 	}
 
 	/* OEM Fpp_Fpga_Register_Add / Drv_G_LinkCfgSet (0x030400):

@@ -241,6 +241,7 @@ struct fttr_onu {
 struct ux3326_ctx {
 	int i2c_fd;
 	int i2c_bus;
+	bool is_ux3326s;
 	bool cal_loaded;
 	bool calibrated;
 	int last_lut_idx;
@@ -308,6 +309,8 @@ struct fttr_ctx {
 /* ux3326.c */
 int ux3326_init(struct fttr_ctx *ctx);
 int ux3326_diag(void);
+int ux3326s_try_init(struct fttr_ctx *ctx);
+void ux3326s_poll_ddm(struct fttr_ctx *ctx);
 void ux3326_poll_ddm_and_lut(struct fttr_ctx *ctx);
 double ux3326_sample_burst_rssi_dbm(struct fttr_ctx *ctx);
 void ux3326_close(struct fttr_ctx *ctx);

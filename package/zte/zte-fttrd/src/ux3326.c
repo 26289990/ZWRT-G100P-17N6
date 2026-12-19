@@ -556,10 +556,28 @@ int ux3326_init(struct fttr_ctx *ctx)
 	ux3326_close(ctx);
 	b->last_lut_idx = -1;
 	b->tx_power_dbm = -40.0;
+	b->is_ux3326s = false;
 	b->i2c_bus = ux3326_find_i2c_bus();
 	if (b->i2c_bus < 0) {
 		fprintf(stderr, "zte-fttrd: ux3326_find_i2c_bus failed (%d)\n", b->i2c_bus);
 		return b->i2c_bus;
+	}
+
+	/*
+	 * G100S-17N3 uses a UX3326S with a 5744-byte bob_ux3326s.bin stock
+	 * calibration.  That part needs the unlock/page sequence and a
+	 * different register map, so try the S backend first.  It returns 0
+	 * when no 5744-byte stock blob exists, preserving the legacy path.
+	 */
+	{
+		int s_rc = ux3326s_try_init(ctx);
+
+		if (s_rc > 0)
+			return 0;
+		if (s_rc < 0) {
+			fprintf(stderr, "zte-fttrd: ux3326s init failed (%d)\n", s_rc);
+			return s_rc;
+		}
 	}
 
 	(void)ux3326_load_cal_file(b);
@@ -636,6 +654,10 @@ void ux3326_poll_ddm_and_lut(struct fttr_ctx *ctx)
 	if (b->i2c_fd < 0)
 		return;
 
+	if (b->is_ux3326s) {
+		ux3326s_poll_ddm(ctx);
+		return;
+	}
 	ux3326_sample_ddm(b);
 
 	/* Periodic lightweight static sentinel check to self-heal brown-out POR */
