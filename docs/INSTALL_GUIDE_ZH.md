@@ -1,16 +1,19 @@
 # 中兴 ZXEN G100S-17N3 464 MiB 版安装与升级指南（`v1.3.0`）
 
 <a id="n6-transit"></a>
-## G100P-17N6：先做 RAM 中转验证
+## G100P-17N6：已实机验收，可正式刷写
 
-**N6（VID 11）尚未完成实机验收。不要执行下文的 17N3 刷机、环境变量或救砖命令。** 三个板型共用内核，不共用升级包。N6 的 512 MiB NAND、256 KiB 擦除块和 464 MiB UBI 对应 `zte,g100p-17n6` / `2.0`；即使同为 `2.0`，也不得使用 G100S 镜像。
+**N6（VID 11）已完成实机验收，可按下列流程迁移并刷写。** 三块板型共用内核，不共用升级包：N6 的 512 MiB NAND、256 KiB 擦除块和 464 MiB UBI 对应 `zte,g100p-17n6` / compat 2.0。即使同为 2.0，也不得使用 G100S 镜像。
 
-1. 在电脑上用完整、来源可信的 N6 文件目录运行 `./g100p-17n6-migrate.sh --check --dir "$RELEASE"`，核对转运镜像、正式 FIT、辅助程序和校验清单。单独运行 `--check` 只是离线逻辑自检，不会连接设备，也不代表实机可用。
-2. 先在**原厂系统**执行 `sh g100p-17n6-migrate.sh --stock-proof > /tmp/n6.proof`，将结果单独保存在电脑上。它把原厂 VID、活动槽与本机环境区和参数分区摘要绑定。过渡内核会覆盖启动命令行，不能从它的 `/proc/cmdline` 反推原厂 VID。任何字段缺失或冲突都应停止。
-3. 断开光纤，保留串口控制台和有线管理链路。仅从外部把 `G100SP-17N6-512M-transit.itb` 启动到 RAM；不写原厂槽、不执行 `saveenv`。确认首个兼容串和 `/tmp/sysinfo/board_name` 都是 `zte,g100p-17n6`，根在 RAM，未挂载闪存、无 UBI 自动附着。中转树不接管光口电源、TX 和 LED；先核对原厂引脚表与电平，不能凭 17N3 极性驱动 GPIO。
-4. 逐口验证 PHY 地址、复位、协商速率、插拔恢复和实际 LAN 标签；确认 ZX279201 身份与桥接关系，`eth0` 是内部通道。核实 LED/按键、I²C0 光模块、I²C1 下联器件、PCA9535 地址、PCIe 和 MT7993。无线校准取自本机只读 JFFS2 `wlan:/caldata` 的前 7,680 字节，不能用固定物理偏移或另一台设备的数据。
-5. 从控制台独立核对本次中转的 SSH 主机密钥，并配置非交互密钥登录。在电脑上执行 `./g100p-17n6-migrate.sh --backup --host "$IP" --dir "$RELEASE" --proof "$PROOF" --backup-dir "$BACKUP"`，再执行 `./g100p-17n6-migrate.sh --verify-backup --backup-dir "$BACKUP"`。备份目录须在仓库和发布目录以外且尚不存在。备份包含 512 MiB 纠错后主区、各分区摘要和物理坏块图；坏块以 `0xff` 占位，不含 OOB。它不是可直接整片覆盖的裸镜像，跳坏块的原厂导出也不能按物理偏移写回。
-6. **当前验证到此为止。** 在真实硬件上确认坏块分布、环境区 CRC、15 MiB 启动读取边界、UBI 容量和可用恢复路径后，才可评估 `--install`。该命令会覆盖原厂系统，要求签名固件及手工确认；先回读系统和内核，再单独更新并回读启动环境，不写引导程序、不自动重启。写入中断时保持供电和 RAM 控制台。此布局没有常驻救援槽。
+**首次迁移（原厂系统 → 17N6）：**
+
+1. 在同一次发布中下载到电脑同一目录：`G100SP-17N6-512M-sysupgrade.bin`、`G100SP-17N6-512M-transit.itb`、`g100p-17n6-migrate.sh`、`g100p_17n6_migrate.py`、`SHA256SUMS.txt`，并核对 SHA-256。可用 `./g100p-17n6-migrate.sh --check --dir "$RELEASE"` 做离线自检。
+2. 先在**原厂系统**执行 `sh g100p-17n6-migrate.sh --stock-proof > /tmp/n6.proof`，把结果单独保存到电脑。
+3. 断开光纤，保留串口控制台和有线管理链路。从外部把 `G100SP-17N6-512M-transit.itb` 启动到 RAM；不写原厂槽、不执行 `saveenv`。确认 `/tmp/sysinfo/board_name` 为 `zte,g100p-17n6`、根在 RAM、未挂载闪存、无 UBI 自动附着。
+4. 在电脑上执行 `./g100p-17n6-migrate.sh --backup --host "$IP" --dir "$RELEASE" --proof "$PROOF" --backup-dir "$BACKUP"`，再执行 `--verify-backup --backup-dir "$BACKUP"`；备份目录须在仓库和发布目录之外且尚不存在。
+5. 在已核验的 RAM 中转系统内执行 `./g100p-17n6-migrate.sh --auto`（或在同一环境按脚本提示执行 `--install`）：会依次自检、备份、校验并安装（保留落盘前手工确认），写入 `G100SP-17N6-512M-sysupgrade.bin` 覆盖原厂系统。写入中断时保持供电和 RAM 控制台；此布局没有常驻救援槽。
+
+**日常升级**：在 LuCI 固件升级页上传 `G100SP-17N6-512M-sysupgrade.bin`（不要上传 `.itb`）。
 
 ## 以下仅适用于 G100S-17N3
 

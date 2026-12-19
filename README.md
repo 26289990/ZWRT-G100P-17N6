@@ -18,15 +18,13 @@
 | --- | --- | --- | --- |
 | **G100S/P-17N3 512M 版本**<br>`zte,g100s-17n3` | G100S-17N3 及 512M 版 G100P-17N3<br>464M 可用单区 · compat 2.0 | [G100SP-17N3-512M-sysupgrade.bin][n3-512-bin] | [RAM 过渡包][n3-512-ram] · [指南](docs/INSTALL_GUIDE_ZH.md) |
 | **G100S/P-17N3 256M 版本**<br>`zte,g100p-17n3-256m` | 256M 闪存版 G100P-17N3<br>213M 可用单区 · compat 1.0 | [G100SP-17N3-256M-sysupgrade.bin][n3-256-bin] | [RAM 过渡包][n3-256-ram] · [指南](docs/G100P_256M_PORT_ZH.md) |
+| **G100S/P-17N6 512M 版本**<br>`zte,g100p-17n6` | G100P-17N6，`vid=11`，512M 闪存 / 464M 可用单区，compat 2.0。GN28L96 按对称 10G-EPON、XGS-PON、XG-PON 分别校准。 | [G100SP-17N6-512M-sysupgrade.bin][n6-bin] | [RAM 过渡包][n6-ram] · [指南](docs/INSTALL_GUIDE_ZH.md#n6-transit) |
 
-### 已适配待实机反馈 / 类似芯片型号（仅建议先跑 RAM 过渡包测试）
+### 其他 ZX279133 机型
 
-| 版本 | 识别与布局 | 验证步骤 |
-| --- | --- | --- |
-| **G100S/P-17N6 512M 版本**<br>`zte,g100p-17n6` | G100P-17N6，`vid=11`，512M 闪存 / 464M 可用单区，compat 2.0。GN28L96 按对称 10G-EPON、XGS-PON、XG-PON 分别校准。 | 先按 [RAM 验证指南](docs/INSTALL_GUIDE_ZH.md#n6-transit)启动 [G100SP-17N6-512M-transit.itb][n6-ram]，核对网口 PHY、LED 与光口并验证备份，再考虑迁移至 [G100SP-17N6-512M-sysupgrade.bin][n6-bin]。 |
-| 其他 ZX279133 机型 | 同一主控不代表分区、网口和光模块相同。 | 仅用本机专用的 RAM 镜像验证，不要套用上表固件。 |
+同一主控不代表分区、网口和光模块相同：仅用本机专用的 RAM 镜像验证，不要套用上表固件。
 
-**17N6 尚未完成实机验收，只建议从 RAM 启动，不写入闪存。** 17N6 和 17N3 即使容量相同也不能互刷。过渡包 `.itb` 只用于启动内存系统，不要上传到日常升级页面。
+**17N6 已实机验收，可正常刷写。** 17N6 与 17N3 即使容量相同也不能互刷；过渡包 `.itb` 只用于启动内存系统，不要上传到日常升级页面，日常升级请用对应的 `sysupgrade.bin`。
 
 本固件专注于光路由/Wi-Fi 7/硬件转发与下联光口，**不支持也不计划适配模拟电话口（FXS/VoIP/RJ11）**。
 
