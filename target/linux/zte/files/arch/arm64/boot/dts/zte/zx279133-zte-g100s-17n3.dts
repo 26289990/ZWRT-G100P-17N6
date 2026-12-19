@@ -412,16 +412,19 @@ fttr_i2c: &i2c1 {
 		ux3326-reset-gpios = <&zx279201 6 GPIO_ACTIVE_LOW>;
 #endif
 		/*
-		 * 2.5G SFP/RJ45 Combo: SGM7300AN SEL is PCA9535 @ 0x22 P1_1
-		 * (register 0x03 bit 1) on the &i2c_pca9535 bit-banged bus.
-		 * The driver updates that single bit with an I2C read-modify-
-		 * write; pca9535_1 stays disabled so the Wi-Fi power rails on
+		 * 2.5G SFP/RJ45 Combo on G100S-17N3: SGM7300AN SEL is PCA9535
+		 * @ 0x22 P1_2 (register 0x03 bit 2); P1_1 is SERDES_EN (active
+		 * low).  G100P-17N3 uses P1_1 as SEL instead, so the driver
+		 * selects the bit from the live vid (vid=14 vs vid=10) while
+		 * this DTS is shared by the 512M image.  Only output port 1 is
+		 * touched; pca9535_1 stays disabled so the Wi-Fi power rails on
 		 * register 0x02 are never touched.
 		 */
 		zte,sfp-mux-i2c = <&i2c_pca9535>;
 		zte,sfp-mux-addr = <0x22>;
 		zte,sfp-mux-reg = <0x03>;
-		zte,sfp-mux-bit = <1>;
+		zte,sfp-mux-bit = <2>;
+		zte,sfp-mux-bit-g100p = <1>;
 
 		ports {
 			#address-cells = <1>;

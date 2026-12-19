@@ -28,6 +28,7 @@
 	/delete-property/ zte,sfp-mux-addr;
 	/delete-property/ zte,sfp-mux-reg;
 	/delete-property/ zte,sfp-mux-bit;
+	/delete-property/ zte,sfp-mux-bit-g100p;
 };
 
 &pon_port {
