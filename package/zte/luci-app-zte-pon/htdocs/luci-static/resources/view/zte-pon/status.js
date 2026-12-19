@@ -878,16 +878,16 @@ return view.extend({
 			   l2Slots.map(function(s) { return (s.bridge || 'br') + '(' + (s.pon_ifname || '-') + ' GEM ' + (s.gem_id || '-') + ')'; }).join(', '))
 			: '未激活（当前为三层路由 WAN 或等待网桥绑定）');
 		var ctrlStateMap = {
-			ready: _('Ready'),
-			idle: _('Idle'),
-			starting: _('Starting'),
-			waiting_link: _('Waiting for link'),
-			waiting_o5: _('Waiting for O5'),
-			provisioning: _('Provisioning'),
-			auth_failed: _('Auth Failed'),
-			disabled: _('Disabled'),
-			oam_auth: _('OAM Auth'),
-			oam_discovery: _('OAM Discovery')
+			ready: '就绪',
+			idle: '空闲',
+			starting: '启动中',
+			waiting_link: '等待链路',
+			waiting_o5: '等待 O5',
+			provisioning: '配置中',
+			auth_failed: '认证失败',
+			disabled: '已停用',
+			oam_auth: 'OAM 认证中',
+			oam_discovery: 'OAM 发现中'
 		};
 		var ctrlState = pond.backend_state || '-';
 		setText(r.kvDaemon, pond.version ? ('zte-pond v' + pond.version + ' (' + String(pond.protocol || 'omci').toUpperCase() + ' · ' + (ctrlStateMap[ctrlState] || ctrlState) + ')') : '-');
