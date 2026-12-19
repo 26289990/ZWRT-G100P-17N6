@@ -1607,3 +1607,33 @@ msgstr "设备标识与克隆（进阶）"
 
 msgid "Advanced tuning (change with care)"
 msgstr "高级调优（慎改）"
+
+msgid "Ready"
+msgstr "就绪"
+
+msgid "Idle"
+msgstr "空闲"
+
+msgid "Starting"
+msgstr "启动中"
+
+msgid "Waiting for link"
+msgstr "等待链路"
+
+msgid "Waiting for O5"
+msgstr "等待 O5"
+
+msgid "Provisioning"
+msgstr "配置中"
+
+msgid "Auth Failed"
+msgstr "认证失败"
+
+msgid "Disabled"
+msgstr "已停用"
+
+msgid "OAM Auth"
+msgstr "OAM 认证中"
+
+msgid "OAM Discovery"
+msgstr "OAM 发现中"

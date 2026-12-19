@@ -877,7 +877,20 @@ return view.extend({
 			? ('已启用 · 硬件 FDB ' + (l2br.fdb_hw_programmed || 0) + ' 条 · ' +
 			   l2Slots.map(function(s) { return (s.bridge || 'br') + '(' + (s.pon_ifname || '-') + ' GEM ' + (s.gem_id || '-') + ')'; }).join(', '))
 			: '未激活（当前为三层路由 WAN 或等待网桥绑定）');
-		setText(r.kvDaemon, pond.version ? ('zte-pond v' + pond.version + ' (' + String(pond.protocol || 'omci').toUpperCase() + ' · ' + (pond.backend_state || '-') + ')') : '-');
+		var ctrlStateMap = {
+			ready: _('Ready'),
+			idle: _('Idle'),
+			starting: _('Starting'),
+			waiting_link: _('Waiting for link'),
+			waiting_o5: _('Waiting for O5'),
+			provisioning: _('Provisioning'),
+			auth_failed: _('Auth Failed'),
+			disabled: _('Disabled'),
+			oam_auth: _('OAM Auth'),
+			oam_discovery: _('OAM Discovery')
+		};
+		var ctrlState = pond.backend_state || '-';
+		setText(r.kvDaemon, pond.version ? ('zte-pond v' + pond.version + ' (' + String(pond.protocol || 'omci').toUpperCase() + ' · ' + (ctrlStateMap[ctrlState] || ctrlState) + ')') : '-');
 
 		this.patchDrawerTables();
 	},
