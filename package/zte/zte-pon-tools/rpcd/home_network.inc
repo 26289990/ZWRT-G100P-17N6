@@ -737,6 +737,7 @@ static void rpc_read_wan(const struct zte_pon_shm *snap, bool has_shm,
 
 		rpc_copy_str(wan->ifname, sizeof(wan->ifname), c->name);
 		wan->up = c->up;
+		wan->has_default = c->has_default;
 		wan->rx_bytes = c->rx_bytes;
 		wan->tx_bytes = c->tx_bytes;
 	}

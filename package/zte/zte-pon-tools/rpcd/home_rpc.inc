@@ -412,6 +412,7 @@ static int rpc_zte_pon_home(struct ubus_context *ctx, struct ubus_object *obj,
 		tbl = blobmsg_open_table(&g_rbuf, "wan");
 		blobmsg_add_string(&g_rbuf, "ifname", wan.ifname);
 		blobmsg_add_u8(&g_rbuf, "up", wan.up ? 1 : 0);
+		blobmsg_add_u8(&g_rbuf, "default_route", wan.has_default ? 1 : 0);
 		blobmsg_add_u64(&g_rbuf, "rx_bytes", wan.rx_bytes);
 		blobmsg_add_u64(&g_rbuf, "tx_bytes", wan.tx_bytes);
 		blobmsg_add_u64(&g_rbuf, "rx_bps", wan.rx_bps);
@@ -428,7 +429,11 @@ static int rpc_zte_pon_home(struct ubus_context *ctx, struct ubus_object *obj,
 		{
 			bool wan_known = wan.ifname[0] != '\0';
 			bool pon_online = rpc_pon_is_online(has_shm, &snap);
-			bool internet_up = wan_known ? wan.up : pon_online;
+			/* Link-up on a lower layer (eth0/pon) is not internet. With
+			 * PPPoE gone the WAN candidate falls back to a lower device
+			 * that is still up; require an IPv4 default route on it. */
+			bool wan_up = wan.up && wan.has_default;
+			bool internet_up = wan_known ? wan_up : pon_online;
 
 			tbl = blobmsg_open_table(&g_rbuf, "internet");
 			blobmsg_add_u8(&g_rbuf, "up", internet_up ? 1 : 0);
@@ -436,7 +441,7 @@ static int rpc_zte_pon_home(struct ubus_context *ctx, struct ubus_object *obj,
 					  internet_up ? "ok" :
 					  (pon_online ? "wan_down" : "pon_offline"));
 			blobmsg_add_u8(&g_rbuf, "wan_known", wan_known ? 1 : 0);
-			blobmsg_add_u8(&g_rbuf, "wan_up", wan.up ? 1 : 0);
+			blobmsg_add_u8(&g_rbuf, "wan_up", wan_up ? 1 : 0);
 			blobmsg_add_u8(&g_rbuf, "pon_online", pon_online ? 1 : 0);
 			blobmsg_close_table(&g_rbuf, tbl);
 		}

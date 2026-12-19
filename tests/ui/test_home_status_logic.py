@@ -26,8 +26,11 @@ class HomeConnectivityLogic(unittest.TestCase):
         self.assertIn('blobmsg_open_table(&g_rbuf, "internet")', self.rpc)
         for field in ('"up"', '"reason"', '"wan_known"', '"wan_up"', '"pon_online"'):
             self.assertIn(field, self.rpc)
-        self.assertIn('wan_known ? wan.up : pon_online', self.rpc)
+        self.assertIn('bool wan_up = wan.up && wan.has_default;', self.rpc)
+        self.assertIn('bool internet_up = wan_known ? wan_up : pon_online;', self.rpc)
         self.assertIn('internet_up ? "ok"', self.rpc)
+        self.assertIn('"default_route"', self.rpc)
+        self.assertIn('wan->has_default = c->has_default;', self.net)
 
     def test_ui_consumes_backend_verdict(self):
         self.assertIn("var netOk = typeof internet.up === 'boolean'", self.text)

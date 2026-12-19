@@ -52,8 +52,8 @@ int main(void)
 
     memset(&snap, 0, sizeof(snap));
     rpc_read_wan(&snap, false, 10000ULL, &wan);
-    printf("ifname=%s\nup=%d\nrx_bytes=%llu\ntx_bytes=%llu\nhas_rtt=%d\n",
-           wan.ifname, wan.up ? 1 : 0,
+    printf("ifname=%s\nup=%d\nhas_default=%d\nrx_bytes=%llu\ntx_bytes=%llu\nhas_rtt=%d\n",
+           wan.ifname, wan.up ? 1 : 0, wan.has_default ? 1 : 0,
            (unsigned long long)wan.rx_bytes,
            (unsigned long long)wan.tx_bytes,
            wan.has_rtt ? 1 : 0);
@@ -306,6 +306,18 @@ int main(void)
         self.assertIn('#define RPC_WAN_PROC_ROUTE "/proc/net/route"', net)
         self.assertIn('#define RPC_WAN_SYS_NET "/sys/class/net"', net)
 
+
+    def test_lower_layer_fallback_without_default_route_is_marked_unknown(self):
+        # After ifdown of the logical WAN the candidate falls back to an
+        # up lower-layer device (eth0) but there is no IPv4 default route.
+        # internet.up must not believe this device is online.
+        self.add_netdev('eth0', True)
+        self.set_dev([('eth0', 10, 20)])
+        self.set_routes([])
+        wan = self.run_wan()
+        self.assertEqual(wan['ifname'], 'eth0')
+        self.assertEqual(wan['up'], '1')
+        self.assertEqual(wan['has_default'], '0')
 
 if __name__ == '__main__':
     unittest.main()

@@ -65,6 +65,7 @@ struct rpc_wifi_info {
 struct rpc_wan_info {
 	char     ifname[32];
 	bool     up;
+	bool     has_default;	/* chosen WAN holder has an IPv4 default route */
 	uint64_t rx_bytes;
 	uint64_t tx_bytes;
 	uint64_t rx_bps;
