@@ -97,6 +97,9 @@ define Package/fstools/install
 	$(INSTALL_DIR) $(1)/sbin $(1)/lib
 
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/sbin/mount_root $(1)/sbin/
+	# Upstream factoryreset is the UBI/overlay reset implementation expected
+	# by base-files' factoryreset wrapper and /etc/rc.button/reset.
+	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/sbin/factoryreset $(1)/sbin/jffs2reset
 	$(INSTALL_DATA) $(PKG_INSTALL_DIR)/usr/lib/libfstools.so $(1)/lib/
 endef
 

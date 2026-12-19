@@ -453,8 +453,9 @@ fttr_i2c: &i2c1 {
 
 			/*
 			 * XMAC3: 2.5G SFP/RTL8221B RJ45 Combo user port (lan1).
-			 * The SGM7300AN mux selects either the SFP cage (SEL=1)
-			 * or the RTL8221B copper PHY (SEL=0).
+			 * Verified on G100S-17N3: the SGM7300AN mux selects the
+			 * SFP cage with SEL=0 and the RTL8221B copper PHY with
+			 * SEL=1 (the earlier G100P handover polarity was wrong).
 			 */
 			zx201_lan: port@3 {
 				reg = <3>;

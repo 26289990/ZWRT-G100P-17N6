@@ -76,9 +76,6 @@ HOST_LN="$(subst ${STAGING_DIR_HOST},$${STAGING_DIR_HOST},$(LN))"
 
 	$${HOST_SED} 's#"/opt"#"/overlay/upper/opt/docker"#' "$${IPKG_INSTROOT}/usr/lib/lua/luci/model/cbi/admin_system/fstab/mount.lua"
 
-	rm -f "$${IPKG_INSTROOT}/sbin/jffs2reset"
-	$${HOST_LN} /sbin/firstboot "$${IPKG_INSTROOT}/sbin/jffs2reset"
-
 	for h in \
 		"$${IPKG_INSTROOT}/usr/lib/lua/luci/view/themes/argon/header.htm" \
 		"$${IPKG_INSTROOT}/usr/lib/lua/luci/view/themes/argon_dark/header.htm" \
