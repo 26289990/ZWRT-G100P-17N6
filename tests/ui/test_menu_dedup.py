@@ -99,6 +99,14 @@ class MenuDedup(unittest.TestCase):
         # Keep a source-level contract too: the mock test in tests/release/test_dual.py
         # covers the positive/negative rootfs listing paths.
 
+    def test_home_detail_modals_do_not_add_duplicate_navigation_entries(self):
+        """Detail modals are read-only; every function has exactly one entry."""
+        home = (ZTE / "luci-app-zte-home/htdocs/luci-static/resources/view/zte-home/index.js").read_text(encoding="utf-8")
+        self.assertNotIn("appendJumpButton(", home)
+        self.assertNotIn("appendRouteJump(", home)
+        for label in ("打开硬件加速", "查看内存详情", "查看温度传感器", "查看处理器状态", "查看硬件状态"):
+            self.assertNotIn(label, home)
+
 
 if __name__ == "__main__":
     unittest.main()

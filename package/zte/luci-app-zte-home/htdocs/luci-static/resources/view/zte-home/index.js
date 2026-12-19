@@ -2574,27 +2574,6 @@ return view.extend({
 			parent.appendChild(dl);
 		}
 
-		function appendJumpButton(parent, iconKey, label, onClick) {
-			parent.appendChild(el('button', {
-				type: 'button',
-				'class': 'jump',
-				onClick: onClick
-			}, [
-				makeIcon(iconKey),
-				label,
-				makeIcon('right')
-			]));
-		}
-
-		function appendRouteJump(parent, routeKey, customLabel) {
-			var meta = ROUTE_META[routeKey];
-			if (!meta)
-				return;
-			appendJumpButton(parent, meta.icon, customLabel || ('打开' + meta.title), function() {
-				navigateToKey(routeKey);
-			});
-		}
-
 		function openDetailModal(key) {
 			setMobileMenu(false);
 			closeDialog(refs.finderDialog);
@@ -2651,10 +2630,6 @@ return view.extend({
 					refs.detailBody.appendChild(listWrap);
 				}
 
-				appendJumpButton(refs.detailBody, 'clients', '打开 DHCP 与租约管理', function() {
-					window.location.href = luciUrl('admin/network/dhcp');
-				});
-				appendRouteJump(refs.detailBody, 'apps', '查看应用流量统计');
 			} else if (key === 'os') {
 				title = '系统与固件';
 				ico = 'settings';
@@ -2672,12 +2647,6 @@ return view.extend({
 					[ '固件更新状态', otaHasUp && otaLatest ? ('可升级至 v' + String(otaLatest).replace(/^v/i, '')) : '已是最新版本' ]
 				]);
 
-				appendJumpButton(refs.detailBody, 'download', otaHasUp ? ('立即升级至 v' + String(otaLatest).replace(/^v/i, '')) : '检查固件在线更新 (OTA)', function() {
-					openOtaDialog();
-				});
-				appendJumpButton(refs.detailBody, 'settings', '打开备份与手动刷写', function() {
-					window.location.href = luciUrl('admin/system/flash');
-				});
 			} else if (key === 'pon') {
 				title = fmtPonModeLabel(pon.mode);
 				ico = 'pon';
@@ -2693,8 +2662,6 @@ return view.extend({
 					[ '认证状态', pon.loid_auth_status != null ? (Number(pon.loid_auth_status) === 1 ? '认证通过' : ('状态 ' + pon.loid_auth_status)) : '--' ],
 					[ '广域网接口', wan.ifname ? String(wan.ifname) : '--' ]
 				]);
-				appendRouteJump(refs.detailBody, 'pon');
-				appendRouteJump(refs.detailBody, 'diag');
 			} else if (key === 'accel') {
 				title = '硬件加速';
 				ico = 'bolt';
@@ -2723,7 +2690,6 @@ return view.extend({
 					]);
 				}
 				appendSection(refs.detailBody, '硬件转发引擎', accelPairs);
-				appendRouteJump(refs.detailBody, 'accel');
 			} else if (key === 'gateway') {
 				title = dev.model ? String(dev.model) : '网关概览';
 				ico = 'onu';
@@ -2735,9 +2701,6 @@ return view.extend({
 					[ '无线终端', (clients.wireless != null ? clients.wireless : 0) + ' 台' ],
 					[ '广域网状态', wan.up ? ((wan.ifname || 'WAN') + ' 已连接') : '未连接' ]
 				]);
-				appendJumpButton(refs.detailBody, 'clients', '查看终端设备列表', function() { openDetailModal('clients'); });
-				appendRouteJump(refs.detailBody, 'wan');
-				appendRouteJump(refs.detailBody, 'wifi');
 			} else if (key === 'wifi') {
 				title = 'Wi-Fi 7 无线';
 				ico = 'wifi';
@@ -2750,8 +2713,6 @@ return view.extend({
 					[ '5 GHz 温度', therm.wifi5_c != null ? (Number(therm.wifi5_c).toFixed(1) + ' °C') : '--' ],
 					[ '2.4 GHz 温度', therm.wifi24_c != null ? (Number(therm.wifi24_c).toFixed(1) + ' °C') : '--' ]
 				]);
-				appendRouteJump(refs.detailBody, 'wifi');
-				appendRouteJump(refs.detailBody, 'mesh');
 			} else if (key === 'chain') {
 				title = '全光链路详情';
 				ico = 'network';
@@ -2768,9 +2729,6 @@ return view.extend({
 					[ '无线终端', (clients.wireless != null ? clients.wireless : 0) + ' 台' ],
 					[ '无线硬件卸载', wifi.woe_enabled === true ? '已激活' : '未激活' ]
 				]);
-				appendRouteJump(refs.detailBody, 'pon');
-				appendRouteJump(refs.detailBody, 'accel');
-				appendRouteJump(refs.detailBody, 'wifi');
 			} else if (key === 'snapshot') {
 				title = '数据快照';
 				ico = 'clock';
@@ -2782,7 +2740,6 @@ return view.extend({
 					[ '刷新频率', '每 2 秒' ],
 					[ '广域网接口', wan.ifname ? String(wan.ifname) : '--' ]
 				]);
-				appendJumpButton(refs.detailBody, 'settings', '查看系统与固件信息', function() { openDetailModal('os'); });
 			} else if (key === 'hardware') {
 				title = '硬件状态';
 				ico = 'cpu';
@@ -2800,9 +2757,6 @@ return view.extend({
 					[ '用户态 / 内核态', (cpu.usr_pct != null ? cpu.usr_pct + '%' : '--') + ' / ' + (cpu.sys_pct != null ? cpu.sys_pct + '%' : '--') ],
 					[ '平均负载 (1 / 5 / 15m)', (cpu.load1 || '--') + ' / ' + (cpu.load5 || '--') + ' / ' + (cpu.load15 || '--') ]
 				]);
-				appendJumpButton(refs.detailBody, 'cpu', '查看内存详情', function() { openDetailModal('memory'); });
-				appendJumpButton(refs.detailBody, 'activity', '查看温度传感器', function() { openDetailModal('temp'); });
-				appendRouteJump(refs.detailBody, 'accel');
 			} else if (key === 'memory') {
 				title = '内存状态';
 				ico = 'cpu';
@@ -2819,7 +2773,6 @@ return view.extend({
 					[ '压缩实际占用', mem.zram_physical_bytes == null ? '--' : fmtBytes(mem.zram_physical_bytes) ],
 					[ '节省物理内存', mem.zram_saved_bytes == null ? '--' : fmtBytes(mem.zram_saved_bytes) ]
 				]);
-				appendJumpButton(refs.detailBody, 'cpu', '查看处理器状态', function() { openDetailModal('hardware'); });
 			} else if (key === 'temp') {
 				title = '设备温度';
 				ico = 'activity';
@@ -2830,8 +2783,6 @@ return view.extend({
 					[ '2.4 GHz 射频', tc(therm.wifi24_c) ],
 					[ '光模块', tc(therm.optical_c) ]
 				]);
-				appendJumpButton(refs.detailBody, 'cpu', '查看硬件状态', function() { openDetailModal('hardware'); });
-				appendRouteJump(refs.detailBody, 'wifi');
 			} else if (key === 'ports') {
 				title = '物理接口';
 				ico = 'jack';
@@ -2846,8 +2797,6 @@ return view.extend({
 				appendSection(refs.detailBody, '外部存储接口', [
 					[ 'USB 3.0', usbItem.up ? ((usbItem.device || '已挂载') + (usbItem.mountpoint ? (' · ' + usbItem.mountpoint) : '')) : '未接入' ]
 				]);
-				appendRouteJump(refs.detailBody, 'wan');
-				appendRouteJump(refs.detailBody, 'share');
 			} else if (key.indexOf('port') === 0) {
 				var pidx = Number(key.slice(4));
 				var pAll = getNormalizedPorts(d);
@@ -2861,7 +2810,6 @@ return view.extend({
 						[ '设备分区', pObj.device || '--' ],
 						[ '挂载路径', pObj.mountpoint || '--' ]
 					]);
-					appendRouteJump(refs.detailBody, 'share');
 				} else {
 					var pMuted = pObj.comboMuted === true || (pObj.kind === 'sfp' && !pObj.up && pObj.sub === '复用中');
 					var pInserted = pObj.kind === 'sfp' && !pObj.up && pObj.sub === '已插入';
@@ -2874,7 +2822,6 @@ return view.extend({
 						[ '实时下行 / 上行', fmtSpeedBps(pObj.rx_bps) + ' / ' + fmtSpeedBps(pObj.tx_bps) ],
 						[ '累计下行 / 上行', fmtBytes(pObj.rx_bytes) + ' / ' + fmtBytes(pObj.tx_bytes) ]
 					]);
-					appendRouteJump(refs.detailBody, pObj.route);
 				}
 			} else if (key.indexOf('app') === 0) {
 				var aidx = Number(key.slice(3));
@@ -2891,7 +2838,6 @@ return view.extend({
 				} else {
 					refs.detailBody.appendChild(el('p', { text: '该应用当前暂无活跃数据。' }));
 				}
-				appendRouteJump(refs.detailBody, 'apps', '前往应用流量统计');
 			}
 
 			refs.detailTitle.textContent = title;
