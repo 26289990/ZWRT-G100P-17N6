@@ -3,28 +3,29 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
 ---
 --- a/drivers/net/ethernet/zte/zx279133-host.c
 +++ b/drivers/net/ethernet/zte/zx279133-host.c
-@@ -84,6 +84,7 @@ struct zx279133_host_manager {
- 	u8 policy_watch[32][ETH_ALEN];
- 	/* All allocation and hardware operations hold supplier datapath_lock. */
- 	DECLARE_BITMAP(zcam_used, ZX279133_ZCAM_SLOTS);
+@@ -87,6 +87,7 @@ struct zx279133_host_manager {
+ 	u8 zcam_cells;
+ 	u16 zcam_slots;
+ 	u32 host_age_base;
 +	atomic_t zcam_occupied;
  	struct notifier_block netdev_nb;
  	struct notifier_block inetaddr_nb;
  #if IS_ENABLED(CONFIG_IPV6)
-@@ -152,6 +153,7 @@ static int zx279133_hosts_zcam_alloc_key_raw(struct zx279133_host_manager *manag
- 			slot = zx279133_zcam_slot(block, cell, *zaddr);
+@@ -156,6 +157,7 @@ static int zx279133_hosts_zcam_alloc_key_raw(struct zx279133_host_manager *manag
+ 			slot = zx279133_zcam_slot(manager, block, cell, *zaddr);
  			if (test_and_set_bit(slot, manager->zcam_used))
  				continue;
 +			atomic_inc(&manager->zcam_occupied);
  			*zblock = block;
  			*zcell = cell;
  			return 0;
-@@ -202,7 +204,17 @@ void zx279133_hosts_zcam_release(struct zx279133_host_manager *manager,
- {
- 	if (WARN_ON_ONCE(block >= ZX279133_ZCAM_BLOCKS || cell >= ZX279133_ZCAM_CELLS))
+@@ -207,8 +209,17 @@ void zx279133_hosts_zcam_release(struct zx279133_host_manager *manager,
+ 	if (WARN_ON_ONCE(block >= ZX279133_ZCAM_BLOCKS ||
+ 			 cell >= manager->zcam_cells))
  		return;
--	clear_bit(zx279133_zcam_slot(block, cell, addr), manager->zcam_used);
-+	if (test_and_clear_bit(zx279133_zcam_slot(block, cell, addr),
+-	clear_bit(zx279133_zcam_slot(manager, block, cell, addr),
+-		  manager->zcam_used);
++	if (test_and_clear_bit(zx279133_zcam_slot(manager, block, cell, addr),
 +			       manager->zcam_used))
 +		atomic_dec(&manager->zcam_occupied);
 +}
@@ -33,12 +34,12 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
 +				 u32 *used, u32 *capacity)
 +{
 +	/* A concurrent release may already have made its slot reusable. */
-+	*capacity = ZX279133_ZCAM_SLOTS;
++	*capacity = zx279133_hosts_zcam_slots(manager);
 +	*used = min_t(u32, atomic_read(&manager->zcam_occupied), *capacity);
  }
  
- static u32 zx279133_host_age_id(const struct zte_nppt_host *host)
-@@ -1590,6 +1602,7 @@ struct zx279133_host_manager *zx279133_hosts_create(struct zte_nppt *np, struct
+ static u32 zx279133_host_age_id(const struct zx279133_host_manager *manager,
+@@ -1609,6 +1620,7 @@ struct zx279133_host_manager *zx279133_hosts_create(struct zte_nppt *np, struct
  	INIT_WORK(&manager->sync_work, zx279133_hosts_sync_work);
  	INIT_WORK(&manager->l2_sync_work, zx279133_hosts_l2_sync_work);
  	INIT_DELAYED_WORK(&manager->age_work, zx279133_hosts_age_work);
@@ -48,10 +49,10 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  	manager->netdev_nb.notifier_call = zx279133_hosts_netdev_event;
 --- a/drivers/net/ethernet/zte/zx279133-host.h
 +++ b/drivers/net/ethernet/zte/zx279133-host.h
-@@ -32,6 +32,8 @@ struct zte_nppt_host *zx279133_host_get(struct zx279133_host_manager *manager,
- int zx279133_host_put(struct zx279133_host_manager *manager,
- 		      struct zte_nppt_host *host);
+@@ -34,6 +34,8 @@ int zx279133_host_put(struct zx279133_host_manager *manager,
  unsigned int zx279133_hosts_zcam_used(struct zx279133_host_manager *manager);
+ unsigned int zx279133_hosts_zcam_slots(struct zx279133_host_manager *manager);
+ bool zx279133_nppt_is_zx279132(struct zte_nppt *np);
 +void zx279133_hosts_zcam_summary(struct zx279133_host_manager *manager,
 +				 u32 *used, u32 *capacity);
  void zx279133_hosts_show(struct zx279133_host_manager *manager, struct seq_file *s);
@@ -82,7 +83,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  			    !zx279133_multi_sync_port_modes(eth, target))
  				zx279133_np_set_global_wan_port(eth, target);
  		} else {
-@@ -1635,6 +1645,9 @@ static int zx279133_eth_probe(struct platform_device *pdev)
+@@ -1703,6 +1713,9 @@ static int zx279133_eth_probe(struct platform_device *pdev)
  	eth->is_zx279132 = of_device_is_compatible(dev->of_node,
  						    "zte,zx279132-nppt");
  	eth->active_global_wan_port = ZX279133_WAN_PORT_NONE;
@@ -94,7 +95,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  		struct device_node *pon_np =
 --- a/drivers/net/ethernet/zte/zx279133-np.c
 +++ b/drivers/net/ethernet/zte/zx279133-np.c
-@@ -2138,6 +2138,112 @@ static const struct file_operations zx279133_idm_rx_ordered_fops = {
+@@ -2139,6 +2139,112 @@ static const struct file_operations zx279133_idm_rx_ordered_fops = {
  	.llseek = default_llseek,
  };
  
@@ -207,7 +208,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  int zx279133_wanid_debugfs_init(struct zx279133_eth *eth)
  {
  	struct dentry *dentry, *tm_dentry, *l2_dentry, *mc_dentry;
-@@ -2155,6 +2261,9 @@ int zx279133_wanid_debugfs_init(struct zx279133_eth *eth)
+@@ -2156,6 +2262,9 @@ int zx279133_wanid_debugfs_init(struct zx279133_eth *eth)
  		debugfs_create_file("idm_rx_ordered", 0644,
  				    eth->np_debugfs_dir, eth,
  				    &zx279133_idm_rx_ordered_fops);
@@ -217,7 +218,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  	}
  
  	dentry = debugfs_create_file("zx279133-wanid", 0400, NULL, eth,
-@@ -2816,8 +2925,8 @@ bool zx279133_multi_hw_port_present(const struct zx279133_eth *eth, u8 hw_port)
+@@ -2991,8 +3100,8 @@ bool zx279133_multi_hw_port_present(const struct zx279133_eth *eth, u8 hw_port)
  }
  EXPORT_SYMBOL_GPL(zx279133_multi_hw_port_present);
  
@@ -228,7 +229,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  {
  	int p;
  
-@@ -2879,14 +2988,22 @@ static bool zx279133_multi_pon_port_link_up(const struct zx279133_eth *eth)
+@@ -3054,14 +3163,22 @@ static bool zx279133_multi_pon_port_link_up(const struct zx279133_eth *eth)
  	return up;
  }
  
@@ -254,7 +255,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  	if (eth->has_pon_port) {
  		/*
  		 * Keep PON as the primary USCH/UOPC WAN port when any pure-L2
-@@ -2931,6 +3048,12 @@ u8 zx279133_multi_active_wan_port(const struct zx279133_eth *eth)
+@@ -3106,6 +3223,12 @@ u8 zx279133_multi_active_wan_port(const struct zx279133_eth *eth)
  	return eth->has_pon_port ? pon_port : ZX279133_WAN_PORT_NONE;
  }
  
@@ -267,7 +268,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  int zx279133_np_set_global_wan_port(struct zx279133_eth *eth, u8 hw_port)
  {
  	bool no_wan;
-@@ -3334,6 +3457,9 @@ static int zx279133_multi_port_wan_apply_mask_locked(struct zx279133_eth *eth,
+@@ -3509,6 +3632,9 @@ static int zx279133_multi_port_wan_apply_mask_locked(struct zx279133_eth *eth,
  {
  	unsigned long old_mask = READ_ONCE(eth->multi_wan_ports);
  	unsigned long changed = old_mask ^ new_mask;
@@ -277,7 +278,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  	int ret = 0;
  
  	lockdep_assert_held(&eth->datapath_lock);
-@@ -3342,8 +3468,16 @@ static int zx279133_multi_port_wan_apply_mask_locked(struct zx279133_eth *eth,
+@@ -3517,8 +3643,16 @@ static int zx279133_multi_port_wan_apply_mask_locked(struct zx279133_eth *eth,
  		if (eth->hardware_prepared) {
  			u8 target = zx279133_multi_active_wan_port(eth);
  
@@ -296,7 +297,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  				if (!ret)
  					ret = zx279133_multi_sync_port_modes(
  						eth, target);
-@@ -3359,8 +3493,21 @@ static int zx279133_multi_port_wan_apply_mask_locked(struct zx279133_eth *eth,
+@@ -3534,8 +3668,21 @@ static int zx279133_multi_port_wan_apply_mask_locked(struct zx279133_eth *eth,
  		return ret;
  	}
  
@@ -322,7 +323,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  
 --- a/drivers/net/ethernet/zte/zx279133-offload-api.c
 +++ b/drivers/net/ethernet/zte/zx279133-offload-api.c
-@@ -411,6 +411,137 @@ int zx279133_flow_offload_reset(struct zx279133_eth *eth)
+@@ -425,6 +425,137 @@ int zx279133_flow_offload_reset(struct zx279133_eth *eth)
  	return ret;
  }
  
@@ -460,7 +461,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  void zx279133_flow_offload_sqm_sync(struct zx279133_eth *eth, bool enabled)
  {
  	struct zte_nppt *np = eth ? eth->flow_offload : NULL;
-@@ -3077,9 +3208,20 @@ static void zx279133_l2br_sync_locked(struct zte_nppt *np, int reset_status)
+@@ -3154,9 +3285,20 @@ static void zx279133_l2br_sync_locked(struct zte_nppt *np, int reset_status)
  
  	target = zx279133_multi_active_wan_port(eth);
  	if (target != READ_ONCE(eth->active_global_wan_port)) {
@@ -484,7 +485,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  
  		if (can_switch) {
  			if (!zx279133_multi_sync_port_modes(eth, target))
-@@ -4555,6 +4697,30 @@ static ssize_t offload_info_show(struct device *dev,
+@@ -4632,6 +4774,30 @@ static ssize_t offload_info_show(struct device *dev,
  }
  static DEVICE_ATTR_RO(offload_info);
  
@@ -515,7 +516,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  /*
   * wan_ports: the LAN ports switched to WAN-type, by name. Writing
   * "<port> 1" switches one, "<port> 0" switches it back; userspace does it
-@@ -4680,6 +4846,7 @@ static DEVICE_ATTR_RW(wan_ports);
+@@ -4757,6 +4923,7 @@ static DEVICE_ATTR_RW(wan_ports);
  static struct attribute *zx279133_wan_ports_attrs[] = {
  	&dev_attr_wan_ports.attr,
  	&dev_attr_offload_info.attr,
@@ -525,8 +526,8 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  
 --- a/drivers/net/ethernet/zte/zx279133-offload.c
 +++ b/drivers/net/ethernet/zte/zx279133-offload.c
-@@ -244,6 +244,8 @@ struct zx279133_flow_spec {
- 	u32 tun_hl[2];
+@@ -256,6 +256,8 @@ struct zx279133_flow_spec {
+ 	};
  	enum zx279133_flow_port ingress;
  	enum zx279133_flow_port egress;
 +	int ingress_base_ifindex;
@@ -534,26 +535,32 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  	u16 egress_mtu;
  	u16 gemport;
  	u16 pppoe_sid;
-@@ -263,6 +265,7 @@ struct zx279133_stat_group;
- struct zx279133_flow_entry {
- 	struct zx279133_stat_group *stat_group;
- 	bool rx_counted;
-+	unsigned long cookie;
- #ifdef CONFIG_DEBUG_FS
- 	unsigned long debug_cookie;
- 	u64 debug_generation;
-@@ -287,6 +290,7 @@ struct zx279133_flow_entry {
- 	u16 ikey;
- 	u16 stat;
+@@ -299,6 +301,14 @@ struct zx279133_flow_entry {
+ 	u8 zcell;
+ 	u8 zaddr;
  	u8 wanid;
 +	u16 wan_sid; /* Fits the existing padding before host, even on 32-bit. */
- 	struct zte_nppt_host *host;
- 	possible_net_t net;
- 	/* The flowtable the entry came from. */
-@@ -316,8 +320,16 @@ struct zx279133_flow_entry {
- 	bool reply_indexed;
- 	bool full;
- 	bool in_ddr;
++	struct zte_nppt_host *host;
++	possible_net_t net;
++	/* The flowtable the entry came from. */
++	const struct flow_block *fblock;
++	u64 packets;
++	u64 bytes;
++	unsigned long lastused;
+ 	u8 nat_users;
+ 	u8 tun_4in6;
+ 	u8 ddr_way:2;
+@@ -324,15 +334,16 @@ struct zx279133_flow_entry {
+ 	u8 reply_indexed:1;
+ 	u8 full:1;
+ 	u8 in_ddr:1;
+-	struct zte_nppt_host *host;
+-	possible_net_t net;
+-	/* The flowtable the entry came from. */
+-	const struct flow_block *fblock;
+-	u64 packets;
+-	u64 bytes;
+-	unsigned long lastused;
 +	struct hlist_node wan_node;
 +	struct hlist_node binding_node;
  };
@@ -567,17 +574,17 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  #define ZX279133_CLIENT_LIMITS 32
  #define ZX279133_CLIENT_CBS_DEFAULT 0 /* automatic, per-direction OEM rate formula */
  #define ZX279133_CLIENT_CBS_MIN 16384
-@@ -348,6 +360,9 @@ struct zx279133_flow_offload {
- 	/* Serializes software flow state and SE indirect accesses. */
- 	struct mutex lock;
- 	struct xarray flows;
+@@ -371,6 +382,9 @@ struct zx279133_flow_offload {
+ 	struct hlist_head *cookie_ht;
+ 	u32 cookie_ht_bits;
+ 	u32 cookie_ht_count;
 +	/* These two indexes cover live hardware owners, including quarantine. */
 +	struct hlist_head wan_buckets[ZTE_NPPT_WANID_COUNT];
 +	DECLARE_HASHTABLE(wan_bindings, 8);
  	struct rhashtable key_flows;
  	struct rhashtable reply_flows;
  	struct list_head block_cb_list;
-@@ -1171,6 +1186,16 @@ static bool zx279133_dsa_bridge_vlan_info(struct net_device *dev,
+@@ -1452,6 +1466,16 @@ static bool zx279133_dsa_bridge_vlan_info(struct net_device *dev,
  #endif
  }
  
@@ -594,7 +601,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  static int
  zx279133_flow_parse(struct zx279133_flow_offload *offload,
  		    struct net_device *bind_dev, struct flow_cls_offload *f,
-@@ -1283,6 +1308,7 @@ zx279133_flow_parse(struct zx279133_flow_offload *offload,
+@@ -1564,6 +1588,7 @@ zx279133_flow_parse(struct zx279133_flow_offload *offload,
  		rcu_read_lock();
  		idev = dev_get_by_index_rcu(dev_net(bind_dev),
  					    meta.key->ingress_ifindex);
@@ -602,7 +609,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  		*ingress = zte_nppt_dev_vlan_port(offload->np, idev,
  						  data->vlan.tagged ?
  						  data->vlan.vid : 0,
-@@ -1293,6 +1319,7 @@ zx279133_flow_parse(struct zx279133_flow_offload *offload,
+@@ -1574,6 +1599,7 @@ zx279133_flow_parse(struct zx279133_flow_offload *offload,
  								  &in_dsa_proto);
  		rcu_read_unlock();
  	} else {
@@ -610,7 +617,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  		*ingress = zte_nppt_dev_vlan_port(offload->np, idev,
  						  data->vlan.tagged ?
  						  data->vlan.vid : 0,
-@@ -1521,6 +1548,7 @@ zx279133_flow_parse(struct zx279133_flow_offload *offload,
+@@ -1802,6 +1828,7 @@ zx279133_flow_parse(struct zx279133_flow_offload *offload,
  		NL_SET_ERR_MSG_MOD(f->common.extack, "missing redirect or Ethernet rewrite");
  		return -EOPNOTSUPP;
  	}
@@ -618,7 +625,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  	/*
  	 * When L3 terminates directly on a VLAN-filtering bridge (no br.VID
  	 * upper) or another caller omits the switchdev ingress VLAN, an
-@@ -1893,6 +1921,8 @@ static bool zx279133_flow_spec_equal(const struct zx279133_flow_spec *a,
+@@ -2174,6 +2201,8 @@ static bool zx279133_flow_spec_equal(const struct zx279133_flow_spec *a,
  	       a->tun_4in6 == b->tun_4in6 &&
  	       a->nat_users == b->nat_users &&
  	       a->ingress == b->ingress && a->egress == b->egress &&
@@ -627,7 +634,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  	       a->gemport == b->gemport && a->pppoe_sid == b->pppoe_sid &&
  	       a->pon_host_vid == b->pon_host_vid &&
  	       a->pon_wire_vid == b->pon_wire_vid &&
-@@ -1999,6 +2029,8 @@ static bool zx279133_flow_spec_same_forwarding(const struct zx279133_flow_spec *
+@@ -2280,6 +2309,8 @@ static bool zx279133_flow_spec_same_forwarding(const struct zx279133_flow_spec *
  	       a->tun_4in6 == b->tun_4in6 &&
  	       a->nat_users == b->nat_users &&
  	       a->ingress == b->ingress && a->egress == b->egress &&
@@ -636,7 +643,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  	       a->gemport == b->gemport && a->pppoe_sid == b->pppoe_sid &&
  	       a->pon_host_vid == b->pon_host_vid &&
  	       a->pon_wire_vid == b->pon_wire_vid &&
-@@ -2164,6 +2196,41 @@ zx279133_flow_notify_sqm_queue(bool flowtable, unsigned long cookie,
+@@ -2446,6 +2477,41 @@ zx279133_flow_notify_sqm_queue(bool flowtable, unsigned long cookie,
  					   spec->data.egress_queue);
  }
  
@@ -678,15 +685,15 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
  				 struct zx279133_flow_block *block,
  				 struct flow_cls_offload *f)
-@@ -2216,6 +2283,7 @@ static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
+@@ -2498,6 +2564,7 @@ static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
  					spec.ip_proto);
  	if (spec.data.vlan.tagged)
  		zx279133_fast_key_vid(entry->key, spec.data.vlan.vid);
 +	entry->cookie = f->cookie;
  	entry->spec = spec;
+ 	entry->cookie = f->cookie;
  #ifdef CONFIG_DEBUG_FS
- 	{
-@@ -2420,6 +2488,7 @@ static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
+@@ -2696,6 +2763,7 @@ static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
  	}
  	if (entry->upstream) {
  		pppoe = spec.pppoe_sid;
@@ -694,7 +701,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  		/*
  		 * The LAN entry program does not take a PPPoE header off
  		 * either: the frames of a PPPoE session on a LAN port miss the
-@@ -2473,6 +2542,7 @@ static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
+@@ -2749,6 +2817,7 @@ static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
  			goto out_free;
  		}
  		pppoe = peer->pppoe;
@@ -702,7 +709,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  		if (pppoe && spec.tun_4in6 &&
  		    !READ_ONCE(tun_4in6_pppoe)) {
  			NL_SET_ERR_MSG_MOD(f->common.extack,
-@@ -2658,6 +2728,8 @@ static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
+@@ -2940,6 +3009,8 @@ static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
  			goto out_clear_ikey;
  		}
  	}
@@ -711,7 +718,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  	table_words = full ? ARRAY_SIZE(table) : ARRAY_SIZE(ikey) * 2;
  	ret = zx279133_flow_table_write(offload, entry, table, table_words);
  	if (ret) {
-@@ -2705,6 +2777,7 @@ static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
+@@ -2987,6 +3058,7 @@ static int zx279133_flow_replace(struct zx279133_flow_offload *offload,
  	return 0;
  
  out_clear_ikey:
@@ -719,24 +726,24 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  	if (entry->host && zte_nppt_host_put(offload->np, entry->host))
  		dev_warn(offload->dev, "Host cleanup retained a hardware resource\n");
  	if (!full) {
-@@ -2844,6 +2917,7 @@ static int zx279133_flow_entry_remove(struct zx279133_flow_offload *offload,
+@@ -3127,6 +3199,7 @@ static int zx279133_flow_entry_remove(struct zx279133_flow_offload *offload,
  	rhashtable_remove_fast(&offload->key_flows, &entry->key_node,
  			       zx279133_flow_key_ht_params);
  	zx279133_flow_entry_unindex(offload, entry);
 +	zx279133_wan_unindex(entry);
  	if (!retire)
- 		xa_erase(&offload->flows, cookie);
+ 		zx279133_flows_erase(offload, cookie);
  	zx279133_flow_slot_release(offload, entry);
-@@ -3883,6 +3957,8 @@ static void *zx279133_offload_attach(struct zte_nppt *np, struct device *dev)
- 	INIT_DELAYED_WORK(&offload->addr_work, zx279133_offload_addr_work);
- 	INIT_LIST_HEAD(&offload->instance_node);
- 	xa_init(&offload->flows);
+@@ -4262,6 +4335,8 @@ static void *zx279133_offload_attach(struct zte_nppt *np, struct device *dev)
+ 		ret = -ENOMEM;
+ 		goto bitmap;
+ 	}
 +	/* kzalloc already supplied empty hlist heads for all hardware slots. */
 +	hash_init(offload->wan_bindings);
  	hash_init(offload->stat_groups);
  	ret = rhashtable_init(&offload->key_flows, &zx279133_flow_key_ht_params);
  	if (ret)
-@@ -3936,6 +4012,152 @@ static int zx279133_offload_reset(void *priv)
+@@ -4322,6 +4397,155 @@ static int zx279133_offload_reset(void *priv)
  	return ret;
  }
  
@@ -754,7 +761,6 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
 +	struct zx279133_flow_offload *o = priv;
 +	struct zx279133_flow_entry *entry;
 +	struct hlist_node *next;
-+	unsigned long index;
 +	u32 count = 0;
 +	int ret = 0;
 +
@@ -770,9 +776,13 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
 +	}
 +	if (wanid < 0) {
 +		/* Only the explicit global reset also removes refused cookies. */
-+		xa_for_each(&o->flows, index, entry)
-+			if (!entry->retired &&
-+			    zx279133_retire_one(o, entry, &count))
++		struct zx279133_flow_entry *reset_entry;
++		struct hlist_node *reset_tmp;
++		u32 reset_bkt;
++
++		zx279133_flows_for_each_safe(o, reset_bkt, reset_tmp, reset_entry)
++			if (!reset_entry->retired &&
++			    zx279133_retire_one(o, reset_entry, &count))
 +				ret = -EIO;
 +		goto out;
 +	}
@@ -847,8 +857,8 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
 +{
 +	struct zx279133_flow_offload *offload = priv;
 +	struct zx279133_flow_entry *entry;
-+	unsigned long index;
-+	u32 count = 0;
++	struct hlist_node *tmp;
++	u32 bkt, count = 0;
 +	int ret = 0;
 +
 +	if (flushed)
@@ -861,19 +871,19 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
 +		mutex_unlock(&offload->lock);
 +		return -ENODEV;
 +	}
-+	xa_for_each(&offload->flows, index, entry) {
++	zx279133_flows_for_each_safe(offload, bkt, tmp, entry) {
 +		if (entry->retired)
 +			continue;
 +		if (entry->spec.ingress_base_ifindex != ifindex &&
 +		    entry->spec.egress_base_ifindex != ifindex)
 +			continue;
-+		if (!zx279133_flow_entry_remove(offload, entry, index, NULL,
-+						true)) {
++		if (!zx279133_flow_entry_remove(offload, entry, entry->cookie,
++						NULL, true)) {
 +			count++;
 +		} else {
 +			dev_warn(offload->dev,
 +				 "quarantined hardware flow %lu during ifindex %d flush\n",
-+				 index, ifindex);
++				 entry->cookie, ifindex);
 +			ret = -EIO;
 +		}
 +	}
@@ -889,7 +899,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  static int zx279133_offload_detach(void *priv)
  {
  	struct zx279133_flow_offload *offload = priv;
-@@ -4085,6 +4307,8 @@ static const struct zte_nppt_client_ops zx279133_offload_ops = {
+@@ -4473,6 +4697,8 @@ static const struct zte_nppt_client_ops zx279133_offload_ops = {
  	.evict_ext_meters = zx279133_offload_evict_ext_meters,
  	.reset = zx279133_offload_reset,
  	.resync = zx279133_offload_resync,
@@ -898,7 +908,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  };
  
  static struct zx279133_flow_offload *zx279133_ctl_acquire_offload(void)
-@@ -4449,6 +4673,30 @@ static long zx279133_ctl_ioctl(struct file *file, unsigned int cmd,
+@@ -4839,6 +5065,30 @@ static long zx279133_ctl_ioctl(struct file *file, unsigned int cmd,
  		}
  		break;
  	}
@@ -931,7 +941,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  
 --- a/drivers/net/ethernet/zte/zx279133.h
 +++ b/drivers/net/ethernet/zte/zx279133.h
-@@ -1513,6 +1513,10 @@ struct zx279133_eth {
+@@ -1536,6 +1536,10 @@ struct zx279133_eth {
  	bool se_age_done;
  #ifdef CONFIG_DEBUG_FS
  	struct dentry *np_debugfs_dir;
@@ -942,7 +952,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  #endif
  	bool ppu_mcode_prepared;
  	bool ppu_prolog_active;
-@@ -1855,6 +1859,10 @@ int zx279133_wan_port_bringup(struct zx279133_eth *eth);
+@@ -1894,6 +1898,10 @@ int zx279133_wan_port_bringup(struct zx279133_eth *eth);
  void zx279133_program_spa_uc_macs(struct zx279133_eth *eth);
  int zx279133_lan_vport_wan_set(struct zx279133_eth *eth, u16 vport, bool wan);
  bool zx279133_multi_hw_port_present(const struct zx279133_eth *eth, u8 hw_port);
@@ -953,7 +963,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  u8 zx279133_multi_active_wan_port(const struct zx279133_eth *eth);
  int zx279133_multi_sync_port_modes(struct zx279133_eth *eth, u8 active_wan);
  int zx279133_np_set_global_wan_port(struct zx279133_eth *eth, u8 hw_port);
-@@ -1891,6 +1899,13 @@ int zx279133_fast_age_read_clear(struct zx279133_eth *eth, u32 age,
+@@ -1932,6 +1940,13 @@ int zx279133_fast_age_sweep_bank0(struct zx279133_eth *eth, u32 *last_jiffies,
  int zx279133_flow_offload_init(struct zx279133_eth *eth);
  void zx279133_flow_offload_flush(struct zx279133_eth *eth);
  int zx279133_flow_offload_reset(struct zx279133_eth *eth);
@@ -969,7 +979,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  int zx279133_flow_offload_setup_tc(struct zx279133_eth *eth,
 --- a/include/linux/zte_nppt_offload.h
 +++ b/include/linux/zte_nppt_offload.h
-@@ -30,6 +30,7 @@ struct seq_file;
+@@ -42,6 +42,7 @@ struct seq_file;
  #define ZX279133_WANID_USER_SNAT6	BIT(1)
  #define ZX279133_WANID_USER_DNAT6	BIT(2)
  #define ZX279133_WANID_USER_4IN6	BIT(3)
@@ -977,7 +987,7 @@ Subject: [PATCH] net: zx279133: concurrent dual-WAN HW offload, WAN binding inde
  #define ZTE_NPPT_DDR_BYTES	0x01000000
  
  /* Implemented API primitives, not a claim about all silicon capabilities. */
-@@ -118,6 +119,8 @@ struct zte_nppt_client_ops {
+@@ -135,6 +136,8 @@ struct zte_nppt_client_ops {
  	/* Existing topology worker, after successful invalidation/drain. */
  	void (*resync)(void *client);
  	void (*evict_ext_meters)(void *client);
