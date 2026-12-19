@@ -1621,7 +1621,9 @@ return view.extend({
 			 * LAN1 is a 2.5G Combo jack shared between the RTL8221B RJ45 PHY
 			 * and the SFP cage through the SGM7300AN mux. When the kernel
 			 * reports sfp_combo, surface the cage as its own port card and
-			 * mark whichever side is currently muxed away as "复用中".
+			 * mark whichever side is currently muxed away with its
+			 * occupying side, so the inactive SFP card does not look
+			 * like an active SFP link when LAN1 is in use.
 			 */
 			var l1Rec = byName.lan1 || rawPorts[1] || {};
 			var l1Up = l1Rec.up === true;
@@ -1629,7 +1631,7 @@ return view.extend({
 			if (hasSfp) {
 				var sfpUp = sfpActive && l1Up;
 				var sfpSub = sfpActive ? fmtPortSpeed(l1Sp, sfpUp) :
-					(l1Up ? '复用中' : (sfpPresent ? '已插入' : '未连接'));
+					(l1Up ? 'LAN1占用' : (sfpPresent ? '已插入' : '未连接'));
 				list.push({
 					idx: list.length,
 					key: 'sfp',
@@ -1678,7 +1680,7 @@ return view.extend({
 				if (n === 1 && sfpActive) {
 					lanItem.comboMuted = true;
 					lanItem.up = false;
-					lanItem.sub = '复用中';
+					lanItem.sub = 'SFP占用';
 					lanItem.speed = 0;
 					lanItem.duplex = '';
 					lanItem.rx_bps = 0;
@@ -2812,12 +2814,13 @@ return view.extend({
 						[ '挂载路径', pObj.mountpoint || '--' ]
 					]);
 				} else {
-					var pMuted = pObj.comboMuted === true || (pObj.kind === 'sfp' && !pObj.up && pObj.sub === '复用中');
+					var pMuted = pObj.comboMuted === true || (pObj.kind === 'sfp' && !pObj.up && (pObj.sub === '复用中' || pObj.sub === 'LAN1占用'));
 					var pInserted = pObj.kind === 'sfp' && !pObj.up && pObj.sub === '已插入';
+					var pMutedLabel = (pObj.sub === 'LAN1占用' || pObj.sub === 'SFP占用') ? pObj.sub : '复用中';
 					appendSection(refs.detailBody, '物理接口详情', [
 						[ '接口名称', pObj.label ],
 						[ '接口规格', pObj.cap || '--' ],
-						[ '连接状态', pObj.up ? '已连接' : (pMuted ? '复用中' : (pInserted ? '已插入' : '未连接')) ],
+						[ '连接状态', pObj.up ? '已连接' : (pMuted ? pMutedLabel : (pInserted ? '已插入' : '未连接')) ],
 						[ '协商速率', pObj.up ? pObj.sub : '--' ],
 						[ '双工模式', pObj.duplex ? (pObj.duplex === 'full' ? '全双工' : String(pObj.duplex)) : '--' ],
 						[ '实时下行 / 上行', fmtSpeedBps(pObj.rx_bps) + ' / ' + fmtSpeedBps(pObj.tx_bps) ],
