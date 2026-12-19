@@ -285,7 +285,7 @@ fn test_mac_normalization_and_migration() {
     let ctx = td.ctx();
     let mut uci = UciStore::new(&ctx);
     assert!(migrate_legacy_pon_mac(&ctx, &mut uci, "pon"));
-    assert_eq!(uci.get("pon.main.pon_mac"), None);
+    assert!(uci.get("pon.main.pon_mac").is_some(), "custom PON MAC must survive migration");
     let net = uci.load_package("network");
     let pon_dev_sec = net
         .sections

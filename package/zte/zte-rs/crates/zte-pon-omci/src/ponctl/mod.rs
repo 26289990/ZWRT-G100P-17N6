@@ -509,6 +509,12 @@ fn cmd_apply_mac(pon_cfg_path: &str, refresh: bool) -> i32 {
             "base={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
             base[0], base[1], base[2], base[3], base[4], base[5]
         );
+        let default_pon = mac_add_offset(&base, 8);
+        print!(
+            " pon_default={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+            default_pon[0], default_pon[1], default_pon[2],
+            default_pon[3], default_pon[4], default_pon[5]
+        );
     } else {
         print!("base=none");
     }
@@ -519,11 +525,16 @@ fn cmd_apply_mac(pon_cfg_path: &str, refresh: bool) -> i32 {
 
     let pon_name = find_pon_netdev_name();
     if let Some(ref pname) = pon_name {
-        let custom_pon = ucfg.pon_mac_set;
+        /* A stored factory MAC (the old default) is not a custom PON MAC:
+         * the label PON address is factory + 8. */
+        let custom_pon = ucfg.pon_mac_set &&
+            base_opt.map_or(true, |b| ucfg.pon_mac_bytes != b);
         let mac = if custom_pon {
             ucfg.pon_mac_bytes
         } else {
-            mac_add_offset(&base_opt.unwrap_or([0; 6]), 0)
+            /* Label layout: PON is factory + 8, while the base/label MAC
+             * belongs to br-lan. */
+            mac_add_offset(&base_opt.unwrap_or([0; 6]), 8)
         };
         used_macs.push(mac);
         match set_iface_mac(sock, pname, &mac) {
@@ -614,18 +625,31 @@ fn cmd_apply_mac(pon_cfg_path: &str, refresh: bool) -> i32 {
             }
         }
 
-        let mut br_off = 8u32;
-        let br_mac = loop {
-            let mut candidate = mac_add_offset(&base, br_off);
-            br_off += 1;
-            candidate[0] = (candidate[0] | 0x02) & 0xfe;
-            if !used_macs.contains(&candidate) {
-                break candidate;
-            }
-        };
+        /* The label MAC (factory + 0) is the br-lan address.  Keep the
+         * historical locally-administered base+8 only as a collision
+         * fallback when a user explicitly assigned base to PON. */
+        let mut br_mac = mac_add_offset(&base, 0);
+        if used_macs.contains(&br_mac) {
+            let mut br_off = 8u32;
+            br_mac = loop {
+                let mut candidate = mac_add_offset(&base, br_off);
+                br_off += 1;
+                candidate[0] = (candidate[0] | 0x02) & 0xfe;
+                if !used_macs.contains(&candidate) {
+                    break candidate;
+                }
+            };
+        }
         print!(
             " br_lan_la={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
             br_mac[0], br_mac[1], br_mac[2], br_mac[3], br_mac[4], br_mac[5]
+        );
+        let mut legacy_br = mac_add_offset(&base, 8);
+        legacy_br[0] = (legacy_br[0] | 0x02) & 0xfe;
+        print!(
+            " br_lan_legacy={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+            legacy_br[0], legacy_br[1], legacy_br[2],
+            legacy_br[3], legacy_br[4], legacy_br[5]
         );
     }
 

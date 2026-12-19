@@ -4,12 +4,12 @@
 # Apply factory base MAC from "parameter tags" (TAGH0201 tag 0x0100) to all
 # ZTE ZX279133/ZX279132 PON ONUs after kmodloader (boot=10) and strictly before
 # netifd (network=20) creates br-lan and pon.<vid>:
-#   pon    = factory_mac + 0
+#   pon    = factory_mac + 8      (label PON MAC; base+8 is reserved for PON)
 #   lan1   = factory_mac + 1
 #   ...
 #   lanN   = factory_mac + N
 #   eth0   = factory_mac + (N + 1)   (non-lanN direct ports, e.g. SG350H 2.5G)
-#   br-lan = LA(factory_mac + 8)     (dedicated bridge MAC, collision-free)
+#   br-lan = factory_mac             (label MAC; old LA(base+8) is migrated)
 
 START=15
 
@@ -20,18 +20,45 @@ has_pon_hardware() {
 	[ -d /sys/bus/platform/drivers/zx279133-pon ]
 }
 
+restore_pon_mac_from_network() {
+	local sec name mac
+
+	[ -f /etc/config/pon ] || return 0
+	[ -n "$(uci -q get pon.main.macaddr 2>/dev/null || true)" ] && return 0
+	[ -f /etc/config/network ] || return 0
+	for sec in $(uci -q show network | sed -n 's/^\(network\.[^.=]*\)=device$/\1/p'); do
+		[ "$(uci -q get "$sec.name")" = "pon" ] || continue
+		mac="$(uci -q get "$sec.macaddr" 2>/dev/null || true)"
+		mac="$(printf '%s' "$mac" | tr -d ' \t\r\n' | tr 'a-f' 'A-F')"
+		case "$mac" in
+		?[02468ACE]:??:??:??:??:??)
+			[ "$mac" = "00:00:00:00:00:00" ] && return 0
+			uci -q set "pon.main.macaddr=$mac" && uci -q commit pon
+			;;
+		esac
+		return 0
+	done
+}
+
 sync_br_lan_uci_mac() {
 	local out="$1"
-	local br_mac="" tok val sec name m seen="" dup_macs="" port_macs="" dirty=0
+	local br_mac="" legacy_mac="" tok val sec name m set_br="" seen="" dup_macs="" port_macs="" dirty=0
 
 	for tok in $out; do
 		case "$tok" in
 		br_lan_la=*)
 			br_mac="${tok#br_lan_la=}"
 			;;
+		br_lan_legacy=*)
+			legacy_mac="${tok#br_lan_legacy=}"
+			legacy_mac="$(printf '%s' "$legacy_mac" | tr 'A-F' 'a-f')"
+			;;
 		base=*)
-			val="$(printf '%s' "${tok#base=}" | tr 'A-F' 'a-f')"
-			[ -n "$val" ] && [ "$val" != "none" ] && port_macs="$port_macs $val"
+			# factory_mac/base is the label MAC and is intentionally
+			# allowed on br-lan; do not add it to port_macs.
+			;;
+		pon_default=*)
+			# Informational default; not a physical port MAC.
 			;;
 		*=*)
 			val="${tok#*=}"
@@ -70,16 +97,21 @@ sync_br_lan_uci_mac() {
 		name="$(uci -q get "$sec.name")"
 		if [ "$name" = "br-lan" ]; then
 			m="$(uci -q get "$sec.macaddr" | tr 'A-F' 'a-f')"
+			set_br=0
 			if [ -z "$m" ]; then
-				uci -q set "$sec.macaddr=$br_mac"
-				dirty=1
+				set_br=1
+			elif [ -n "$legacy_mac" ] && [ "$m" = "$legacy_mac" ]; then
+				# Migrate the old wrong default LA(base+8), while
+				# preserving an explicit non-colliding custom br-lan.
+				set_br=1
 			else
 				case " $port_macs " in
-				*" $m "*)
-					uci -q set "$sec.macaddr=$br_mac"
-					dirty=1
-					;;
+				*" $m "*) set_br=1 ;;
 				esac
+			fi
+			if [ "$set_br" = 1 ] && [ "$m" != "$br_mac" ]; then
+				uci -q set "$sec.macaddr=$br_mac"
+				dirty=1
 			fi
 			continue
 		fi
@@ -107,12 +139,30 @@ boot() {
 }
 
 start() {
-	local out
+	local out base_mac pon_default cur tok
 
 	has_pon_hardware || return 0
 	[ -x /usr/sbin/zte-ponctl ] || return 0
 
+	restore_pon_mac_from_network
 	if out="$(/usr/sbin/zte-ponctl apply-mac 2>&1)"; then
+		base_mac=""
+		pon_default=""
+		for tok in $out; do
+			case "$tok" in
+			base=*) base_mac="${tok#base=}" ;;
+			pon_default=*) pon_default="${tok#pon_default=}" ;;
+			esac
+		done
+		cur="$(uci -q get pon.main.macaddr 2>/dev/null || true)"
+		cur="$(printf '%s' "$cur" | tr -d ' \t\r\n' | tr 'A-F' 'a-f')"
+		if [ -n "$pon_default" ] && { [ -z "$cur" ] || [ "$cur" = "$base_mac" ]; }; then
+			# Fill the label PON MAC by default; also repair the old
+			# explicit pon.main.macaddr=factory_mac default.
+			if uci -q set "pon.main.macaddr=$pon_default" && uci -q commit pon; then
+				out="$(/usr/sbin/zte-ponctl apply-mac 2>&1)" || true
+			fi
+		fi
 		sync_br_lan_uci_mac "$out"
 		logger -t zte-pon-mac "$out"
 	else

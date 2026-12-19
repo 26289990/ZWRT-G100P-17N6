@@ -2,7 +2,7 @@
 
 > 内部发版操作手册（release-eng）。`RELEASE_SHA` 为最终发布提交（含版本 bump），
 > 构建/OTA 签名/manifest/verify 全部使用同一个 40 位 SHA。
-> 本版修复 G100S-17N3 下联 FTTR/UX3326S：`zte-fttrd` 支持 parameter tags 中 5744 字节 `bob_ux3326s.bin`，执行 UX3326S 解锁/页面/5744 校准上传/DDM，并通过 `fttr_ctrl enable=1` + `tx_disable=0` 解锁真实 PONDIS 激光门控。实测 `calibrated=true`、`laser_on=true`、DDM/CRC 正常。另继承 3.1.7 SFP 修复和 3.1.6 恢复出厂修复。
+> 本版修复 G100S-17N3 下联 FTTR/UX3326S：`zte-fttrd` 支持 parameter tags 中 5744 字节 `bob_ux3326s.bin`，执行 UX3326S 解锁/页面/5744 校准上传/DDM，并通过 `fttr_ctrl enable=1` + `tx_disable=0` 解锁真实 PONDIS 激光门控。实测 `calibrated=true`、`laser_on=true`、DDM/CRC 正常。并修复 PON/br-lan 默认 MAC 派生与光口克隆 MAC 持久化（PON=factory+8、br-lan=factory；保留 pon.main.macaddr 并提供 network PON device 回退恢复）。另继承 3.1.7 SFP 修复和 3.1.6 恢复出厂修复。
 
 ## ⚠️ 旧版（3.0.x / 3.1.0）升级前必读（继承 3.1.1）
 
@@ -147,7 +147,7 @@ ls -1 | grep -v '^SHA256SUMS.txt$' | LC_ALL=C sort | xargs sha256sum > SHA256SUM
 sha256sum -c SHA256SUMS.txt
 ```
 
-`ota/notes-3.1.8.txt` 必须写明：修复 G100S-17N3 下联 FTTR/UX3326S 校准与激光门控（5744 字节 bob_ux3326s.bin、0x7B..0x7E 解锁/页面/5744 校准、fttr_ctrl 激光许可）；附带 3.1.7 SFP P1_2 修复和 3.1.6 恢复出厂修复。
+`ota/notes-3.1.8.txt` 必须写明：PON 默认 factory+8、br-lan=factory 及旧 LA(base+8) 迁移；保留自定义 pon.main.macaddr 并提供 network PON device 恢复；修复 G100S-17N3 下联 FTTR/UX3326S 校准与激光门控（5744 字节 bob_ux3326s.bin、0x7B..0x7E 解锁/页面/5744 校准、fttr_ctrl 激光许可）；附带 3.1.7 SFP P1_2 修复和 3.1.6 恢复出厂修复。
 
 ```sh
 EXP=$(python3 -c 'import time; print(int(time.time())+365*86400)')

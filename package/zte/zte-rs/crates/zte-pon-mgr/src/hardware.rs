@@ -309,17 +309,46 @@ pub fn sync_factory_defaults(
 }
 
 pub fn migrate_legacy_pon_mac(ctx: &SysCtx, uci: &mut UciStore<'_>, pon_dev: &str) -> bool {
-    let raw_mac = uci
+    let mut raw_mac = uci
         .get("pon.main.macaddr")
         .filter(|s| !s.is_empty())
         .or_else(|| uci.get("pon.main.pon_mac").filter(|s| !s.is_empty()));
+    let mut changed = false;
+
+    /*
+     * Older 3.1.x builds moved a custom PON MAC into the network "pon"
+     * device and then deleted pon.main.macaddr.  zte-ponctl only reads
+     * pon.main.macaddr, so those installations silently fell back to the
+     * factory MAC.  Restore the canonical option from the network device;
+     * do not delete it again below.
+     */
+    if raw_mac.is_none() && uci.pkg_file_exists("network") {
+        let net = uci.load_package("network");
+        for (_, sec) in net.sections_with_ids() {
+            if sec.stype != "device" ||
+               sec.get_value("name").as_deref() != Some(pon_dev) {
+                continue;
+            }
+            let Some(candidate) = sec.get_value("macaddr") else {
+                continue;
+            };
+            let Some(norm) = normalize_unicast_mac(&candidate) else {
+                continue;
+            };
+            if uci.set_opt("pon", "main", "macaddr", &norm) && uci.commit("pon") {
+                raw_mac = Some(norm);
+                changed = true;
+            }
+            break;
+        }
+    }
+
     let raw_mac = match raw_mac {
         Some(m) => m,
-        None => return false,
+        None => return changed,
     };
 
     let norm_mac = normalize_unicast_mac(&raw_mac);
-    let mut changed = false;
     let mut migrated = false;
 
     if uci.pkg_file_exists("network") {
@@ -351,7 +380,12 @@ pub fn migrate_legacy_pon_mac(ctx: &SysCtx, uci: &mut UciStore<'_>, pon_dev: &st
                         migrated = true;
                     }
                 }
-                Some(_) => {
+                Some(ref sec_id) => {
+                    if !pon_cur.eq_ignore_ascii_case(&mac) &&
+                       uci.set_opt("network", sec_id, "macaddr", &mac) &&
+                       uci.commit("network") {
+                        changed = true;
+                    }
                     migrated = true;
                 }
             }
@@ -359,9 +393,7 @@ pub fn migrate_legacy_pon_mac(ctx: &SysCtx, uci: &mut UciStore<'_>, pon_dev: &st
     }
 
     if migrated {
-        uci.delete_opt("pon", "main", "macaddr");
-        uci.delete_opt("pon", "main", "pon_mac");
-        uci.commit("pon");
+        changed = true;
     }
     let _ = ctx;
     changed

@@ -4,7 +4,7 @@
 
 **FerroOS（铁核）** 是面向中兴 ZX279133 平台 G100 系列光猫的 Rust 驱动 Wi-Fi 7 & FTTR 光路由社区固件（前身为 ZWRT G100 系列），在 LuCI 中统一管理光纤接入、ZFP V4.0 硬件转发、自适应低延迟无线、无线漫游和下联光口。
 
-> **发布状态：`v3.1.8` 正式版（GA）** — 本版修复 **G100S-17N3 下联 FTTR/UX3326S 校准与激光门控**：支持出厂 5744 字节 `bob_ux3326s.bin`，执行 `0x7B..0x7E` 解锁、页面选择、5744 校准上传和 UX3326S DDM；激光改由 `fttr_ctrl enable=1` + `tx_disable=0` 许可后控制真实 PONDIS 位。实测 `calibrated=true`、`laser_on=true`、DDM/CRC 正常。另包含 3.1.7 的 G100S SFP 修复（SEL 在 PCA9535 P1_2，P1_1 为低有效 SERDES_EN；G100P 由 live vid=10 选 P1_1）和 3.1.6 的恢复出厂修复。在线 OTA 稳定频道 `release_sequence=318`（固件版本 `3.1.8`）。详见 [3.1.8 发版 Runbook](docs/RELEASE_3.1.8_RUNBOOK_ZH.md)。
+> **发布状态：`v3.1.8` 正式版（GA）** — 本版修复 **G100S-17N3 下联 FTTR/UX3326S 校准与激光门控**：支持出厂 5744 字节 `bob_ux3326s.bin`，执行 `0x7B..0x7E` 解锁、页面选择、5744 校准上传和 UX3326S DDM；激光改由 `fttr_ctrl enable=1` + `tx_disable=0` 许可后控制真实 PONDIS 位。实测 `calibrated=true`、`laser_on=true`、DDM/CRC 正常。同时修复 **PON/br-lan 默认 MAC 派生和光口克隆 MAC 持久化**（PON 默认 factory+8，br-lan=factory，旧误生成的 LA(base+8) 自动迁移；自定义 PON MAC 不再被 manager 删除）。另包含 3.1.7 的 G100S SFP 修复（SEL 在 PCA9535 P1_2，P1_1 为低有效 SERDES_EN；G100P 由 live vid=10 选 P1_1）和 3.1.6 的恢复出厂修复。在线 OTA 稳定频道 `release_sequence=318`（固件版本 `3.1.8`）。详见 [3.1.8 发版 Runbook](docs/RELEASE_3.1.8_RUNBOOK_ZH.md)。
 
 **[下载 v3.1.8][release]** · [SHA-256 校验清单][sums] · [安装与迁移](docs/INSTALL_GUIDE_ZH.md) · [OTA 更新清单][ota] · [问题反馈](https://github.com/Heroicus/ZWRT-G100S-17N3/issues)
 
@@ -30,6 +30,7 @@
 
 ### v3.1.8 更新（FerroOS 铁核）
 
+- **修复 PON / br-lan 默认 MAC 与光口克隆 MAC 持久化**：默认 PON MAC 使用 `factory_mac + 8`，br-lan 使用标签 `factory_mac`，并迁移旧版固化的 `LA(factory_mac + 8)`；`zte-pon-mgr` 不再删除 `pon.main.macaddr`，能从 `network` 的 PON device 恢复已迁移的自定义值。实测 G100S 冷启动 `pon=factory+8`、`br-lan=factory`，自定义 PON MAC 经 `zte-pon-mgr apply` 后与实际接口、network device 一致，重启后保持。
 - **修复 G100S-17N3 下联 FTTR/UX3326S**：`zte-fttrd` 新增 UX3326S 后端，读取 parameter tags 里的 5744 字节 `bob_ux3326s.bin`，按原厂解锁序列、页面布局和 LUT 打包上传校准；DDM 使用 UX3326S 的 `0x6D..0x76` 寄存器。激光控制不再写被内核 allowlist 拒绝的 `0x004400`，改走 `fttr_ctrl enable=1` + `tx_disable=0` 许可后再写真实 PONDIS 位。实测 `calibrated=true`、`laser_on=true`、CRC `0xc04e7e50`、DDM 读数正常。
 
 - **G100S-17N3 SFP/RJ45 通道（自 3.1.7）**：此前误把 PCA9535 @0x22 P1_1 当作 G100S 的 SEL，实际 G100S 的 SEL 是 **P1_2**（`gpio_tbl + 0xff0 = 0xba`），P1_1（`0xb9`）是低有效的 SERDES_EN。现在驱动在切换前先把 P1_1 拉低，再控制 G100S 的 P1_2；G100P-17N3 仍使用 P1_1（由 live `vid=10` 或 G100P model 选择 `zte,sfp-mux-bit-g100p`）。实测 G100S 接 2.5G SFP 模块 `sfp_combo=auto` 时 `2500BASE-X` 起链 2500Mbps/Full、DHCP 正常；`sfp_combo=eth` 保持 LAN1 电口。此前 3.1.6 的极性/引脚描述已作废。
