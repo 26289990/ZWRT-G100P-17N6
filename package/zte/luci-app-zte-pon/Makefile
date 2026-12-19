@@ -2,7 +2,7 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LuCI Support for ZTE ZX279133 Native PON v4.0 (SHM & Precision UI)
-LUCI_DEPENDS:=+luci-base +zte-pon-tools +zte-core
+LUCI_DEPENDS:=+luci-base +zte-pon-tools +zte-core +kmod-macvlan
 LUCI_PKGARCH:=all
 
 PKG_NAME:=luci-app-zte-pon
