@@ -170,8 +170,15 @@ function getFirewallWanZoneSid() {
 }
 
 function ensureNetworkWanSection() {
-	if (!uci.get('network', 'wan'))
+	if (!uci.get('network', 'wan')) {
 		uci.add('network', 'interface', 'wan');
+		/* A newly created interface needs a proto, otherwise netifd ignores
+		 * it even though username/password/device are saved. The form's
+		 * placeholder/default does not write the missing option. */
+		uci.set('network', 'wan', 'proto', 'pppoe');
+	} else if (!uci.get('network', 'wan', 'proto')) {
+		uci.set('network', 'wan', 'proto', 'pppoe');
+	}
 	return 'wan';
 }
 
