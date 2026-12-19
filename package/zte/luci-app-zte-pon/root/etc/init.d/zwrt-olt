@@ -301,6 +301,15 @@ start_service() {
 	enabled="$("$UCI_BIN" -q get zwrt-olt.main.enabled || echo 0)"
 	[ "$enabled" = "1" ] || return 0
 
+	# zte-fttrd (new FTTR stack) and this OEM Mini-OLT share the same
+	# ZX279201/UX3326 laser. Refuse a concurrent start; the user disables the
+	# FTTR tab first to fall back to the OEM stack.
+	if [ "$("$UCI_BIN" -q get zte_fttr.global.enabled 2>/dev/null || echo 0)" = "1" ]; then
+		write_olt_fault "FTTR 新栈已启用，请先在「下联光口（FTTR）」停用后再启用 OEM Mini-OLT"
+		olt_log_err "zte-fttrd owns the downstream port; refusing concurrent OEM Mini-OLT start"
+		return 1
+	fi
+
 	unset LD_PRELOAD
 
 	if [ ! -x "$ZWRT_OLT_BIN" ]; then

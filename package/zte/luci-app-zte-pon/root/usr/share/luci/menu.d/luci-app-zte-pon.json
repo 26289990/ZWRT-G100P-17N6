@@ -18,17 +18,6 @@
 			"acl": [ "luci-app-zte-pon" ]
 		}
 	},
-	"admin/ont/olt": {
-		"title": "下联光口（Mini-OLT）",
-		"order": 25,
-		"action": {
-			"type": "view",
-			"path": "zte-pon/olt"
-		},
-		"depends": {
-			"acl": [ "luci-app-zte-pon" ]
-		}
-	},
 	"admin/ont/multidial": {
 		"title": "多拨上网",
 		"order": 15,

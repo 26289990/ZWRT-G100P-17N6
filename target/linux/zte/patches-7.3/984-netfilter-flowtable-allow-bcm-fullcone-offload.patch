@@ -16,9 +16,7 @@ sibling flow sharing the mapped WAN port), while keeping every real ALG helper
 (FTP/SIP/PPTP/H323/TFTP/...) strictly excluded. Extend live BCM-NAT permanent
 expectations during flowtable GC while the owning offloaded flow remains
 active, without holding nf_conntrack_expect_lock or altering struct layouts.
-
-diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
-index 5a366e41c..085a36bd6 100644
+---
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
 @@ -16,6 +16,8 @@
@@ -92,8 +90,6 @@ index 5a366e41c..085a36bd6 100644
  	}
  
  	if (teardown || test_bit(NF_FLOW_CLOSING, &flow->flags)) {
-diff --git a/net/netfilter/nft_flow_offload.c b/net/netfilter/nft_flow_offload.c
-index a805633c5..270343531 100644
 --- a/net/netfilter/nft_flow_offload.c
 +++ b/net/netfilter/nft_flow_offload.c
 @@ -18,7 +18,10 @@

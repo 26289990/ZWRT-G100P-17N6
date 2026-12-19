@@ -1,5 +1,5 @@
-diff --git a/net/netfilter/nf_nat_masquerade.c b/net/netfilter/nf_nat_masquerade.c
-index c2a85bd84..47a9c2964 100644
+
+---
 --- a/net/netfilter/nf_nat_masquerade.c
 +++ b/net/netfilter/nf_nat_masquerade.c
 @@ -8,6 +8,9 @@
@@ -270,8 +270,6 @@ index c2a85bd84..47a9c2964 100644
 +	}
  }
  EXPORT_SYMBOL_GPL(nf_nat_masquerade_inet_unregister_notifiers);
-diff --git a/net/netfilter/xt_MASQUERADE.c b/net/netfilter/xt_MASQUERADE.c
-index cea488cec..e8c109748 100644
 --- a/net/netfilter/xt_MASQUERADE.c
 +++ b/net/netfilter/xt_MASQUERADE.c
 @@ -41,6 +41,8 @@ masquerade_tg(struct sk_buff *skb, const struct xt_action_param *par)

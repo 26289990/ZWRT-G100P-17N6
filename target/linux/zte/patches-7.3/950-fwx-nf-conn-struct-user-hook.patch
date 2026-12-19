@@ -1,5 +1,5 @@
-diff --git a/include/net/netfilter/nf_conntrack.h b/include/net/netfilter/nf_conntrack.h
-index c998993b1..c2c58d3d8 100644
+
+---
 --- a/include/net/netfilter/nf_conntrack.h
 +++ b/include/net/netfilter/nf_conntrack.h
 @@ -75,6 +75,16 @@ struct nf_conntrack_net {
@@ -29,9 +29,7 @@ index c998993b1..c2c58d3d8 100644
  	/* Storage reserved for other modules, must be the last member */
  	union nf_conntrack_proto proto;
  
-diff --git a/include/net/netfilter/nf_fwx_user.h b/include/net/netfilter/nf_fwx_user.h
 new file mode 100644
-index 000000000..a410dacbc
 --- /dev/null
 +++ b/include/net/netfilter/nf_fwx_user.h
 @@ -0,0 +1,19 @@
@@ -54,8 +52,6 @@ index 000000000..a410dacbc
 +void nf_fwx_user_conn_del(struct nf_conn *ct);
 +
 +#endif
-diff --git a/net/netfilter/nf_conntrack_core.c b/net/netfilter/nf_conntrack_core.c
-index 4da6647f5..51b9f785d 100644
 --- a/net/netfilter/nf_conntrack_core.c
 +++ b/net/netfilter/nf_conntrack_core.c
 @@ -47,6 +47,7 @@
@@ -140,8 +136,6 @@ index 4da6647f5..51b9f785d 100644
  	kfree(ct->ext);
  	kmem_cache_free(nf_conntrack_cachep, ct);
  	cnet = nf_ct_pernet(net);
-diff --git a/net/netfilter/nf_conntrack_standalone.c b/net/netfilter/nf_conntrack_standalone.c
-index f4f2d8219..a98884833 100644
 --- a/net/netfilter/nf_conntrack_standalone.c
 +++ b/net/netfilter/nf_conntrack_standalone.c
 @@ -25,6 +25,12 @@

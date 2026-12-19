@@ -7,9 +7,7 @@ Subject: [PATCH] netfilter: nft_masq: supports brcm fullcone flag
  include/uapi/linux/netfilter/nf_tables.h |  2 ++
  net/netfilter/nft_masq.c                 | 11 +++++++++++
  2 files changed, 13 insertions(+)
-
-diff --git a/include/uapi/linux/netfilter/nf_tables.h b/include/uapi/linux/netfilter/nf_tables.h
-index 0b7081534..281d19068 100644
+---
 --- a/include/uapi/linux/netfilter/nf_tables.h
 +++ b/include/uapi/linux/netfilter/nf_tables.h
 @@ -1503,12 +1503,14 @@ enum nft_tproxy_attributes {
@@ -27,8 +25,6 @@ index 0b7081534..281d19068 100644
  	__NFTA_MASQ_MAX
  };
  #define NFTA_MASQ_MAX		(__NFTA_MASQ_MAX - 1)
-diff --git a/net/netfilter/nft_masq.c b/net/netfilter/nft_masq.c
-index 841efd981..13b823eb0 100644
 --- a/net/netfilter/nft_masq.c
 +++ b/net/netfilter/nft_masq.c
 @@ -17,6 +17,7 @@ struct nft_masq {

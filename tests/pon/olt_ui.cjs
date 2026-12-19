@@ -50,13 +50,16 @@ assert.equal(/'require\s+poll'|poll\.add\s*\(/.test(oltSrc), false, 'olt.js must
 assert.equal(/quickstart/i.test(oltSrc), false, 'olt.js must not reference quickstart');
 assert.equal((cssSrc.match(/\{/g) || []).length, (cssSrc.match(/\}/g) || []).length, 'zte-pon.css braces must be balanced');
 
-// Menu registration
-assert.deepEqual(menuJson['admin/ont/olt'], {
-	title: '下联光口（Mini-OLT）',
-	order: 25,
-	action: { type: 'view', path: 'zte-pon/olt' },
-	depends: { acl: ['luci-app-zte-pon'] }
-});
+// Menu registration: admin/ont/olt is now the FTTR parent (luci-app-zte-fttr);
+// the OEM Mini-OLT page stays reachable as admin/ont/olt/oem.
+assert.equal(menuJson['admin/ont/olt'], undefined, 'OEM menu must not duplicate the FTTR parent');
+const fttrMenuPath = path.join(repoRoot, 'package/zte/luci-app-zte-fttr/root/usr/share/luci/menu.d/luci-app-zte-fttr.json');
+if (fs.existsSync(fttrMenuPath)) {
+	const fttrMenu = JSON.parse(fs.readFileSync(fttrMenuPath, 'utf8'));
+	assert.equal(fttrMenu['admin/ont/olt'].title, '下联光口（FTTR）');
+	assert.deepEqual(fttrMenu['admin/ont/olt/oem'].action, { type: 'view', path: 'zte-pon/olt' });
+	assert.deepEqual(fttrMenu['admin/ont/olt/oem'].depends, { acl: ['luci-app-zte-pon'] });
+}
 
 // ACL strict non-wildcard boundary
 assert.equal(aclRaw.includes('*'), false, 'ACL must never contain wildcard *');

@@ -78,7 +78,7 @@ Signed-off-by: OpenWrt ZTE ZX279133 Maintainers <maintainers@immortalwrt.org>
  					     const unsigned char *addr,
 --- a/net/core/dev.c
 +++ b/net/core/dev.c
-@@ -6210,14 +6210,17 @@
+@@ -6212,14 +6212,17 @@
  #endif
  	skb_reset_mac_len(skb);
  
@@ -891,7 +891,7 @@ Signed-off-by: OpenWrt ZTE ZX279133 Maintainers <maintainers@immortalwrt.org>
 +#endif /* _ZX279133_WIFI_H */
 --- /dev/null
 +++ b/drivers/net/ethernet/zte/zx279133-wifi.c
-@@ -0,0 +1,3165 @@
+@@ -0,0 +1,3167 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279133 / ZX279132 unified WLAN vport & WLTBL hardware offload manager
@@ -1526,6 +1526,7 @@ Signed-off-by: OpenWrt ZTE ZX279133 Maintainers <maintainers@immortalwrt.org>
 +	struct net_device *wifi_ndev;
 +	unsigned int idx;
 +	unsigned int pkt_len;
++	int rc;
 +
 +	if (unlikely(!eth || vport < ZX279133_WIFI_VPORT_BASE ||
 +		     vport > ZX279133_WIFI_VPORT_MAX)) {
@@ -1586,7 +1587,8 @@ Signed-off-by: OpenWrt ZTE ZX279133 Maintainers <maintainers@immortalwrt.org>
 +		skb->protocol = proto;
 +	}
 +
-+	if (likely(!net_xmit_eval(dev_queue_xmit(skb)))) {
++	rc = dev_queue_xmit(skb);
++	if (likely(!net_xmit_eval(rc))) {
 +		atomic64_inc(&slot->dn_xmit_packets);
 +		atomic64_add(pkt_len, &slot->dn_xmit_bytes);
 +	} else {
@@ -4059,7 +4061,7 @@ Signed-off-by: OpenWrt ZTE ZX279133 Maintainers <maintainers@immortalwrt.org>
 +}
 --- /dev/null
 +++ b/drivers/net/ethernet/zte/zx279133-woe.c
-@@ -0,0 +1,4193 @@
+@@ -0,0 +1,4201 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE ZX279132 / ZX279133 Hardware Wi-Fi Offload Engine (WOE) Backend
@@ -4395,10 +4397,18 @@ Signed-off-by: OpenWrt ZTE ZX279133 Maintainers <maintainers@immortalwrt.org>
 + */
 +static void zte_woe_132_program_mt7916_fmt(struct zte_woe_port_ctx *p)
 +{
++	/*
++	 * OEM g7615-ct/kmodule/np.ko woe_tx_setup (MT7916): each entry maps one
++	 * 16-bit halfword of the 20B PPU D-16a NP header into the 76B TXD
++	 * ([31]=en, [30:26]=txd_dw, [25]=hi16):
++	 *   hw2->w0[31:16], hw3->w0[15:0], hw4->w1[31:16], hw5->w1[15:0],
++	 *   hw6->w16[15:0] (len[0]), hw7->w8[15:0] (flags),
++	 *   hw8->w9[31:16] (nbuf),   hw9->w9[15:0] (wcid/bss).
++	 */
 +	static const u32 np_sec_132[10] = {
-+		0x80000000U, 0x00000000U, 0x00000000U, 0x80000000U,
-+		0x00000000U, 0xc0000000U, 0x00000000U, 0xa6000000U,
-+		0x00000000U, 0xa4000000U,
++		0x00000000U, 0x00000000U, 0x82000000U, 0x80000000U,
++		0x86000000U, 0x84000000U, 0xc0000000U, 0xa0000000U,
++		0xa6000000U, 0xa4000000U,
 +	};
 +	unsigned int i;
 +

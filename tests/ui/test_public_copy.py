@@ -154,12 +154,9 @@ class PublicCopy(unittest.TestCase):
 
         # Menu entry & ACL least-privilege checks
         menu = json.loads((pon_app / "root/usr/share/luci/menu.d/luci-app-zte-pon.json").read_text())
-        self.assertIn("admin/ont/olt", menu)
-        olt_menu = menu["admin/ont/olt"]
-        self.assertEqual(olt_menu["title"], "下联光口（Mini-OLT）")
-        self.assertEqual(olt_menu["order"], 25)
-        self.assertEqual(olt_menu["action"], {"type": "view", "path": "zte-pon/olt"})
-        self.assertEqual(olt_menu["depends"], {"acl": ["luci-app-zte-pon"]})
+        # admin/ont/olt is now the FTTR parent owned by luci-app-zte-fttr; the
+        # OEM Mini-OLT page lives at admin/ont/olt/oem (see fttr menu tests).
+        self.assertNotIn("admin/ont/olt", menu)
 
         acl_raw = (pon_app / "root/usr/share/rpcd/acl.d/luci-app-zte-pon.json").read_text()
         self.assertNotIn("*", acl_raw, "ACL must never grant wildcard permissions")
