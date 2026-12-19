@@ -647,12 +647,12 @@ index 9775bae..b23dda9 100644
  u32 zx279133_tx_pon_control = 0x080003ff;
  EXPORT_SYMBOL_GPL(zx279133_tx_pon_control);
  module_param_named(tx_pon_control, zx279133_tx_pon_control, uint, 0644);
-@@ -3326,8 +3339,27 @@ static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
+@@ -3334,8 +3347,27 @@ static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
  {
  	struct zx279133_eth *eth = *(struct zx279133_eth **)netdev_priv(ndev);
  	struct phy_device *phydev = ndev->phydev;
--	bool was_up;
-+	bool was_up, sfp_up;
+-	bool was_up, respeed = false;
++	bool was_up, respeed = false, sfp_up;
  
 +	/*
 +	 * phylib's phy_link_change() already toggled carrier for the copper
@@ -676,7 +676,7 @@ index 9775bae..b23dda9 100644
  	if (!phydev)
  		return;
  
-@@ -3349,6 +3381,57 @@ static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
+@@ -3357,6 +3389,57 @@ static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
  		zx279133_wan_port_schedule_sync(eth);
  }
  
@@ -734,7 +734,7 @@ index 9775bae..b23dda9 100644
  static int zx279133_companion_lan_bind_phy(struct net_device *ndev)
  {
  	struct zx279133_eth *eth = *(struct zx279133_eth **)netdev_priv(ndev);
-@@ -3404,6 +3487,10 @@ static int zx279133_companion_lan_open(struct net_device *ndev)
+@@ -3412,6 +3495,10 @@ static int zx279133_companion_lan_open(struct net_device *ndev)
  	phy_start(ndev->phydev);
  	phy_start_aneg(ndev->phydev);
  	netif_tx_start_all_queues(ndev);
@@ -745,7 +745,7 @@ index 9775bae..b23dda9 100644
  	return 0;
  }
  
-@@ -3531,6 +3618,23 @@ static int zx279133_companion_lan_vlan_rx_kill_vid(struct net_device *ndev,
+@@ -3539,6 +3626,23 @@ static int zx279133_companion_lan_vlan_rx_kill_vid(struct net_device *ndev,
  static int zx279133_companion_lan_get_link_ksettings(struct net_device *ndev,
  						     struct ethtool_link_ksettings *cmd)
  {
@@ -769,7 +769,7 @@ index 9775bae..b23dda9 100644
  	if (!ndev->phydev)
  		return -ENODEV;
  	return phy_ethtool_get_link_ksettings(ndev, cmd);
-@@ -3539,6 +3643,8 @@ static int zx279133_companion_lan_get_link_ksettings(struct net_device *ndev,
+@@ -3547,6 +3651,8 @@ static int zx279133_companion_lan_get_link_ksettings(struct net_device *ndev,
  static int zx279133_companion_lan_set_link_ksettings(struct net_device *ndev,
  						     const struct ethtool_link_ksettings *cmd)
  {
@@ -778,7 +778,7 @@ index 9775bae..b23dda9 100644
  	if (!ndev->phydev)
  		return -ENODEV;
  	return phy_ethtool_set_link_ksettings(ndev, cmd);
-@@ -3546,6 +3652,8 @@ static int zx279133_companion_lan_set_link_ksettings(struct net_device *ndev,
+@@ -3554,6 +3660,8 @@ static int zx279133_companion_lan_set_link_ksettings(struct net_device *ndev,
  
  static int zx279133_companion_lan_nway_reset(struct net_device *ndev)
  {
@@ -787,7 +787,7 @@ index 9775bae..b23dda9 100644
  	if (!ndev->phydev)
  		return -ENODEV;
  	return phy_ethtool_nway_reset(ndev);
-@@ -3553,6 +3661,8 @@ static int zx279133_companion_lan_nway_reset(struct net_device *ndev)
+@@ -3561,6 +3669,8 @@ static int zx279133_companion_lan_nway_reset(struct net_device *ndev)
  
  static u32 zx279133_companion_lan_get_link(struct net_device *ndev)
  {
@@ -796,7 +796,7 @@ index 9775bae..b23dda9 100644
  	return ndev->phydev ? ndev->phydev->link : 0;
  }
  
-@@ -3600,6 +3710,7 @@ static void zx279133_companion_lan_unregister(void *data)
+@@ -3608,6 +3718,7 @@ static void zx279133_companion_lan_unregister(void *data)
  	mutex_lock(&eth->datapath_lock);
  	zx279133_qos_forget_dev(eth, ndev);
  	mutex_unlock(&eth->datapath_lock);
@@ -804,7 +804,7 @@ index 9775bae..b23dda9 100644
  	RCU_INIT_POINTER(eth->companion_lan_ndev, NULL);
  	synchronize_net();
  	unregister_netdev(ndev);
-@@ -3659,6 +3770,7 @@ int zx279133_companion_lan_register(struct zx279133_eth *eth)
+@@ -3667,6 +3778,7 @@ int zx279133_companion_lan_register(struct zx279133_eth *eth)
  	ret = register_netdev(ndev);
  	if (ret)
  		return ret;

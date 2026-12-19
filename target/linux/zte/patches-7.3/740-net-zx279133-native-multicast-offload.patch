@@ -107,7 +107,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133-main.c b/drivers/net/ethernet/zte
 index 7741863e1..14dee1463 100644
 --- a/drivers/net/ethernet/zte/zx279133-main.c
 +++ b/drivers/net/ethernet/zte/zx279133-main.c
-@@ -1703,6 +1703,7 @@ static int zx279133_eth_probe(struct platform_device *pdev)
+@@ -1712,6 +1712,7 @@ static int zx279133_eth_probe(struct platform_device *pdev)
  	mutex_init(&eth->datapath_lock);
  	mutex_init(&eth->np_ind_lock);
  	spin_lock_init(&eth->gate_lock);
@@ -1481,7 +1481,7 @@ index fb6c5d6bc..a500c8da9 100644
  #include "zx279133-native.h"
  #include "zx279133-rx-hash.h"
  #include "zx279133-rx-hash-ipv6.h"
-@@ -2029,6 +2030,13 @@ static int zx279133_l2br_debug_show(struct seq_file *s, void *unused)
+@@ -2039,6 +2040,13 @@ static int zx279133_l2br_debug_show(struct seq_file *s, void *unused)
  }
  DEFINE_SHOW_ATTRIBUTE(zx279133_l2br_debug);
  
@@ -1495,7 +1495,7 @@ index fb6c5d6bc..a500c8da9 100644
  static void zx279133_wanid_debugfs_remove(void *data)
  {
  	debugfs_remove(data);
-@@ -2036,7 +2044,7 @@ static void zx279133_wanid_debugfs_remove(void *data)
+@@ -2046,7 +2054,7 @@ static void zx279133_wanid_debugfs_remove(void *data)
  
  int zx279133_wanid_debugfs_init(struct zx279133_eth *eth)
  {
@@ -1504,7 +1504,7 @@ index fb6c5d6bc..a500c8da9 100644
  	int ret;
  
  	dentry = debugfs_create_file("zx279133-wanid", 0400, NULL, eth,
-@@ -2056,9 +2064,17 @@ int zx279133_wanid_debugfs_init(struct zx279133_eth *eth)
+@@ -2066,9 +2074,17 @@ int zx279133_wanid_debugfs_init(struct zx279133_eth *eth)
  
  	l2_dentry = debugfs_create_file("zx279133-l2br", 0400, NULL, eth,
  					&zx279133_l2br_debug_fops);
@@ -1523,7 +1523,7 @@ index fb6c5d6bc..a500c8da9 100644
  }
  #endif
  
-@@ -3868,7 +3884,115 @@ static int zx279133_se_fast_multi_prepare(struct zx279133_eth *eth)
+@@ -3878,7 +3894,115 @@ static int zx279133_se_fast_multi_prepare(struct zx279133_eth *eth)
  	if (ret)
  		return ret;
  
@@ -1894,7 +1894,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133.h b/drivers/net/ethernet/zte/zx27
 index 33768f95b..6da24e0bf 100644
 --- a/drivers/net/ethernet/zte/zx279133.h
 +++ b/drivers/net/ethernet/zte/zx279133.h
-@@ -1392,6 +1392,8 @@ struct zx279133_eth {
+@@ -1403,6 +1403,8 @@ struct zx279133_eth {
  	struct mutex np_ind_lock;
  	/* Atomic leaf lock + per-bit nesting refcounts for NPPT+0xb8 & PPS+0x1c */
  	spinlock_t gate_lock;

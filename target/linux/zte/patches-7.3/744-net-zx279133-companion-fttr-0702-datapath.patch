@@ -8,7 +8,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133-idm.c b/drivers/net/ethernet/zte/
 index 350817bc3..66c4cb206 100644
 --- a/drivers/net/ethernet/zte/zx279133-idm.c
 +++ b/drivers/net/ethernet/zte/zx279133-idm.c
-@@ -835,6 +835,10 @@ static bool zx279133_idm_rx_try_tun(struct zx279133_eth *eth,
+@@ -867,6 +867,10 @@ static bool zx279133_idm_rx_try_tun(struct zx279133_eth *eth,
  		u8 source_port = (word1 >> 16) & 0x3f;
  		u16 eth_proto;
  
@@ -19,7 +19,7 @@ index 350817bc3..66c4cb206 100644
  		if (eth->zx201_tagging &&
  		    (source_port == ZX279133_ZX201_UNI_PORT ||
  		     source_port == ZX279133_ZX201_RJ45_RX_PORT))
-@@ -1835,6 +1839,67 @@ static int zx279133_idm_rx_process_queue(struct zx279133_eth *eth,
+@@ -1878,6 +1882,67 @@ static int zx279133_idm_rx_process_queue(struct zx279133_eth *eth,
  					len = skb->len;
  					rx_ndev = cndev;
  					companion_rcu_held = true;
@@ -87,7 +87,7 @@ index 350817bc3..66c4cb206 100644
  				} else if (source_port == eth->primary_hw_port || zx201_rx) {
  					rx_ndev = eth->ndev;
  					if (zx201_rx && skb->len >= VLAN_ETH_HLEN &&
-@@ -2704,7 +2769,7 @@ unsigned int zx279133_idm_tx_reclaim_queue_locked(struct zx279133_eth *eth,
+@@ -2747,7 +2812,7 @@ unsigned int zx279133_idm_tx_reclaim_queue_locked(struct zx279133_eth *eth,
  	if (!READ_ONCE(eth->tx_stopping) &&
  	    tx->pending < ZX279133_IDM_TX_DEPTH - 1) {
  		struct net_device *pon = READ_ONCE(eth->pon_ndev);
@@ -96,7 +96,7 @@ index 350817bc3..66c4cb206 100644
  		int p;
  
  		if (__netif_subqueue_stopped(eth->ndev, queue))
-@@ -2724,6 +2789,11 @@ unsigned int zx279133_idm_tx_reclaim_queue_locked(struct zx279133_eth *eth,
+@@ -2767,6 +2832,11 @@ unsigned int zx279133_idm_tx_reclaim_queue_locked(struct zx279133_eth *eth,
  		    netif_running(miniolt) &&
  		    __netif_subqueue_stopped(miniolt, queue))
  			netif_wake_subqueue(miniolt, queue);
@@ -112,7 +112,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133-main.c b/drivers/net/ethernet/zte
 index 14dee1463..bc4fa73c8 100644
 --- a/drivers/net/ethernet/zte/zx279133-main.c
 +++ b/drivers/net/ethernet/zte/zx279133-main.c
-@@ -1550,6 +1550,47 @@ static struct attribute *zx279133_accel_attrs[] = {
+@@ -1559,6 +1559,47 @@ static struct attribute *zx279133_accel_attrs[] = {
  	NULL,
  };
  
@@ -160,7 +160,7 @@ index 14dee1463..bc4fa73c8 100644
  static const struct attribute_group zx279133_accel_group = {
  	.attrs = zx279133_accel_attrs,
  };
-@@ -1688,6 +1729,7 @@ static int zx279133_eth_probe(struct platform_device *pdev)
+@@ -1697,6 +1738,7 @@ static int zx279133_eth_probe(struct platform_device *pdev)
  	spin_lock_init(&eth->rx_buffer_lock);
  	atomic_set(&eth->rx_poll_active, 0);
  	spin_lock_init(&eth->tx_lock);
@@ -168,7 +168,7 @@ index 14dee1463..bc4fa73c8 100644
  	spin_lock_init(&eth->spa_mac_lock);
  	spin_lock_init(&eth->irq_lock);
  	spin_lock_init(&eth->ptp_lock);
-@@ -2267,6 +2309,17 @@ static int zx279133_eth_probe(struct platform_device *pdev)
+@@ -2276,6 +2318,17 @@ static int zx279133_eth_probe(struct platform_device *pdev)
  		return dev_err_probe(dev, ret,
  				     "failed to register companion LAN netdev\n");
  
@@ -422,7 +422,7 @@ index 332f6b8bc..9775baefd 100644
  }
  
  int zx279133_xdp_enqueue(struct zx279133_eth *eth, struct xdp_frame *xdpf)
-@@ -2185,16 +2229,25 @@ static int zx279133_vlan_rx_kill_vid(struct net_device *ndev, __be16 proto,
+@@ -2193,16 +2237,25 @@ static int zx279133_vlan_rx_kill_vid(struct net_device *ndev, __be16 proto,
  
  void zx279133_miniolt_update_carrier(struct zx279133_eth *eth)
  {
@@ -450,7 +450,7 @@ index 332f6b8bc..9775baefd 100644
  	rcu_read_unlock();
  }
  
-@@ -2237,10 +2290,11 @@ static netdev_tx_t zx279133_miniolt_xmit(struct sk_buff *skb,
+@@ -2245,10 +2298,11 @@ static netdev_tx_t zx279133_miniolt_xmit(struct sk_buff *skb,
  	if (!netif_running(eth->ndev) || skb->len < VLAN_ETH_HLEN ||
  	    get_unaligned_be16(skb->data + 2 * ETH_ALEN) !=
  	    ZX279133_ZX201_OMCI_TPID) {
@@ -463,7 +463,7 @@ index 332f6b8bc..9775baefd 100644
  }
  
  static const struct net_device_ops zx279133_miniolt_ops = {
-@@ -2252,56 +2306,1005 @@ static const struct net_device_ops zx279133_miniolt_ops = {
+@@ -2260,56 +2314,1005 @@ static const struct net_device_ops zx279133_miniolt_ops = {
  	.ndo_get_stats64 = dev_get_tstats64,
  };
  
@@ -1495,7 +1495,7 @@ index 332f6b8bc..9775baefd 100644
  static netdev_tx_t zx279133_companion_lan_xmit(struct sk_buff *skb,
  					       struct net_device *ndev)
  {
-@@ -2311,7 +3314,7 @@ static netdev_tx_t zx279133_companion_lan_xmit(struct sk_buff *skb,
+@@ -2319,7 +3322,7 @@ static netdev_tx_t zx279133_companion_lan_xmit(struct sk_buff *skb,
  		dev_kfree_skb_any(skb);
  		return NETDEV_TX_OK;
  	}
@@ -1504,7 +1504,7 @@ index 332f6b8bc..9775baefd 100644
  }
  
  static void zx279133_companion_lan_adjust_link(struct net_device *ndev)
-@@ -2808,7 +3811,7 @@ zx279133_lan_netdev_xmit(struct zx279133_lan_service *service,
+@@ -2816,7 +3819,7 @@ zx279133_lan_netdev_xmit(struct zx279133_lan_service *service,
  		return NETDEV_TX_BUSY;
  
  	skb->dev = eth->ndev;
@@ -1513,7 +1513,7 @@ index 332f6b8bc..9775baefd 100644
  	if (ret == NETDEV_TX_BUSY)
  		skb->dev = ndev;
  
-@@ -3269,7 +4272,7 @@ static netdev_tx_t zx279133_ge_xmit(struct zx279133_lan_service *service,
+@@ -3277,7 +4280,7 @@ static netdev_tx_t zx279133_ge_xmit(struct zx279133_lan_service *service,
  		return NETDEV_TX_OK;
  	}
  
@@ -1526,7 +1526,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133.h b/drivers/net/ethernet/zte/zx27
 index 6da24e0bf..e3908b241 100644
 --- a/drivers/net/ethernet/zte/zx279133.h
 +++ b/drivers/net/ethernet/zte/zx279133.h
-@@ -284,9 +284,16 @@
+@@ -291,9 +291,16 @@
  #define ZX279133_ZX201_TAG_TPID		0x0703U
  #define ZX279133_ZX201_OMCI_TPID	0x0701U
  #define ZX279133_ZX201_FTTR_TPID	0x0702U
@@ -1543,7 +1543,7 @@ index 6da24e0bf..e3908b241 100644
  #define ZX279133_DATAPATH_USER_WAN	BIT(0)
  #define ZX279133_DATAPATH_USER_LAN	BIT(1)
  #define ZX279133_DATAPATH_USER_PORT(p)	BIT(2 + (p))
-@@ -1236,7 +1243,12 @@ struct zx279133_eth {
+@@ -1247,7 +1254,12 @@ struct zx279133_eth {
  	bool zx201_tagging;
  	bool companion_miniolt;
  	struct net_device __rcu *miniolt_ndev;
@@ -1556,7 +1556,7 @@ index 6da24e0bf..e3908b241 100644
  	u8 primary_xmac_index;
  	u8 primary_hw_port;
  	struct zx279133_phys_port phys_ports[ZX279133_MAX_PHYS_PORTS];
-@@ -1903,8 +1915,53 @@ int zx279133_wan_vlan_update(struct zx279133_eth *eth, __be16 proto,
+@@ -1916,8 +1928,53 @@ int zx279133_wan_vlan_update(struct zx279133_eth *eth, __be16 proto,
  			    u16 vid, bool add);
  void zx279133_hardware_unprepare(struct zx279133_eth *eth);
  void zx279133_shutdown(struct zx279133_eth *eth);

@@ -5,7 +5,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133-idm.c b/drivers/net/ethernet/zte/
 index 2163ad962..58ed002f5 100644
 --- a/drivers/net/ethernet/zte/zx279133-idm.c
 +++ b/drivers/net/ethernet/zte/zx279133-idm.c
-@@ -2180,6 +2180,16 @@ static const u8 zx279133_idm_rx_poll_order[ZX279133_IDM_CPU_RX_QUEUES] = {
+@@ -2223,6 +2223,16 @@ static const u8 zx279133_idm_rx_poll_order[ZX279133_IDM_CPU_RX_QUEUES] = {
  	7, 15, 6, 14, 5, 13, 4, 12, 3, 11, 2, 10, 1, 9, 0, 8,
  };
  
@@ -22,7 +22,7 @@ index 2163ad962..58ed002f5 100644
  void zx279133_idm_poll_wifi_rls_ring(struct zx279133_eth *eth, u32 ring)
  {
  	static const u32 ring_offs[ZX279133_WIFI_MAX_RLS_RINGS] = {
-@@ -2341,25 +2351,95 @@ static int zx279133_idm_rx_poll_group(struct zx279133_eth *eth,
+@@ -2384,25 +2394,95 @@ static int zx279133_idm_rx_poll_group(struct zx279133_eth *eth,
  			}
  		}
  
@@ -177,7 +177,7 @@ index 65f38861a..690af43a6 100644
  #include <linux/mm.h>
  #include <linux/module.h>
  #include <linux/regmap.h>
-@@ -46,6 +47,41 @@ static bool rx_hash_esp = true;
+@@ -56,6 +57,41 @@ static bool rx_hash_esp = true;
  module_param(rx_hash_esp, bool, 0444);
  MODULE_PARM_DESC(rx_hash_esp, "Enable dual-stack IPsec ESP (proto 50) multi-core RSS hashing on ZX279133");
  
@@ -219,7 +219,7 @@ index 65f38861a..690af43a6 100644
  bool zx279133_np_esp_rss_enabled(void)
  {
  	return READ_ONCE(rx_hash_esp);
-@@ -2042,11 +2078,75 @@ static void zx279133_wanid_debugfs_remove(void *data)
+@@ -2052,11 +2088,75 @@ static void zx279133_wanid_debugfs_remove(void *data)
  	debugfs_remove(data);
  }
  
@@ -295,7 +295,7 @@ index 65f38861a..690af43a6 100644
  	dentry = debugfs_create_file("zx279133-wanid", 0400, NULL, eth,
  				     &zx279133_wanid_fops);
  	ret = devm_add_action_or_reset(eth->dev,
-@@ -4948,6 +5048,42 @@ static int zx279133_ppu_check_idle_range(const struct firmware *fw,
+@@ -4962,6 +5062,42 @@ static int zx279133_ppu_check_idle_range(const struct firmware *fw,
  	return 0;
  }
  
@@ -338,7 +338,7 @@ index 65f38861a..690af43a6 100644
  static int zx279133_ppu_rx_hash_prepare(struct zx279133_eth *eth,
  					const struct firmware *fw,
  					bool *esp_active)
-@@ -4960,6 +5096,7 @@ static int zx279133_ppu_rx_hash_prepare(struct zx279133_eth *eth,
+@@ -4974,6 +5110,7 @@ static int zx279133_ppu_rx_hash_prepare(struct zx279133_eth *eth,
  	const struct zx279133_rx_hash_program *programs = rx_hash_ipv6 ?
  		zx279133_rx_hash_ipv6_programs : zx279133_rx_hash_programs;
  	bool want_esp = rx_hash_ipv6 && rx_hash_esp;
@@ -346,7 +346,7 @@ index 65f38861a..690af43a6 100644
  	unsigned int which, i;
  	int ret;
  
-@@ -5048,9 +5185,13 @@ static int zx279133_ppu_rx_hash_prepare(struct zx279133_eth *eth,
+@@ -5062,9 +5199,13 @@ static int zx279133_ppu_rx_hash_prepare(struct zx279133_eth *eth,
  
  				if (offset < i || offset >= i + 4)
  					continue;
@@ -363,7 +363,7 @@ index 65f38861a..690af43a6 100644
  			}
  			ret = zx279133_ppu_hash_write(eth, p->start + i, block);
  			if (ret)
-@@ -8406,34 +8547,17 @@ static void zx279133_ppu_tun_build_prog(u64 prog[ZX279133_PPU_TUN_D04_WORDS],
+@@ -8497,34 +8638,17 @@ static void zx279133_ppu_tun_build_prog(u64 prog[ZX279133_PPU_TUN_D04_WORDS],
  	memzero_explicit(tmpl, sizeof(tmpl));
  }
  
@@ -402,7 +402,7 @@ index 65f38861a..690af43a6 100644
  	for (which = 0; which < ARRAY_SIZE(zx279133_rx_hash_programs); which++) {
  		const struct zx279133_rx_hash_program *p = &programs[which];
  
-@@ -8462,15 +8586,78 @@ static int zx279133_np_tun_sync_rss_locked(struct zx279133_eth *eth,
+@@ -8553,15 +8677,78 @@ static int zx279133_np_tun_sync_rss_locked(struct zx279133_eth *eth,
  
  				if (off < i || off >= i + 4)
  					continue;
@@ -488,7 +488,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133.h b/drivers/net/ethernet/zte/zx27
 index db629cbb2..3d045ba6d 100644
 --- a/drivers/net/ethernet/zte/zx279133.h
 +++ b/drivers/net/ethernet/zte/zx279133.h
-@@ -1480,6 +1480,9 @@ struct zx279133_eth {
+@@ -1492,6 +1492,9 @@ struct zx279133_eth {
  	bool se_frontend_prepared;
  	bool se_hash_prepared;
  	bool se_age_done;
@@ -498,7 +498,7 @@ index db629cbb2..3d045ba6d 100644
  	bool ppu_mcode_prepared;
  	bool ppu_prolog_active;
  	bool ppu_usb_d22_loaded;
-@@ -1768,6 +1771,9 @@ void zx279133_pps_agclk_put(struct zx279133_eth *eth, u32 acquired);
+@@ -1781,6 +1784,9 @@ void zx279133_pps_agclk_put(struct zx279133_eth *eth, u32 acquired);
  int zx279133_se_parser_sdt_write(struct zx279133_eth *eth,
  				 u32 sdt_no, const u32 *node);
  bool zx279133_np_esp_rss_enabled(void);

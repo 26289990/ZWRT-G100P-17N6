@@ -26,7 +26,7 @@ index 99165d481..2163ad962 100644
  static u32 zx279133_idm_rx_page_key(dma_addr_t dma)
  {
  	return lower_32_bits(dma);
-@@ -2063,8 +2077,14 @@ static int zx279133_idm_rx_process_queue(struct zx279133_eth *eth,
+@@ -2106,8 +2120,14 @@ static int zx279133_idm_rx_process_queue(struct zx279133_eth *eth,
  	}
  
  	if (rx_work) {
@@ -45,7 +45,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133-main.c b/drivers/net/ethernet/zte
 index bc4fa73c8..18fa070c8 100644
 --- a/drivers/net/ethernet/zte/zx279133-main.c
 +++ b/drivers/net/ethernet/zte/zx279133-main.c
-@@ -2271,12 +2271,19 @@ static int zx279133_eth_probe(struct platform_device *pdev)
+@@ -2280,12 +2280,19 @@ static int zx279133_eth_probe(struct platform_device *pdev)
  	 */
  	irq_set_affinity_and_hint(eth->irqs[1],
  				  cpumask_of(cpumask_local_spread(0, dev_to_node(dev))));
@@ -71,7 +71,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133-np.c b/drivers/net/ethernet/zte/z
 index ea9f0ffe1..65f38861a 100644
 --- a/drivers/net/ethernet/zte/zx279133-np.c
 +++ b/drivers/net/ethernet/zte/zx279133-np.c
-@@ -6844,6 +6844,12 @@ int zx279133_np_wltbl_tid_write_locked(struct zx279133_eth *eth, u16 tid_idx,
+@@ -6858,6 +6858,12 @@ int zx279133_np_wltbl_tid_write_locked(struct zx279133_eth *eth, u16 tid_idx,
  		if (!eth->is_zx279132) {
  			u32 woe_qid_133 = (band_idx & 1U) ? 0x1b3U : 0x1b1U;
  
@@ -84,7 +84,7 @@ index ea9f0ffe1..65f38861a 100644
  			r41 = (0x300U << 22) | (woe_qid_133 << 13);
  		}
  	}
-@@ -6856,8 +6862,26 @@ int zx279133_np_wltbl_tid_write_locked(struct zx279133_eth *eth, u16 tid_idx,
+@@ -6870,8 +6876,26 @@ int zx279133_np_wltbl_tid_write_locked(struct zx279133_eth *eth, u16 tid_idx,
  		node[0] = r41;
  	}
  
@@ -836,7 +836,7 @@ index 3dea78240..4ab1b4678 100644
  	if (peer_changed) {
  		(void)zx279133_nppt_topology_reset(np);
  		zx279133_nppt_queue_l2_fdb_sync(np);
-@@ -3352,7 +3706,8 @@ int zte_wltbl_sta_update(u16 wcid, u8 vport, const u8 *mac, bool valid)
+@@ -3381,7 +3735,8 @@ int zte_wltbl_sta_update(u16 wcid, u8 vport, const u8 *mac, bool valid)
  		/* A generic add may neither replace a reserved WCID nor
  		 * borrow a reserved link output or its parent.
  		 */
@@ -846,7 +846,7 @@ index 3dea78240..4ab1b4678 100644
  			spin_unlock_irqrestore(&eth->wifi_sta_lock, flags);
  			rcu_read_unlock();
  			return -EBUSY;
-@@ -3389,6 +3744,22 @@ int zte_wltbl_sta_update(u16 wcid, u8 vport, const u8 *mac, bool valid)
+@@ -3418,6 +3773,22 @@ int zte_wltbl_sta_update(u16 wcid, u8 vport, const u8 *mac, bool valid)
  			}
  		}
  
@@ -869,7 +869,7 @@ index 3dea78240..4ab1b4678 100644
  		/* Tear down stale BAs if same WCID is reassigned without sta_del */
  		if (sta->valid &&
  		    (sta->vport != vport ||
-@@ -3481,8 +3852,15 @@ int zte_wltbl_sta_update(u16 wcid, u8 vport, const u8 *mac, bool valid)
+@@ -3510,8 +3881,15 @@ int zte_wltbl_sta_update(u16 wcid, u8 vport, const u8 *mac, bool valid)
  		mod_delayed_work(system_percpu_wq, &eth->wifi_sta_work, 0);
  	rcu_read_unlock();
  	if (!valid) {
@@ -886,7 +886,7 @@ index 3dea78240..4ab1b4678 100644
  		spin_lock_irqsave(&eth->wifi_sta_lock, flags);
  		if (sta->valid)
  			ret = -ESTALE;
-@@ -3516,6 +3894,7 @@ int zte_wltbl_baid_update(u8 baid, u16 wcid, u8 vport, u8 tid, bool valid)
+@@ -3545,6 +3923,7 @@ int zte_wltbl_baid_update(u8 baid, u16 wcid, u8 vport, u8 tid, bool valid)
  	if (!eth)
  		return -ENODEV;
  
@@ -894,7 +894,7 @@ index 3dea78240..4ab1b4678 100644
  	if (wcid < ZX279133_WIFI_MAX_WCIDS) {
  		spin_lock_irqsave(&eth->wifi_sta_lock, flags);
  		if (eth->wifi_stas[wcid].valid &&
-@@ -3524,16 +3903,23 @@ int zte_wltbl_baid_update(u8 baid, u16 wcid, u8 vport, u8 tid, bool valid)
+@@ -3553,16 +3932,23 @@ int zte_wltbl_baid_update(u8 baid, u16 wcid, u8 vport, u8 tid, bool valid)
  			sta_slot = eth->wifi_stas[wcid].sta_slot;
  			band_idx = eth->wifi_stas[wcid].band_idx;
  			sta_owned = true;
@@ -922,7 +922,7 @@ index 3dea78240..4ab1b4678 100644
  				eth, sta_slot * 8U + (tid & 7U), band_idx,
  				baid, valid, true);
  	}
-@@ -3658,6 +4044,7 @@ int zte_woe_ba_alloc_and_setup(u16 wcid, u8 vport, u8 tid, u16 win_size,
+@@ -3687,6 +4073,7 @@ int zte_woe_ba_alloc_and_setup(u16 wcid, u8 vport, u8 tid, u16 win_size,
  		e->win_size = eff_win;
  		e->ssn = ssn & 0xfffU;
  		e->max_amsdu = max_amsdu ? max_amsdu : 0xb1U;
@@ -930,7 +930,7 @@ index 3dea78240..4ab1b4678 100644
  		e->del_retries = 0;
  		e->setup_retries = 0;
  		e->valid = true;
-@@ -3729,7 +4116,8 @@ void zte_woe_ba_bar_ssn_update(u16 wcid, u8 vport, u8 tid, u16 ssn)
+@@ -3758,7 +4145,8 @@ void zte_woe_ba_bar_ssn_update(u16 wcid, u8 vport, u8 tid, u16 ssn)
  		    eth->wifi_bas[b].tid == tid) {
  			if (eth->wifi_bas[b].hw_programmed &&
  			    !eth->wifi_bas[b].setup_pending &&
@@ -940,7 +940,7 @@ index 3dea78240..4ab1b4678 100644
  				eth->wifi_bas[b].bar_ssn = new_ssn;
  				eth->wifi_bas[b].bar_dirty = false;
  				ba_gen = eth->wifi_bas[b].gen;
-@@ -4073,14 +4461,22 @@ static void zx279133_mtk_woe_debugfs_show(struct seq_file *s,
+@@ -4102,14 +4490,22 @@ static void zx279133_mtk_woe_debugfs_show(struct seq_file *s,
  		const struct zx279133_wifi_slot *sl = &eth->wifi_slots[i];
  
  		if (sl->mld5_reserved) {
@@ -965,7 +965,7 @@ index 3dea78240..4ab1b4678 100644
  			continue;
  		}
  		if (!sl->used || sl->is_usb)
-@@ -4105,6 +4501,38 @@ static void zx279133_mtk_woe_debugfs_show(struct seq_file *s,
+@@ -4134,6 +4530,38 @@ static void zx279133_mtk_woe_debugfs_show(struct seq_file *s,
  	mutex_unlock(&zx279133_wifi_reg_lock);
  }
  
@@ -1004,7 +1004,7 @@ index 3dea78240..4ab1b4678 100644
  static int zx279133_wifi_debugfs_show(struct seq_file *s, void *unused)
  {
  	struct zx279133_eth *eth = s->private;
-@@ -4220,6 +4648,7 @@ static void zx279133_wifi_cleanup_action(void *data)
+@@ -4249,6 +4677,7 @@ static void zx279133_wifi_cleanup_action(void *data)
  	}
  #ifdef CONFIG_DEBUG_FS
  	debugfs_remove(eth->wifi_debugfs);
@@ -1012,7 +1012,7 @@ index 3dea78240..4ab1b4678 100644
  #endif
  }
  
-@@ -4312,6 +4741,9 @@ int zx279133_wifi_init(struct zx279133_eth *eth)
+@@ -4341,6 +4770,9 @@ int zx279133_wifi_init(struct zx279133_eth *eth)
  #ifdef CONFIG_DEBUG_FS
  	eth->wifi_debugfs = debugfs_create_file(
  		"zx279133_wifi", 0400, NULL, eth, &zx279133_wifi_debugfs_fops);
@@ -1643,7 +1643,7 @@ index e3908b241..db629cbb2 100644
 +#include "zx279133-tcf-queue.h"
  #include "zx279133-usb.h"
  #include "zx279133-qos.h"
-@@ -1383,6 +1385,8 @@ struct zx279133_eth {
+@@ -1394,6 +1396,8 @@ struct zx279133_eth {
  	u64 tx_sw_csum_packets;
  	atomic64_t rx_irq_count;
  	atomic64_t idm_local_irq_count;
@@ -1652,7 +1652,7 @@ index e3908b241..db629cbb2 100644
  	struct zx279133_rx_stats rx_stats[2];
  	atomic64_t rx_refill_retry_work_runs;
  	u16 rx_refill_deficit;
-@@ -1512,10 +1516,11 @@ struct zx279133_eth {
+@@ -1524,10 +1528,11 @@ struct zx279133_eth {
  	bool wifi_woe_hw_active;
  	bool wifi_woe_ppu_armed;
  	bool wifi_red_relaxed;
@@ -1665,7 +1665,7 @@ index e3908b241..db629cbb2 100644
  	spinlock_t wifi_reorder_lock;
  	DECLARE_BITMAP(wifi_sta_slot_used, ZX279133_WIFI_MAX_STA_SLOTS);
  	DECLARE_BITMAP(wifi_wcid_valid, ZX279133_WIFI_MAX_WCIDS);
-@@ -1552,6 +1557,7 @@ struct zx279133_eth {
+@@ -1564,6 +1569,7 @@ struct zx279133_eth {
  	struct delayed_work wifi_sta_work;
  #ifdef CONFIG_DEBUG_FS
  	struct dentry *wifi_debugfs;
@@ -1673,7 +1673,7 @@ index e3908b241..db629cbb2 100644
  #endif
  	int irqs[ZX279133_NUM_IRQS];
  };
-@@ -1860,6 +1866,8 @@ irqreturn_t zx279133_idm_wifi_irq(int irq, void *data);
+@@ -1873,6 +1879,8 @@ irqreturn_t zx279133_idm_wifi_irq(int irq, void *data);
  irqreturn_t zx279133_idm_rls_irq(int irq, void *data);
  bool zx279133_idm_rls_wanted(const struct zx279133_eth *eth);
  void zx279133_idm_sync_rls_irq(struct zx279133_eth *eth);

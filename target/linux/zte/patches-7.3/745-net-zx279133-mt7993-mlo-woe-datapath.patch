@@ -66,7 +66,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133-idm.c b/drivers/net/ethernet/zte/
 index 66c4cb206..99165d481 100644
 --- a/drivers/net/ethernet/zte/zx279133-idm.c
 +++ b/drivers/net/ethernet/zte/zx279133-idm.c
-@@ -1638,11 +1638,23 @@ static int zx279133_idm_rx_process_queue(struct zx279133_eth *eth,
+@@ -1681,11 +1681,23 @@ static int zx279133_idm_rx_process_queue(struct zx279133_eth *eth,
  				bool reorder_flag = !!(word1 & BIT(29));
  				u32 meta3_wifi = le32_to_cpu(READ_ONCE(desc->metadata[3]));
  
@@ -92,7 +92,7 @@ index 66c4cb206..99165d481 100644
  					goto release_desc;
  				}
  
-@@ -3391,12 +3403,20 @@ int zx279133_idm_wifi_xmit_ppu(struct zx279133_eth *eth, struct sk_buff *skb,
+@@ -3434,12 +3446,20 @@ int zx279133_idm_wifi_xmit_ppu(struct zx279133_eth *eth, struct sk_buff *skb,
  	desc->metadata[0] = cpu_to_le32(ZX279133_IDM_TX_CONTROL);
  	desc->metadata[1] = cpu_to_le32(ZX279133_IDM_TX_META1_WIFI_UP |
  					((u32)(vport & 0x3fU) << 16));
@@ -118,7 +118,7 @@ diff --git a/drivers/net/ethernet/zte/zx279133-np.c b/drivers/net/ethernet/zte/z
 index a500c8da9..ea9f0ffe1 100644
 --- a/drivers/net/ethernet/zte/zx279133-np.c
 +++ b/drivers/net/ethernet/zte/zx279133-np.c
-@@ -6669,7 +6669,7 @@ int zx279133_np_wltbl_bssid_write_locked(struct zx279133_eth *eth, u8 vport,
+@@ -6683,7 +6683,7 @@ int zx279133_np_wltbl_bssid_write_locked(struct zx279133_eth *eth, u8 vport,
  
  	/*
  	 * SDT 0x65 (bssid) is 128-bit ERAM: bnode[3..0] -> r36..r39.
@@ -127,7 +127,7 @@ index a500c8da9..ea9f0ffe1 100644
  	 *       [24] isolate | [23] hairpin_cpu | [22] mc2uc |
  	 *       [17:16]=0 (bypass Intel WAV600 hooks) | [7:0] wifi_bss_idx
  	 *  r37: [30:21] mc_wcid (0x3ff) | [20:12] 132 woe_qid (0x191/0x192) |
-@@ -6682,7 +6682,8 @@ int zx279133_np_wltbl_bssid_write_locked(struct zx279133_eth *eth, u8 vport,
+@@ -6696,7 +6696,8 @@ int zx279133_np_wltbl_bssid_write_locked(struct zx279133_eth *eth, u8 vport,
  		u32 woe_port = (band_idx & 1U) ? 0x32U : 0x31U;
  		u16 mc_tid_addr = ZX279133_WIFI_MC_TID_SLOT(band_idx) * 8U;
  		u32 policy_flags = extra_flags &
@@ -137,7 +137,7 @@ index a500c8da9..ea9f0ffe1 100644
  				    ZX279133_WIFI_VPORT_F_HAIRPIN_CPU |
  				    ZX279133_WIFI_VPORT_F_MC2UC);
  
-@@ -6714,6 +6715,105 @@ int zx279133_np_wltbl_bssid_write_locked(struct zx279133_eth *eth, u8 vport,
+@@ -6728,6 +6729,105 @@ int zx279133_np_wltbl_bssid_write_locked(struct zx279133_eth *eth, u8 vport,
  				    ZX279133_SMMU0_CMD_WRITE);
  }
  
@@ -377,7 +377,7 @@ index 3ea30182e..e1f48c799 100644
  bool zx279133_nppt_l2br_resolve_port(struct zte_nppt *np, int br_ifindex,
  				     u16 br_vid, int port_ifindex,
  				     bool allow_nolearn,
-@@ -4788,6 +4895,13 @@ struct zte_nppt_host *zte_nppt_host_lookup_get(struct zte_nppt *np, const u8 *ma
+@@ -4789,6 +4896,13 @@ struct zte_nppt_host *zte_nppt_host_lookup_get(struct zte_nppt *np, const u8 *ma
  		if (zte_nppt_dev_port(np, port, &candidate) != ZX279133_FLOW_PORT_LAN ||
  		    !zx279133_nppt_host_port_valid(np, candidate))
  			continue;
@@ -1828,7 +1828,7 @@ index b78f6a097..3dea78240 100644
  	rtnl_lock();
  	zx279133_wifi_sync_gro_rtnl(eth, true);
  	rtnl_unlock();
-@@ -3370,7 +4285,7 @@ int zx279133_wifi_init(struct zx279133_eth *eth)
+@@ -3399,7 +4314,7 @@ int zx279133_wifi_init(struct zx279133_eth *eth)
  
  	ret = zte_wifi_offload_set_rx_hook(zx279133_wifi_offload_rx_cb);
  	if (ret) {
@@ -1837,7 +1837,7 @@ index b78f6a097..3dea78240 100644
  		return ret;
  	}
  
-@@ -3378,16 +4293,19 @@ int zx279133_wifi_init(struct zx279133_eth *eth)
+@@ -3407,16 +4322,19 @@ int zx279133_wifi_init(struct zx279133_eth *eth)
  	ret = register_netdevice_notifier(&eth->wifi_netdev_nb);
  	if (ret) {
  		zte_wifi_offload_clear_rx_hook(zx279133_wifi_offload_rx_cb);
@@ -1918,7 +1918,7 @@ index 5fa898242..d4f8aea08 100644
 @@ -169,6 +192,7 @@ void zx279133_wifi_note_tun_xmit(struct zx279133_eth *eth, u8 vport,
  void zx279133_wifi_notify_woe_mode(bool woe_hw_active);
  u32 zx279133_wifi_roam_flush_mac(struct zx279133_eth *eth, const u8 *mac,
- 				 bool all_backhaul);
+ 				 int new_ifindex, bool all_backhaul);
 +bool zx279133_wifi_woe_tables_empty(void);
  void zx279133_wifi_sync_rls_irq(void);
  void __iomem *zx279133_wifi_get_nppt_base(void);
