@@ -43,9 +43,11 @@ while [ "$i" -lt 60 ]; do
 	i=$((i + 1))
 done
 
+# apk update exits non-zero if any configured repository is unreachable
+# (for example an old/unpublished kmods feed). That must not stop us from
+# restoring the packages available in the other repositories.
 if ! apk update >/dev/null 2>&1; then
-	log "apk update failed (network not ready); will retry on next boot"
-	exit 1
+	log "apk update reported an unavailable repository; continuing with available indexes"
 fi
 
 failed=""
