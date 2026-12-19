@@ -483,7 +483,7 @@ class ReleaseTests(unittest.TestCase):
             ("kmod-npu-tun", "7.3.8-r18"),
             ("luci-app-zte-home", "3.1.5-r11"),
             ("luci-theme-zwrt", "3.1.5-r10"),
-            ("luci-app-zte-pon", "4.0.0-r11"),
+            ("luci-app-zte-pon", "4.0.0-r12"),
             ("luci-app-zte-sqm", "3.1.5-r22"),
             ("luci-app-zte-roam", "1.0.0-r5"),
             ("luci-app-zte-iptv", "2.0.0-r13"),

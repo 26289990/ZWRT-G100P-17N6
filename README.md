@@ -32,6 +32,7 @@
 
 - **2.5G SFP/RJ45 Combo 主机侧扩展**：新增原厂 HSGMII 2.5G force/auto、2500BASE-X/AN、USXGMII 2.5G/2.5GBASE-R 与 1000BASE-X/SGMII 1G 主机模式；`sfp_combo` 支持 `hsgmii`、`hsgmii_an`、`usxgmii`、`usxgmii_noan`、`sfp1g`、`sgmii1g`、`sgmii1g_an`、`1000x_an`、`2500x_an`。
 - **修正主机侧配置**：1G SerDes profile（`0x08007c`）、1000BASE-X 的 PCS_MODE=0、1G/HSGMII PCS 重启、MII_CTRL bit5、MAC_FRAME_CFG=0x80000001，以及 SFP 轮询的诊断日志（XMAC3 PCS、`0x0800e4` RX_LOS/CDR）。
+- **多拨上游身份扩展**：每条多拨线路新增 MAC、LOID、SN 字段；MAC 建立独立 macvlan 源 MAC，LOID 写入 PPPoE Service-Name，SN 文本自动转十六进制写入 Host-Uniq（也支持 `0x` 十六进制），用于局端按不同身份识别多拨线路。
 - SFP 默认模式仍为 `eth`，以保留 LAN1 电口；需要 SFP 时执行 `echo auto > /sys/bus/spi/devices/spi1.0/sfp_combo`。1G SFP 模块可选用 `sfp1g` / `sgmii1g`；2.5G 模块仍需与 2.5G 对端连接。
 - 其余继承 3.1.4（G100 镜像内置 strongSwan + jq、Mesh 组网等）。
 

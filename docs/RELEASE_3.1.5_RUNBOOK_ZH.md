@@ -2,7 +2,7 @@
 
 > 内部发版操作手册（release-eng）。`RELEASE_SHA` 为最终发布提交（含版本 bump），
 > 构建/OTA 签名/manifest/verify 全部使用同一个 40 位 SHA。
-> 本版扩展 G100S-17N3 2.5G SFP/RJ45 Combo 的主机侧支持：新增原厂 HSGMII 2.5G、USXGMII/2.5GBASE-R、2500BASE-X 与 1000BASE-X/SGMII 1G 主机模式，修正 1G SerDes profile、PCS 重启、PCS_MODE、MII_CTRL 与 MAC_FRAME_CFG，并增加 XMAC3 PCS / RX_LOS / CDR 诊断。SFP 默认模式保持 `eth`。其余继承 3.1.4。
+> 本版扩展 G100S-17N3 2.5G SFP/RJ45 Combo 的主机侧支持：新增原厂 HSGMII 2.5G、USXGMII/2.5GBASE-R、2500BASE-X 与 1000BASE-X/SGMII 1G 主机模式，修正 1G SerDes profile、PCS 重启、PCS_MODE、MII_CTRL 与 MAC_FRAME_CFG，并增加 XMAC3 PCS / RX_LOS / CDR 诊断。SFP 默认模式保持 `eth`。多拨上游身份扩展（MAC/macvlan、LOID/PPPoE Service-Name、SN/Host-Uniq）；其余继承 3.1.4。
 
 ## ⚠️ 旧版（3.0.x / 3.1.0）升级前必读（继承 3.1.1）
 
@@ -30,7 +30,7 @@ grep -qxF /etc/backup/installed_packages.txt /etc/sysupgrade.conf ||
 | `etc/zwrt_sequence` | `315` |
 | kmods feed | `https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v3.1.5/packages.adb` |
 | defconfig `CONFIG_VERSION_CODE` | `FerroOS-3.1.5`（3 板） |
-| 包版本（PKG_RELEASE 不变） | `zte-core 3.1.5-r36`、`luci-app-zte-home 3.1.5-r11`、`luci-theme-zwrt 3.1.5-r10`、`luci-app-zte-sqm 3.1.5-r22` |
+| 包版本（PKG_RELEASE 不变） | `zte-core 3.1.5-r36`、`luci-app-zte-home 3.1.5-r11`、`luci-theme-zwrt 3.1.5-r10`、`luci-app-zte-sqm 3.1.5-r22`、`luci-app-zte-pon 4.0.0-r12` |
 | 新增上游包（保持上游版本） | `zte-meshd 3.0.0-r18`、`luci-app-zte-mesh 3.0.0-r11`（`target/linux/zte/image/pon-onus.mk` 的 `ZTE_ONU_COMMON_PACKAGES`，三块 G100 均带） |
 | Rust workspace | `3.1.5`（Cargo.toml + Cargo.lock 28 个 workspace 成员） |
 | verify/stage 门禁 | `VERSION="3.1.5"`、`SEQUENCE=315`、kmods v3.1.5 |
@@ -147,7 +147,7 @@ ls -1 | grep -v '^SHA256SUMS.txt$' | LC_ALL=C sort | xargs sha256sum > SHA256SUM
 sha256sum -c SHA256SUMS.txt
 ```
 
-`ota/notes-3.1.5.txt` 必须写明：G100S-17N3 2.5G SFP/RJ45 Combo 主机侧扩展（原厂 HSGMII 2.5G force/auto、USXGMII/2.5GBASE-R、2500BASE-X/AN、1000BASE-X/SGMII 1G 模式，1G SerDes profile / PCS_MODE / PCS 重启 / MII_CTRL bit5 / MAC_FRAME_CFG 修正和 XMAC3 RX_LOS/CDR 诊断）；SFP 默认模式仍为 eth，需要时通过 sfp_combo 选择 auto/sfp1g 等模式；其余继承 3.1.4。
+`ota/notes-3.1.5.txt` 必须写明：G100S-17N3 2.5G SFP/RJ45 Combo 主机侧扩展（原厂 HSGMII 2.5G force/auto、USXGMII/2.5GBASE-R、2500BASE-X/AN、1000BASE-X/SGMII 1G 模式，1G SerDes profile / PCS_MODE / PCS 重启 / MII_CTRL bit5 / MAC_FRAME_CFG 修正和 XMAC3 RX_LOS/CDR 诊断）；SFP 默认模式仍为 eth，需要时通过 sfp_combo 选择 auto/sfp1g 等模式；多拨上游身份扩展（MAC/macvlan、LOID/PPPoE Service-Name、SN/Host-Uniq）；其余继承 3.1.4。
 
 ```sh
 EXP=$(python3 -c 'import time; print(int(time.time())+365*86400)')

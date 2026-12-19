@@ -1219,6 +1219,27 @@ md_valid_priority() {
 	case "$1" in [1-9]|10) return 0 ;; *) return 1 ;; esac
 }
 
+md_valid_mac() {
+	printf '%s\n' "$1" | LC_ALL=C grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'
+}
+
+md_valid_host_uniq() {
+	printf '%s\n' "$1" | LC_ALL=C grep -Eq '^([0-9A-Fa-f]{2}){1,64}$'
+}
+
+md_sn_to_host_uniq() {
+	local sn="$1" body
+	case "$sn" in
+	0x*|0X*)
+		body="${sn#0x}"; body="${body#0X}"
+		printf '%s' "$body"
+		;;
+	*)
+		printf '%s' "$sn" | od -An -tx1 | tr -d ' \n'
+		;;
+	esac
+}
+
 md_valid_ascii() {
 	local value="$1" max="$2"
 	printf '%s\n' "$value" | LC_ALL=C awk -v max="$max" '
@@ -1263,6 +1284,9 @@ md_cap_mwan3() {
 
 md_cap_macvlan() {
 	case "${ZWRT_MULTIDIAL_CAP_MACVLAN:-auto}" in 1) return 0 ;; 0) return 1 ;; esac
+	if [ ! -d /sys/module/macvlan ] && [ ! -e /proc/net/macvlan ]; then
+		command -v modprobe >/dev/null 2>&1 && modprobe -q macvlan 2>/dev/null || true
+	fi
 	[ -d /sys/module/macvlan ] || [ -e /proc/net/macvlan ]
 }
 
@@ -1335,7 +1359,7 @@ md_network_cleanup() {
 		"$UCI_BIN" -q delete "network.mdial$i" 2>/dev/null || true
 	done
 	for sec in $("$UCI_BIN" -q show network 2>/dev/null | awk -F= '
-		/^network\.md_vlan_[0-9]+=device$/ {
+		/^network\.md_(vlan|mac)_[0-9]+=device$/ {
 			sub(/^network\./, "", $1)
 			print $1
 		}
@@ -1466,7 +1490,7 @@ md_handle_status() {
 	set +x
 	local enabled mode count base ipv6 cap_pppoe cap_vlan cap_mwan3 cap_macvlan cap_reload
 	local wan_present=false proto device username auto_val vlan_str wan_disabled=false
-	local i first=true name username_i vlan priority iface l3 dev password_set
+	local i first=true name username_i vlan priority iface l3 dev password_set mac loid sn
 	local link_up up state state_text ipv4 default_route rx tx metric
 	local total_rx=0 total_tx=0 up_count=0
 
@@ -1518,6 +1542,9 @@ md_handle_status() {
 		[ -n "$vlan" ] || vlan=0
 		priority="$(md_uci_get "multidial.line$i.priority")"
 		md_valid_priority "$priority" || priority="$i"
+		mac="$(md_uci_get "multidial.line$i.mac")"
+		loid="$(md_uci_get "multidial.line$i.loid")"
+		sn="$(md_uci_get "multidial.line$i.sn")"
 		password_set=false
 		case "$(md_uci_get "multidial.line$i.password")" in '') ;; *) password_set=true ;; esac
 		iface="mdial$i"
@@ -1552,9 +1579,11 @@ md_handle_status() {
 		case "$tx" in ''|null) ;; *) total_tx=$((total_tx + tx)) ;; esac
 		[ "$first" = true ] || printf ','
 		first=false
-		printf '{"id":%s,"name":"%s","interface":"%s","device":"%s","l3_device":"%s","username":"%s","password_set":%s,"vlan":%s,"priority":%s,"metric":%s,"enabled":%s,"link_up":%s,"up":%s,"state":"%s","state_text":"%s","ipv4":"%s","default_route":%s,"rx_bytes":%s,"tx_bytes":%s}' \
+		printf '{"id":%s,"name":"%s","interface":"%s","device":"%s","l3_device":"%s","username":"%s","password_set":%s,"vlan":%s,"priority":%s,"mac":"%s","loid":"%s","sn":"%s","metric":%s,"enabled":%s,"link_up":%s,"up":%s,"state":"%s","state_text":"%s","ipv4":"%s","default_route":%s,"rx_bytes":%s,"tx_bytes":%s}' \
 			"$i" "$(emit_json_escaped_str "$name")" "$iface" "$(emit_json_escaped_str "$dev")" "$l3" \
-			"$(emit_json_escaped_str "$username_i")" "$password_set" "$vlan" "$priority" "$metric" \
+			"$(emit_json_escaped_str "$username_i")" "$password_set" "$vlan" "$priority" \
+			"$(emit_json_escaped_str "$mac")" "$(emit_json_escaped_str "$loid")" "$(emit_json_escaped_str "$sn")" \
+			"$metric" \
 			"$([ "$enabled" = "1" ] && printf true || printf false)" "$link_up" "$up" "$state" "$state_text" \
 			"$(emit_json_escaped_str "$ipv4")" "$default_route" "$rx" "$tx"
 		i=$((i + 1))
@@ -1570,9 +1599,10 @@ md_fail_json() {
 md_handle_apply() {
 	set +x
 	local input enabled mode count base ipv6 zone tmpdir raw_name raw_username raw_password raw_vlan raw_priority
-	local name username password vlan priority device escaped
+	local raw_mac raw_loid raw_sn
+	local name username password vlan priority device escaped mac loid sn host_uniq ppp_device
 	local already i failed=0 err_msg="" service_reloaded=false
-	local existing_devices="" line_ipv6=0 metric=0 resp_count=0 wan_disabled_out=false
+	local existing_devices="" line_ipv6=0 metric=0 resp_count=0 wan_disabled_out=false need_macvlan=0
 
 	input="$(cat)"
 	if [ -z "$input" ] || ! is_valid_json_object "$input"; then
@@ -1648,10 +1678,17 @@ md_handle_apply() {
 			raw_password="${raw_password#+}"
 			raw_vlan="$(json_extract_scalar "$input" "line${i}_vlan" 2>/dev/null || true)"
 			raw_priority="$(json_extract_scalar "$input" "line${i}_priority" 2>/dev/null || true)"
+			raw_mac="$(json_extract_scalar "$input" "line${i}_mac" string 2>/dev/null || true)"
+			raw_loid="$(json_extract_scalar "$input" "line${i}_loid" string 2>/dev/null || true)"
+			raw_sn="$(json_extract_scalar "$input" "line${i}_sn" string 2>/dev/null || true)"
 			name="$(printf '%s' "$raw_name" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
 			[ -n "$name" ] || name="宽带 $i"
 			[ -n "$raw_vlan" ] || raw_vlan=0
 			[ -n "$raw_priority" ] || raw_priority="$i"
+			raw_mac="${raw_mac#+}"; raw_loid="${raw_loid#+}"; raw_sn="${raw_sn#+}"
+			raw_mac="$(printf '%s' "$raw_mac" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+			raw_loid="$(printf '%s' "$raw_loid" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+			raw_sn="$(printf '%s' "$raw_sn" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
 			if [ "$failed" = 1 ]; then
 				err_msg="第 $i 路字段格式无效（账号、密码、VLAN 必须为文本）"
 				break
@@ -1702,6 +1739,33 @@ md_handle_apply() {
 				err_msg="第 $i 路优先级无效，仅支持 1 至 10"
 				break
 			fi
+			if [ -n "$raw_mac" ] && ! md_valid_mac "$raw_mac"; then
+				err_msg="第 $i 路 MAC 地址格式无效，应为 aa:bb:cc:dd:ee:ff"
+				break
+			fi
+			if [ -n "$raw_mac" ]; then
+				if ! md_cap_macvlan; then
+					err_msg="当前内核未启用 macvlan，无法为第 $i 路创建独立 MAC 接口"
+					break
+				fi
+				need_macvlan=1
+			fi
+			if [ -n "$raw_loid" ] && ! md_valid_ascii "$raw_loid" 64; then
+				err_msg="第 $i 路 LOID 必须为 1 至 64 个可打印 ASCII 字符"
+				break
+			fi
+			host_uniq=""
+			if [ -n "$raw_sn" ]; then
+				if ! md_valid_ascii "$raw_sn" 64; then
+					err_msg="第 $i 路 SN 必须为 1 至 64 个可打印 ASCII 字符"
+					break
+				fi
+				host_uniq="$(md_sn_to_host_uniq "$raw_sn")"
+				if ! md_valid_host_uniq "$host_uniq"; then
+					err_msg="第 $i 路 SN 转 Host-Uniq 失败（需为普通文本或 0x 开头的偶数位十六进制）"
+					break
+				fi
+			fi
 			if [ "$raw_vlan" = "0" ]; then
 				device="$base"
 			else
@@ -1716,6 +1780,10 @@ md_handle_apply() {
 			printf '%s' "$raw_password" > "$tmpdir/l$i.password"
 			printf '%s' "$raw_vlan" > "$tmpdir/l$i.vlan"
 			printf '%s' "$raw_priority" > "$tmpdir/l$i.priority"
+			printf '%s' "$raw_mac" > "$tmpdir/l$i.mac"
+			printf '%s' "$raw_loid" > "$tmpdir/l$i.loid"
+			printf '%s' "$raw_sn" > "$tmpdir/l$i.sn"
+			printf '%s' "$host_uniq" > "$tmpdir/l$i.host_uniq"
 			printf '%s' "$device" > "$tmpdir/l$i.device"
 			i=$((i + 1))
 		done
@@ -1776,18 +1844,29 @@ md_handle_apply() {
 			vlan="$(cat "$tmpdir/l$i.vlan")"
 			priority="$(cat "$tmpdir/l$i.priority")"
 			device="$(cat "$tmpdir/l$i.device")"
+			mac="$(cat "$tmpdir/l$i.mac")"
+			loid="$(cat "$tmpdir/l$i.loid")"
+			sn="$(cat "$tmpdir/l$i.sn")"
+			host_uniq="$(cat "$tmpdir/l$i.host_uniq")"
+			ppp_device="$device"
+			[ -z "$mac" ] || ppp_device="mdmac$i"
 			md_set_opt "multidial.line$i=line" || failed=1
 			[ "$failed" = 0 ] && { md_set_opt "multidial.line$i.name=$name" || failed=1; }
 			[ "$failed" = 0 ] && { md_set_opt "multidial.line$i.username=$username" || failed=1; }
 			[ "$failed" = 0 ] && { md_set_opt "multidial.line$i.vlan=$vlan" || failed=1; }
 			[ "$failed" = 0 ] && { md_set_opt "multidial.line$i.priority=$priority" || failed=1; }
+			[ "$failed" = 0 ] && { md_set_opt "multidial.line$i.mac=$mac" || failed=1; }
+			[ "$failed" = 0 ] && { md_set_opt "multidial.line$i.loid=$loid" || failed=1; }
+			[ "$failed" = 0 ] && { md_set_opt "multidial.line$i.sn=$sn" || failed=1; }
 			[ "$failed" = 0 ] && { md_set_secret "multidial.line$i.password" "$password" || failed=1; }
 			if [ "$failed" = 0 ]; then
 				md_set_opt "network.mdial$i=interface" || failed=1
 				[ "$failed" = 0 ] && { md_set_opt "network.mdial$i.proto=pppoe" || failed=1; }
-				[ "$failed" = 0 ] && { md_set_opt "network.mdial$i.device=$device" || failed=1; }
+				[ "$failed" = 0 ] && { md_set_opt "network.mdial$i.device=$ppp_device" || failed=1; }
 				[ "$failed" = 0 ] && { md_set_opt "network.mdial$i.auto=1" || failed=1; }
 				[ "$failed" = 0 ] && { md_set_opt "network.mdial$i.username=$username" || failed=1; }
+				[ "$failed" = 0 ] && [ -n "$loid" ] && { md_set_opt "network.mdial$i.service=$loid" || failed=1; }
+				[ "$failed" = 0 ] && [ -n "$host_uniq" ] && { md_set_opt "network.mdial$i.host_uniq=$host_uniq" || failed=1; }
 				[ "$failed" = 0 ] && { md_set_opt "network.mdial$i.keepalive=3 10" || failed=1; }
 				[ "$failed" = 0 ] && { md_set_opt "network.mdial$i.persist=1" || failed=1; }
 				if [ "$mode" = "balanced" ]; then
@@ -1819,6 +1898,14 @@ md_handle_apply() {
 					existing_devices="${existing_devices}${existing_devices:+
 }$vlan"
 				fi
+			fi
+			mac="$(cat "$tmpdir/l$i.mac")"
+			if [ -n "$mac" ]; then
+				md_set_opt "network.md_mac_$i=device" || { failed=1; break; }
+				md_set_opt "network.md_mac_$i.name=mdmac$i" || { failed=1; break; }
+				md_set_opt "network.md_mac_$i.type=macvlan" || { failed=1; break; }
+				md_set_opt "network.md_mac_$i.ifname=$device" || { failed=1; break; }
+				md_set_opt "network.md_mac_$i.macaddr=$mac" || { failed=1; break; }
 			fi
 			i=$((i + 1))
 		done
@@ -1936,10 +2023,10 @@ list)
 	"multidial_status": {},
 	"multidial_apply": {
 		"enabled": 0, "mode": "string", "count": 0, "base_ifname": "string", "ipv6": 0,
-		"line1_name": "string", "line1_username": "string", "line1_password": "string", "line1_vlan": "string", "line1_priority": 0,
-		"line2_name": "string", "line2_username": "string", "line2_password": "string", "line2_vlan": "string", "line2_priority": 0,
-		"line3_name": "string", "line3_username": "string", "line3_password": "string", "line3_vlan": "string", "line3_priority": 0,
-		"line4_name": "string", "line4_username": "string", "line4_password": "string", "line4_vlan": "string", "line4_priority": 0
+		"line1_name": "string", "line1_username": "string", "line1_password": "string", "line1_vlan": "string", "line1_priority": 0, "line1_mac": "string", "line1_loid": "string", "line1_sn": "string",
+		"line2_name": "string", "line2_username": "string", "line2_password": "string", "line2_vlan": "string", "line2_priority": 0, "line2_mac": "string", "line2_loid": "string", "line2_sn": "string",
+		"line3_name": "string", "line3_username": "string", "line3_password": "string", "line3_vlan": "string", "line3_priority": 0, "line3_mac": "string", "line3_loid": "string", "line3_sn": "string",
+		"line4_name": "string", "line4_username": "string", "line4_password": "string", "line4_vlan": "string", "line4_priority": 0, "line4_mac": "string", "line4_loid": "string", "line4_sn": "string"
 	}
 }
 EOF

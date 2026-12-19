@@ -15,10 +15,10 @@ var callMultidialStatus = rpc.declare({
 
 var MULTIDIAL_APPLY_PARAMS = [
 	'enabled', 'mode', 'count', 'base_ifname', 'ipv6',
-	'line1_name', 'line1_username', 'line1_password', 'line1_vlan', 'line1_priority',
-	'line2_name', 'line2_username', 'line2_password', 'line2_vlan', 'line2_priority',
-	'line3_name', 'line3_username', 'line3_password', 'line3_vlan', 'line3_priority',
-	'line4_name', 'line4_username', 'line4_password', 'line4_vlan', 'line4_priority'
+	'line1_name', 'line1_username', 'line1_password', 'line1_vlan', 'line1_priority', 'line1_mac', 'line1_loid', 'line1_sn',
+	'line2_name', 'line2_username', 'line2_password', 'line2_vlan', 'line2_priority', 'line2_mac', 'line2_loid', 'line2_sn',
+	'line3_name', 'line3_username', 'line3_password', 'line3_vlan', 'line3_priority', 'line3_mac', 'line3_loid', 'line3_sn',
+	'line4_name', 'line4_username', 'line4_password', 'line4_vlan', 'line4_priority', 'line4_mac', 'line4_loid', 'line4_sn'
 ];
 
 var callMultidialApply = rpc.declare({
@@ -46,7 +46,7 @@ var SERVICE_TEXT = {
 };
 
 function defaultLine(i) {
-	return { name: '', username: '', password: '', vlan: '', priority: String(i + 1), password_set: false };
+	return { name: '', username: '', password: '', vlan: '', priority: String(i + 1), mac: '', loid: '', sn: '', password_set: false };
 }
 
 function emptyState() {
@@ -82,6 +82,9 @@ function normalizeStatus(raw) {
 			password_set: l.password_set === true,
 			vlan: l.vlan != null ? Number(l.vlan) : 0,
 			priority: l.priority != null ? Number(l.priority) : (i + 1),
+			mac: l.mac ? String(l.mac) : '',
+			loid: l.loid ? String(l.loid) : '',
+			sn: l.sn ? String(l.sn) : '',
 			metric: l.metric != null ? Number(l.metric) : 0,
 			up: l.up === true,
 			link_up: l.link_up === true,
@@ -197,6 +200,17 @@ function validateLine(line, index, state, available) {
 	var prio = String(line.priority == null ? '' : line.priority).trim();
 	if (!/^([1-9]|10)$/.test(prio))
 		return prefix + '优先级只能填写 1 至 10（数字越小越优先）。';
+	var mac = String(line.mac || '').trim();
+	if (mac && !/^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(mac))
+		return prefix + 'MAC 地址格式应为 aa:bb:cc:dd:ee:ff。';
+	if (mac && available && available.macvlan === false)
+		return prefix + '当前内核缺少 macvlan，无法为线路创建独立 MAC 接口。';
+	var loid = String(line.loid || '').trim();
+	if (loid && !/^[\x20-\x7e]{1,64}$/.test(loid))
+		return prefix + 'LOID 需为 1 至 64 位可打印 ASCII 字符。';
+	var sn = String(line.sn || '').trim();
+	if (sn && !/^[\x20-\x7e]{1,64}$/.test(sn))
+		return prefix + 'SN 需为 1 至 64 位可打印 ASCII 字符（或 0x 开头的十六进制）。';
 	var name = String(line.name || '').trim();
 	if (name && name.length > 24)
 		return prefix + '线路名称最多 24 个字符（可留空自动命名）。';
@@ -319,6 +333,9 @@ return view.extend({
 				lr.password.placeholder = line.password_set ? '••••••••（已保存，留空保留）' : '请输入宽带密码';
 				lr.vlan.value = line.vlan || '';
 				lr.priority.value = line.priority || String(i + 1);
+				lr.mac.value = line.mac || '';
+				lr.loid.value = line.loid || '';
+				lr.sn.value = line.sn || '';
 			}
 		}
 	},
@@ -545,6 +562,9 @@ return view.extend({
 			args.push(line.password || '');
 			args.push(line.vlan === '' || line.vlan == null ? '0' : String(line.vlan).trim());
 			args.push(String(line.priority == null ? (i + 1) : line.priority).trim());
+			args.push(String(line.mac || '').trim());
+			args.push(String(line.loid || '').trim());
+			args.push(String(line.sn || '').trim());
 		}
 		return args;
 	},
@@ -766,6 +786,21 @@ return view.extend({
 					'aria-label': '线路 ' + (idx + 1) + ' 优先级',
 					'input': function(ev) { self.formState.lines[idx].priority = ev.currentTarget.value; }
 				});
+				lr.mac = E('input', {
+					'type': 'text', 'class': 'ont_olt_select', 'maxlength': 17, 'autocomplete': 'off', 'spellcheck': 'false',
+					'placeholder': 'aa:bb:cc:dd:ee:ff（留空使用承载接口 MAC）', 'aria-label': '线路 ' + (idx + 1) + ' MAC 地址',
+					'input': function(ev) { self.formState.lines[idx].mac = ev.currentTarget.value; }
+				});
+				lr.loid = E('input', {
+					'type': 'text', 'class': 'ont_olt_select', 'maxlength': 64, 'autocomplete': 'off', 'spellcheck': 'false',
+					'placeholder': 'LOID / PPPoE Service-Name（部分局端使用，可留空）', 'aria-label': '线路 ' + (idx + 1) + ' LOID',
+					'input': function(ev) { self.formState.lines[idx].loid = ev.currentTarget.value; }
+				});
+				lr.sn = E('input', {
+					'type': 'text', 'class': 'ont_olt_select', 'maxlength': 64, 'autocomplete': 'off', 'spellcheck': 'false',
+					'placeholder': 'SN / Host-Uniq（普通文本或 0x 十六进制）', 'aria-label': '线路 ' + (idx + 1) + ' SN',
+					'input': function(ev) { self.formState.lines[idx].sn = ev.currentTarget.value; }
+				});
 				lr.roleHint = E('div', { 'class': 'ont_olt_field_hint' }, '');
 				lr.card = E('div', { 'class': 'zont-card', 'style': 'margin-bottom:14px;' }, [
 					E('div', { 'class': 'zont-card-head' }, [
@@ -789,7 +824,17 @@ return view.extend({
 					]),
 					E('div', { 'class': 'ont_olt_form_row' }, [
 						E('div', { 'class': 'ont_olt_field_label' }, '优先级（1 最高，10 最低）'), lr.priority
-					])
+					]),
+					E('div', { 'class': 'ont_olt_form_row' }, [
+						E('div', { 'class': 'ont_olt_field_label' }, 'MAC 地址（可选）'), lr.mac
+					]),
+					E('div', { 'class': 'ont_olt_form_row' }, [
+						E('div', { 'class': 'ont_olt_field_label' }, 'LOID / Service-Name（可选）'), lr.loid
+					]),
+					E('div', { 'class': 'ont_olt_form_row' }, [
+						E('div', { 'class': 'ont_olt_field_label' }, 'SN / Host-Uniq（可选）'), lr.sn
+					]),
+					E('div', { 'class': 'ont_olt_field_hint' }, '上游身份字段按地区策略使用：MAC 会为该线路创建独立 macvlan 源 MAC；LOID 写入 PPPoE Service-Name；SN 以文本自动转十六进制写入 Host-Uniq。不知道就留空，不影响原账号拨号。')
 				]);
 				r.lineRefs.push(lr);
 				lineEls.push(lr.card);

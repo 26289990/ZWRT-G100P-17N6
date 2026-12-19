@@ -436,6 +436,35 @@ function runBackendTests() {
 		const disableAgain = callRpcd('multidial_apply', { enabled: 0, mode: 'failover', count: 0, base_ifname: 'pon', ipv6: 1 });
 		assert.equal(disableAgain.ok, true);
 
+		// 2g2. Per-line upstream identity: MAC via macvlan, LOID via service name, SN via host-uniq.
+		const identity = callRpcd('multidial_apply', payload({
+			count: 1, ...line(1, 'u', 'p', 0, 1),
+			line1_mac: '02:11:22:33:44:55', line1_loid: 'loid-test', line1_sn: 'SN12345678'
+		}), { ZWRT_MULTIDIAL_CAP_MACVLAN: '1' });
+		assert.equal(identity.ok, true, JSON.stringify(identity));
+		db = readDb();
+		assert.equal(db.network.mdial1.device, 'mdmac1');
+		assert.equal(db.network.mdial1.service, 'loid-test');
+		assert.equal(db.network.mdial1.host_uniq, '534e3132333435363738');
+		assert.equal(db.network.md_mac_1.__type__, 'device');
+		assert.equal(db.network.md_mac_1.name, 'mdmac1');
+		assert.equal(db.network.md_mac_1.type, 'macvlan');
+		assert.equal(db.network.md_mac_1.ifname, 'pon');
+		assert.equal(db.network.md_mac_1.macaddr, '02:11:22:33:44:55');
+		assert.equal(db.multidial.line1.mac, '02:11:22:33:44:55');
+		assert.equal(db.multidial.line1.loid, 'loid-test');
+		assert.equal(db.multidial.line1.sn, 'SN12345678');
+		st = callRpcd('multidial_status');
+		assert.equal(st.lines[0].mac, '02:11:22:33:44:55');
+		assert.equal(st.lines[0].loid, 'loid-test');
+		assert.equal(st.lines[0].sn, 'SN12345678');
+		const badMacIdentity = callRpcd('multidial_apply', payload({
+			count: 1, ...line(1, 'u', 'p', 0, 1), line1_mac: 'not-a-mac'
+		}), { ZWRT_MULTIDIAL_CAP_MACVLAN: '1' });
+		assert.equal(badMacIdentity.ok, false);
+		assert.match(badMacIdentity.error, /MAC/);
+		callRpcd('multidial_apply', { enabled: 0, mode: 'failover', count: 0, base_ifname: 'pon', ipv6: 1 });
+
 		// 2h. Reload failure is surfaced after saving config, never claims service_reloaded.
 		fs.writeFileSync(reloadFail, '1');
 		const failedReload = callRpcd('multidial_apply', payload({ count: 1, ...line(1, 'u', 'p', 0, 1) }));
@@ -712,10 +741,10 @@ async function runFrontendTests() {
 	await mv.applySettings(null);
 	assert.equal(applyCalls.length, 1);
 	assert.deepEqual(applyCalls[0], [1, 'failover', 2, 'pon', 1,
-		'原宽带线路', 'old_user', 'pw1', '41', '1',
-		'', 'user2@isp', 'pw2', '42', '2',
-		'', '', '', '0', '3',
-		'', '', '', '0', '4']);
+		'原宽带线路', 'old_user', 'pw1', '41', '1', '', '', '',
+		'', 'user2@isp', 'pw2', '42', '2', '', '', '',
+		'', '', '', '0', '3', '', '', '',
+		'', '', '', '0', '4', '', '', '']);
 	assert.match(notices[0][1], /多拨配置已保存/);
 	assert.equal(JSON.stringify(notices).includes('pw1'), false);
 	assert.equal(JSON.stringify(notices).includes('pw2'), false);
