@@ -36,7 +36,7 @@ log "pending overlay packages: $(echo $pkgs | wc -w)"
 i=0
 while [ "$i" -lt 60 ]; do
 	if ip route show default 2>/dev/null | grep -q . &&
-	   nslookup downloads.openwrt.org 127.0.0.1 >/dev/null 2>&1; then
+	   nslookup downloads.openwrt.org >/dev/null 2>&1; then
 		break
 	fi
 	sleep 2
@@ -57,10 +57,11 @@ done
 
 if [ -n "$failed" ]; then
 	echo "$failed" > "$FAILED"
-	log "some packages could not be restored:$failed"
-else
-	rm -f "$FAILED"
+	rm -f "$DONE"
+	log "some packages could not be restored:$failed (will retry, .done not written)"
+	exit 2
 fi
+rm -f "$FAILED"
 : > "$DONE"
-log "overlay package restore finished ($(echo $pkgs | wc -w) requested, $(echo $failed | wc -w) failed)"
+log "overlay package restore finished ($(echo $pkgs | wc -w) requested, 0 failed)"
 exit 0
