@@ -1,12 +1,12 @@
-# FerroOS v3.1.7（铁核）· 中兴 G100 系列社区固件
+# FerroOS v3.1.8（铁核）· 中兴 G100 系列社区固件
 
-[![Release v3.1.7](https://img.shields.io/badge/release-v3.1.7-2563eb)][release] [![iStoreOS 25.12.6](https://img.shields.io/badge/iStoreOS-25.12.6-0f766e)](https://github.com/istoreos/istoreos) [![Linux 7.3.8](https://img.shields.io/badge/Linux-7.3.8-334155)][kmods]
+[![Release v3.1.8](https://img.shields.io/badge/release-v3.1.8-2563eb)][release] [![iStoreOS 25.12.6](https://img.shields.io/badge/iStoreOS-25.12.6-0f766e)](https://github.com/istoreos/istoreos) [![Linux 7.3.8](https://img.shields.io/badge/Linux-7.3.8-334155)][kmods]
 
 **FerroOS（铁核）** 是面向中兴 ZX279133 平台 G100 系列光猫的 Rust 驱动 Wi-Fi 7 & FTTR 光路由社区固件（前身为 ZWRT G100 系列），在 LuCI 中统一管理光纤接入、ZFP V4.0 硬件转发、自适应低延迟无线、无线漫游和下联光口。
 
-> **发布状态：`v3.1.7` 正式版（GA）** — 本版修复 **G100S-17N3 SFP/RJ45 控制脚选错**：G100S 的 SEL 在 PCA9535 @0x22 **P1_2**（板级表 `0xba`），P1_1 是低有效 SERDES_EN；G100P-17N3 的 SEL 才在 P1_1（`0xb9`）。驱动按 live `vid=14/10` 选择 SEL bit，并在切换前拉低 P1_1。实测 G100S 接 2.5G SFP 模块 `2500BASE-X` 起链 2500Mbps/Full、DHCP 正常；默认仍为 `eth`。另继承 3.1.6 的恢复出厂修复（fstools 原生 `/sbin/jffs2reset`）与 3.1.5 的 SFP 主机模式扩展、多拨 MAC/LOID/SN。正式镜像由最终发布提交统一构建（三板共用一个 7.3.8 内核），通过编译/单测/打包/签名校验；离线 OTA 签名信息与 SHA-256 以 [GitHub Release v3.1.7][release] 资产及 [OTA 清单][ota]/[签名][ota-sig] 为准。在线 OTA 稳定频道 `release_sequence=317`（固件版本 `3.1.7`）。详见 [3.1.7 发版 Runbook](docs/RELEASE_3.1.7_RUNBOOK_ZH.md)。
+> **发布状态：`v3.1.8` 正式版（GA）** — 本版修复 **G100S-17N3 下联 FTTR/UX3326S 校准与激光门控**：支持出厂 5744 字节 `bob_ux3326s.bin`，执行 `0x7B..0x7E` 解锁、页面选择、5744 校准上传和 UX3326S DDM；激光改由 `fttr_ctrl enable=1` + `tx_disable=0` 许可后控制真实 PONDIS 位。实测 `calibrated=true`、`laser_on=true`、DDM/CRC 正常。另包含 3.1.7 的 G100S SFP 修复（SEL 在 PCA9535 P1_2，P1_1 为低有效 SERDES_EN；G100P 由 live vid=10 选 P1_1）和 3.1.6 的恢复出厂修复。在线 OTA 稳定频道 `release_sequence=318`（固件版本 `3.1.8`）。详见 [3.1.8 发版 Runbook](docs/RELEASE_3.1.8_RUNBOOK_ZH.md)。
 
-**[下载 v3.1.7][release]** · [SHA-256 校验清单][sums] · [安装与迁移](docs/INSTALL_GUIDE_ZH.md) · [OTA 更新清单][ota] · [问题反馈](https://github.com/Heroicus/ZWRT-G100S-17N3/issues)
+**[下载 v3.1.8][release]** · [SHA-256 校验清单][sums] · [安装与迁移](docs/INSTALL_GUIDE_ZH.md) · [OTA 更新清单][ota] · [问题反馈](https://github.com/Heroicus/ZWRT-G100S-17N3/issues)
 
 ## 选择固件
 
@@ -28,9 +28,11 @@
 
 本固件专注于光路由/Wi-Fi 7/硬件转发与下联光口，**不支持也不计划适配模拟电话口（FXS/VoIP/RJ11）**。
 
-### v3.1.7 更新（FerroOS 铁核）
+### v3.1.8 更新（FerroOS 铁核）
 
-- **修复 G100S-17N3 SFP/RJ45 通道**：此前误把 PCA9535 @0x22 P1_1 当作 G100S 的 SEL，实际 G100S 的 SEL 是 **P1_2**（`gpio_tbl + 0xff0 = 0xba`），P1_1（`0xb9`）是低有效的 SERDES_EN。现在驱动在切换前先把 P1_1 拉低，再控制 G100S 的 P1_2；G100P-17N3 仍使用 P1_1（由 live `vid=10` 或 G100P model 选择 `zte,sfp-mux-bit-g100p`）。实测 G100S 接 2.5G SFP 模块 `sfp_combo=auto` 时 `2500BASE-X` 起链 2500Mbps/Full、DHCP 正常；`sfp_combo=eth` 保持 LAN1 电口。此前 3.1.6 的极性/引脚描述已作废。
+- **修复 G100S-17N3 下联 FTTR/UX3326S**：`zte-fttrd` 新增 UX3326S 后端，读取 parameter tags 里的 5744 字节 `bob_ux3326s.bin`，按原厂解锁序列、页面布局和 LUT 打包上传校准；DDM 使用 UX3326S 的 `0x6D..0x76` 寄存器。激光控制不再写被内核 allowlist 拒绝的 `0x004400`，改走 `fttr_ctrl enable=1` + `tx_disable=0` 许可后再写真实 PONDIS 位。实测 `calibrated=true`、`laser_on=true`、CRC `0xc04e7e50`、DDM 读数正常。
+
+- **G100S-17N3 SFP/RJ45 通道（自 3.1.7）**：此前误把 PCA9535 @0x22 P1_1 当作 G100S 的 SEL，实际 G100S 的 SEL 是 **P1_2**（`gpio_tbl + 0xff0 = 0xba`），P1_1（`0xb9`）是低有效的 SERDES_EN。现在驱动在切换前先把 P1_1 拉低，再控制 G100S 的 P1_2；G100P-17N3 仍使用 P1_1（由 live `vid=10` 或 G100P model 选择 `zte,sfp-mux-bit-g100p`）。实测 G100S 接 2.5G SFP 模块 `sfp_combo=auto` 时 `2500BASE-X` 起链 2500Mbps/Full、DHCP 正常；`sfp_combo=eth` 保持 LAN1 电口。此前 3.1.6 的极性/引脚描述已作废。
 - **继承 3.1.6 的恢复出厂修复**：移除 `istoreos-files` 对 `/sbin/jffs2reset` 的符号链接覆盖，安装 fstools 原生 `factoryreset` 为 `/sbin/jffs2reset`；网页恢复出厂和复位键长按都会真正清空 overlay 并重启。
 - 其余继承 3.1.5：SFP 主机模式扩展（HSGMII/USXGMII/2500BASE-X/1G）、多拨每线路 MAC/LOID/SN 上游身份、首页 Combo 提示优化等。
 
@@ -114,17 +116,17 @@ v2.2.0 / v2.2.1 / v2.3.0 / v2.3.1 / v3.0.0 / v3.0.1 / v3.0.2 / v3.0.3 / v3.0.4 /
 
 项目基于 [iStoreOS](https://github.com/istoreos/istoreos)、[OpenWrt](https://openwrt.org/) 和 [ZWRT](https://github.com/fxfall/ZWRT)。感谢 [Allen-1002](https://github.com/Allen-1002) 对平台、G100P 和 Wi-Fi 转发的贡献。项目按 [GPL-2.0-only](COPYING) 发布，各组件遵循各自许可。
 
-[release]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v3.1.7
-[sums]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.7/SHA256SUMS.txt
-[n3-512-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.7/G100SP-17N3-512M-sysupgrade.bin
-[n3-512-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.7/G100SP-17N3-512M-transit.itb
-[n3-512-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.7/G100SP-17N3-512M.manifest
-[n3-256-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.7/G100SP-17N3-256M-sysupgrade.bin
-[n3-256-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.7/G100SP-17N3-256M-transit.itb
-[n3-256-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.7/G100SP-17N3-256M.manifest
-[n6-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.7/G100SP-17N6-512M-transit.itb
-[n6-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.7/G100SP-17N6-512M-sysupgrade.bin
-[n6-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.7/G100SP-17N6-512M.manifest
-[kmods]: https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v3.1.7/packages.adb
+[release]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v3.1.8
+[sums]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.8/SHA256SUMS.txt
+[n3-512-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.8/G100SP-17N3-512M-sysupgrade.bin
+[n3-512-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.8/G100SP-17N3-512M-transit.itb
+[n3-512-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.8/G100SP-17N3-512M.manifest
+[n3-256-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.8/G100SP-17N3-256M-sysupgrade.bin
+[n3-256-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.8/G100SP-17N3-256M-transit.itb
+[n3-256-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.8/G100SP-17N3-256M.manifest
+[n6-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.8/G100SP-17N6-512M-transit.itb
+[n6-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.8/G100SP-17N6-512M-sysupgrade.bin
+[n6-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.8/G100SP-17N6-512M.manifest
+[kmods]: https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v3.1.8/packages.adb
 [ota]: https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json
 [ota-sig]: https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json.sig
