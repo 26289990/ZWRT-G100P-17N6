@@ -1,12 +1,12 @@
-# FerroOS v3.1.0（铁核）· 中兴 G100 系列社区固件
+# FerroOS v3.1.1（铁核）· 中兴 G100 系列社区固件
 
-[![Release v3.1.0](https://img.shields.io/badge/release-v3.1.0-2563eb)][release] [![iStoreOS 25.12.6](https://img.shields.io/badge/iStoreOS-25.12.6-0f766e)](https://github.com/istoreos/istoreos) [![Linux 7.3.8](https://img.shields.io/badge/Linux-7.3.8-334155)][kmods]
+[![Release v3.1.1](https://img.shields.io/badge/release-v3.1.1-2563eb)][release] [![iStoreOS 25.12.6](https://img.shields.io/badge/iStoreOS-25.12.6-0f766e)](https://github.com/istoreos/istoreos) [![Linux 7.3.8](https://img.shields.io/badge/Linux-7.3.8-334155)][kmods]
 
 **FerroOS（铁核）** 是面向中兴 ZX279133 平台 G100 系列光猫的 Rust 驱动 Wi-Fi 7 & FTTR 光路由社区固件（前身为 ZWRT G100 系列），在 LuCI 中统一管理光纤接入、ZFP V4.0 硬件转发、自适应低延迟无线、无线漫游和下联光口。
 
-> **发布状态：`v3.1.0` 正式版（GA）** — 本版基于 3.0.6 修复 Wi-Fi 状态误报、多拨页面白屏与 3.0.6 引入的游戏体验回退，并合入发版前独立审计的修复。正式镜像由最终发布提交统一构建（三板共用一个 7.3.8 内核），通过编译/单测/打包/签名校验；离线 OTA 签名信息与 SHA-256 以 [GitHub Release v3.1.0][release] 资产及 [OTA 清单][ota]/[签名][ota-sig] 为准。在线 OTA 稳定频道 `release_sequence=310`（固件版本 `3.1.0`）。历史版本已验证范围与已知限制见 [FTTR 正式发布报告](docs/architecture/10-fttr-zx279201-gm232-release-zh.md)。
+> **发布状态：`v3.1.1` 正式版（GA）** — 本版修复“升级后用户插件丢失”：3.1.1 起 sysupgrade 自动备份 overlay 软件包清单，首次开机自动重装用户安装的插件（含自装梯子、strongSwan 等）。**从 3.0.x / 3.1.0 旧版升级到 3.1.1 前，请先执行一次 [“升级前保留”命令](docs/architecture/15-user-packages-preserve-zh.md)**（旧 sysupgrade 只有 `-k` 才保存清单）；3.1.1 起后续升级不再需要。正式镜像由最终发布提交统一构建（三板共用一个 7.3.8 内核），通过编译/单测/打包/签名校验；离线 OTA 签名信息与 SHA-256 以 [GitHub Release v3.1.1][release] 资产及 [OTA 清单][ota]/[签名][ota-sig] 为准。在线 OTA 稳定频道 `release_sequence=311`（固件版本 `3.1.1`）。详见 [升级保留用户插件说明](docs/architecture/15-user-packages-preserve-zh.md) 与 [3.1.1 发版 Runbook](docs/RELEASE_3.1.1_RUNBOOK_ZH.md)。
 
-**[下载 v3.1.0][release]** · [SHA-256 校验清单][sums] · [安装与迁移](docs/INSTALL_GUIDE_ZH.md) · [OTA 更新清单][ota] · [问题反馈](https://github.com/Heroicus/ZWRT-G100S-17N3/issues)
+**[下载 v3.1.1][release]** · [SHA-256 校验清单][sums] · [安装与迁移](docs/INSTALL_GUIDE_ZH.md) · [OTA 更新清单][ota] · [问题反馈](https://github.com/Heroicus/ZWRT-G100S-17N3/issues)
 
 ## 选择固件
 
@@ -30,7 +30,15 @@
 
 本固件专注于光路由/Wi-Fi 7/硬件转发与下联光口，**不支持也不计划适配模拟电话口（FXS/VoIP/RJ11）**。
 
-### v3.1.0 更新（FerroOS 铁核）
+### v3.1.1 更新（FerroOS 铁核）
+
+- **升级自动保留用户插件**：`sysupgrade` 现在总是把 overlay 已安装软件包清单写入备份（不再依赖 `-k`）。新增 `/etc/init.d/restore-user-packages`（START=99，procd）与 `/usr/sbin/restore-user-packages`：首次开机等待 WAN/DNS 就绪后执行 `apk update` 并逐个 `apk add` 重装 overlay 包；完成后写 `/etc/backup/restore-user-packages.done`，失败项记录到 `/etc/backup/restore-user-packages.failed`，日志在 `/tmp/restore-user-packages.log` 与 syslog。
+- **3.0.x / 3.1.0 旧版升级前特例**：旧版 sysupgrade 仍只有 `-k` 才保存清单。从旧版升 3.1.1 前请先在旧固件 ssh 执行一次 [“升级前保留”命令](docs/architecture/15-user-packages-preserve-zh.md)（`sysupgrade -k -b /tmp/pre.tgz` 并把 `etc/backup/installed_packages.txt` 写入 `/etc/sysupgrade.conf`），再升级；3.1.1 首次开机会自动重装全部 overlay 包。**3.1.1 起之后的每次升级不再需要这条命令**。
+- **限制**：清单中的包须仍存在于当前软件源；已下架/旧版独有的包会列入 `.failed`。手工放到 `/etc` 以外的非 apk 文件不在机制内，请加入 `/etc/sysupgrade.conf`（如 `/etc/ipsec-gw`、`/etc/swanctl`、`/etc/strongswan.d` 等已加入）。新镜像自带 rom 包不会重装。
+- **继承 v3.1.0 更新**：恢复 3.0.5 风格界面并清理冗长文案/去重菜单入口、Wi-Fi 状态误报修复、多拨页面白屏修复、3.0.6 游戏体验回退修复与一键游戏优先预设、发版前独立审计修复，以及官方 APK 签名 key 沿用等。
+
+### 此前更新摘要（v3.1.0）
+
 
 - **Wi-Fi 射频状态检测修复**：rpcd 的首页遥测不再只检查不存在的 `phy0.*-ap0` 接口，而是按实际无线设备（`zte-mld0` 等 MLO/MLD 接口及普通单频接口）动态判断；Wi-Fi 正常开启时首页不再误报“无线未开启”。
 - **多拨上网页面修复**：补全 LuCI 视图缺失的模块依赖，修复访问多拨页面时的 `ReferenceError: rpc is not defined` 白屏问题，并复核其他 LuCI 视图的模块依赖与运行时错误。
@@ -55,7 +63,7 @@
 
 ### 同布局升级
 
-v2.2.0 / v2.2.1 / v2.3.0 / v2.3.1 / v3.0.0 / v3.0.1 / v3.0.2 / v3.0.3 / v3.0.4 / v3.0.5 / v3.0.6 的 17N3 设备可继续从首页发起 OTA。手动升级请先备份配置，再核对同板型 `.bin` 的 [SHA-256][sums]。
+v2.2.0 / v2.2.1 / v2.3.0 / v2.3.1 / v3.0.0 / v3.0.1 / v3.0.2 / v3.0.3 / v3.0.4 / v3.0.5 / v3.0.6 / v3.1.0 的 17N3 设备可继续从首页发起 OTA。手动升级请先备份配置，再核对同板型 `.bin` 的 [SHA-256][sums]。
 
 ## 开源源码核心目录与文档索引
 
@@ -65,26 +73,26 @@ v2.2.0 / v2.2.1 / v2.3.0 / v2.3.1 / v3.0.0 / v3.0.1 / v3.0.2 / v3.0.3 / v3.0.4 /
 | 无线与漫游 | [mt76 驱动](package/kernel/mt76/) · [Wi-Fi 7 开关](docs/WIFI7_SWITCHES_ZH.md) · [MLO 与 Mesh](docs/WIFI7_MLO_MESH_GUIDE_ZH.md) · [无线实测](docs/G100_WIFI_VALIDATION_ZH.md) · [02 无线卸载](docs/architecture/02-mt7993-woe-ps-and-wifi7-mlo.md) · [04 FTTR 漫游](docs/architecture/04-fttr-roaming.md) |
 | 光口与管理 | [Rust 核心](package/zte/zte-rs/) · [光猫功能验证](docs/PON_VALIDATION_ZH.md) · [03 Mini-OLT 与 10G-EPON](docs/architecture/03-zx279201-miniolt-and-10gepon.md) · [05 LuCI 界面](docs/architecture/05-luci-single-entry-and-quickstart-card.md) · [09 多拨上网与页面审计](docs/architecture/09-multidial-and-ui-audit-zh.md) · [10 FTTR 正式发布报告](docs/architecture/10-fttr-zx279201-gm232-release-zh.md) · [11 上行 BWmap 授权与 RC 验证](docs/architecture/11-upstream-bwmap-grant-and-rc-verification-zh.md) · [12 前端/rpcd 发版前 Review](docs/architecture/12-frontend-rpcd-release-review-zh.md) |
 | 安装与升级 | [512M 安装指南](docs/INSTALL_GUIDE_ZH.md) · [256M 移植指南](docs/G100P_256M_PORT_ZH.md) · [07 OTA 接口](docs/architecture/07-zte-ota-api.md) · [08 升级、签名与遥测](docs/architecture/08-upgrade-and-telemetry-contracts.md) |
-| 开发与验证 | [构建与迁移工具](tools/g100s-17n3/) · [自动化测试](tests/) · [补丁与软件包索引](docs/architecture/PATCH-INDEX.md) · [3.1.0 发版 Runbook](docs/RELEASE_3.1.0_RUNBOOK_ZH.md) · [3.1.0 独立审计报告](docs/architecture/13-3.1.0-audit-zh.md) · [社区技术文章](docs/COMMUNITY-POST.md) |
+| 开发与验证 | [构建与迁移工具](tools/g100s-17n3/) · [自动化测试](tests/) · [补丁与软件包索引](docs/architecture/PATCH-INDEX.md) · [3.1.1 发版 Runbook](docs/RELEASE_3.1.1_RUNBOOK_ZH.md) · [3.1.0 发版 Runbook](docs/RELEASE_3.1.0_RUNBOOK_ZH.md) · [升级保留用户插件](docs/architecture/15-user-packages-preserve-zh.md) · [3.1.0 独立审计报告](docs/architecture/13-3.1.0-audit-zh.md) · [社区技术文章](docs/COMMUNITY-POST.md) |
 
 ## 软件源与构建
 
-- **内核模块**：[v3.1.0 签名软件源][kmods] 仅用于匹配的固件构建。旧版设备请保留原软件源，不要混装内核模块。
+- **内核模块**：[v3.1.1 签名软件源][kmods] 仅用于匹配的固件构建。旧版设备请保留原软件源，不要混装内核模块。
 - **OTA**：[更新清单][ota]与[签名][ota-sig]沿用固定地址。三种板型共用[构建流程](.github/workflows/build-istoreos-g100s.yml)，分别提供软件包清单：[17N3 512M][n3-512-pkgs] · [17N3 256M][n3-256-pkgs] · [17N6 512M][n6-pkgs]。
 
 项目基于 [iStoreOS](https://github.com/istoreos/istoreos)、[OpenWrt](https://openwrt.org/) 和 [ZWRT](https://github.com/fxfall/ZWRT)。感谢 [Allen-1002](https://github.com/Allen-1002) 对平台、G100P 和 Wi-Fi 转发的贡献。项目按 [GPL-2.0-only](COPYING) 发布，各组件遵循各自许可。
 
-[release]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v3.1.0
-[sums]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.0/SHA256SUMS.txt
-[n3-512-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.0/G100SP-17N3-512M-sysupgrade.bin
-[n3-512-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.0/G100SP-17N3-512M-transit.itb
-[n3-512-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.0/G100SP-17N3-512M.manifest
-[n3-256-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.0/G100SP-17N3-256M-sysupgrade.bin
-[n3-256-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.0/G100SP-17N3-256M-transit.itb
-[n3-256-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.0/G100SP-17N3-256M.manifest
-[n6-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.0/G100SP-17N6-512M-transit.itb
-[n6-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.0/G100SP-17N6-512M-sysupgrade.bin
-[n6-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.0/G100SP-17N6-512M.manifest
-[kmods]: https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v3.1.0/packages.adb
+[release]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v3.1.1
+[sums]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.1/SHA256SUMS.txt
+[n3-512-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.1/G100SP-17N3-512M-sysupgrade.bin
+[n3-512-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.1/G100SP-17N3-512M-transit.itb
+[n3-512-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.1/G100SP-17N3-512M.manifest
+[n3-256-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.1/G100SP-17N3-256M-sysupgrade.bin
+[n3-256-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.1/G100SP-17N3-256M-transit.itb
+[n3-256-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.1/G100SP-17N3-256M.manifest
+[n6-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.1/G100SP-17N6-512M-transit.itb
+[n6-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.1/G100SP-17N6-512M-sysupgrade.bin
+[n6-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.1.1/G100SP-17N6-512M.manifest
+[kmods]: https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v3.1.1/packages.adb
 [ota]: https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json
 [ota-sig]: https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json.sig

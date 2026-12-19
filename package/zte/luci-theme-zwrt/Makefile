@@ -7,7 +7,7 @@ LUCI_DEPENDS:=+luci-base
 LUCI_PKGARCH:=all
 
 PKG_NAME:=luci-theme-zwrt
-PKG_VERSION:=3.1.0
+PKG_VERSION:=3.1.1
 PKG_RELEASE:=10
 PKG_LICENSE:=GPL-2.0-only
 
