@@ -436,7 +436,7 @@ return view.extend({
 		return E('div', { 'class': 'zmesh-root' }, [
 			!isEnabled ? E('div', { 'class': 'zmesh-banner zmesh-banner-warn' }, [
 				E('span', {}, 'Mesh 插件当前处于关闭状态（后台进程已停止）。以下高级参数可预配置，但仅在「无线与组网」勾选「启用 Mesh」总开关后生效。'),
-				E('a', { 'class': 'zmesh-btn zmesh-btn-primary', 'href': L.url('admin/network/zte-mesh/quick') }, '前往开启 Mesh')
+				E('a', { 'class': 'zmesh-btn zmesh-btn-primary', 'href': L.url('admin/ont/mesh/quick') }, '前往开启 Mesh')
 			]) : '',
 			isAgent ? E('div', { 'class': 'zmesh-banner' }, [
 				E('span', {}, '当前处于子节点模式，漫游、定时计划与访问控制策略由主路由统一下发。')

@@ -293,7 +293,7 @@ function formatHostUrl(ip, path) {
 	if (!s || s === '0.0.0.0' || s === '::' || s === 'DHCP' || s.indexOf('L2-') === 0)
 		return '';
 	var proto = (typeof window !== 'undefined' && window.location && window.location.protocol === 'https:') ? 'https://' : 'http://';
-	var suffix = path || '/cgi-bin/luci/admin/network/zte-mesh';
+	var suffix = path || '/cgi-bin/luci/admin/ont/mesh';
 	if (/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(s)) {
 		var parts = s.split('.');
 		for (var i = 0; i < 4; i++) {
@@ -308,7 +308,7 @@ function formatHostUrl(ip, path) {
 }
 
 function formatControllerUrl(ip) {
-	return formatHostUrl(ip, '/cgi-bin/luci/admin/network/zte-mesh');
+	return formatHostUrl(ip, '/cgi-bin/luci/admin/ont/mesh');
 }
 
 function roleLabel(role) {

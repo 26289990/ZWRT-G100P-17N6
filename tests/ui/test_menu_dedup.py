@@ -41,7 +41,7 @@ class MenuDedup(unittest.TestCase):
         self.assertEqual(len(nodes.get("admin/ont", [])), 1,
                          "admin/ont parent must be defined once across all menu descriptors: %r"
                          % (nodes.get("admin/ont", []),))
-        for child in ("config", "multidial", "npu", "olt", "roam", "diagnostics"):
+        for child in ("config", "multidial", "npu", "olt", "roam", "mesh", "diagnostics"):
             route = "admin/ont/" + child
             self.assertEqual(len(nodes.get(route, [])), 1, route + " must have exactly one menu node")
 

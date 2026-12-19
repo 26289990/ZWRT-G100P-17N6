@@ -690,7 +690,7 @@ return view.extend({
 		return E('div', { 'class': 'zmesh-root' }, [
 			!isEnabled ? E('div', { 'class': 'zmesh-banner zmesh-banner-warn' }, [
 				E('span', {}, 'Mesh 插件当前处于关闭状态（后台进程已停止，不占用系统资源）。如需启用 Mesh 组网与无线同步，请前往「无线与组网」勾选「启用 Mesh」总开关并保存。'),
-				E('a', { 'class': 'zmesh-btn zmesh-btn-primary', 'href': L.url('admin/network/zte-mesh/quick') }, '前往开启 Mesh')
+				E('a', { 'class': 'zmesh-btn zmesh-btn-primary', 'href': L.url('admin/ont/mesh/quick') }, '前往开启 Mesh')
 			]) : '',
 
 			pairRem > 0 ? self.renderPairPanel(d, pairRem, container) : '',

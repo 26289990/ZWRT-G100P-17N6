@@ -812,7 +812,7 @@ var CAT_COLOR = {
 
 var NAV_GROUPS = [
 	{ title: '', items: [ 'home', 'clients' ] },
-	{ title: '光猫管理', items: [ 'pon', 'multidial', 'accel', 'mesh', 'diag' ] },
+	{ title: '光猫管理', items: [ 'pon', 'multidial', 'accel', 'mesh', 'meshd', 'diag' ] },
 	{ title: '网络设置', items: [ 'wifi', 'wan', 'firewall' ] },
 	{ title: '应用与系统', items: [ 'store', 'share', 'apps', 'os' ] }
 ];
@@ -824,6 +824,7 @@ var ROUTE_META = {
 	multidial:{ title: '多拨上网',     icon: 'world',    route: 'admin/ont/multidial',     words: '多拨 双拨 多账号 PPPoE 并发 主备' },
 	accel:    { title: '硬件加速',     icon: 'bolt',     route: 'admin/ont/npu',           words: 'NPU SQM ZCAM PPU 加速 队列' },
 	mesh:     { title: '全光无缝漫游', icon: 'mesh',     route: 'admin/ont/roam',          words: '11k 11v usteer 漫游 MLD FTTR' },
+	meshd:    { title: 'Mesh 组网',   icon: 'mesh',     route: 'admin/ont/mesh',          words: 'Mesh 组网 从猫 下联 光纤 FTTR 节点 中继 配对' },
 	diag:     { title: '诊断维护',     icon: 'diag',     route: 'admin/ont/diagnostics',   words: 'OMCI 抓包 诊断 校准 备份' },
 	wifi:     { title: 'Wi-Fi 7 无线', icon: 'wifi',     route: 'admin/network/wireless',  words: 'wifi MLO 无线设置 5G 2.4G' },
 	wan:      { title: '接口与拨号',   icon: 'world',    route: 'admin/network/network',   words: 'WAN 网口 上网 PPPoE LAN' },
