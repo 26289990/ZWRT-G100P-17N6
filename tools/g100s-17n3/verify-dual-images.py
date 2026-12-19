@@ -22,8 +22,8 @@ LIMIT = 15 * 1024 * 1024
 KEY = "etc/apk/keys/public-key.pem"
 OTA_KEY = "usr/share/zte-ota/keys/release-current.pub"
 SOURCE_KEY = Path(__file__).resolve().parents[2] / "package/zte/zte-core/files" / OTA_KEY
-VERSION = "3.1.6"
-SEQUENCE = 316
+VERSION = "3.1.7"
+SEQUENCE = 317
 FEED_COMPAT_PACKAGES = frozenset({
     "libxtables12", "libip4tc2", "libip6tc2",
     "libiptext0", "libiptext6-0", "libiptext-nft0",
@@ -460,7 +460,7 @@ def manifest(path):
                           ("usteer", 4), ("zte-core", 36), ("zte-miniolt", 4),
                           ("zte-pon-tools", 17), ("luci-app-zte-home", 11),
                           ("luci-theme-zwrt", 10),
-                          ("luci-app-zte-pon", 11), ("luci-app-zte-sqm", 22),
+                          ("luci-app-zte-pon", 12), ("luci-app-zte-sqm", 22),
                           ("luci-app-zte-roam", 5), ("luci-app-zte-iptv", 13),
                           ("zte-iptv-omcproxy", 4), ("sqm-npu-policy", 29),
                           ("zte-iptv-msd", 4)):
@@ -542,8 +542,8 @@ def check_ui_helpers(listing, read):
             b"g100s-lowlat" in fw4_hotplug,
             "Missing zte-mld MLO, PON IRQ, or lowlat reload hook in 99-zte-wifi-fw4")
     defaults_95 = read("etc/uci-defaults/95-g100s-17n3-defaults")
-    require(b"kmods/v3.1.6/packages.adb" in defaults_95 and b"g100s-lowlat" in defaults_95,
-            "Missing v3.1.6 kmod feed URL or g100s-lowlat enable in 95-g100s-17n3-defaults")
+    require(b"kmods/v3.1.7/packages.adb" in defaults_95 and b"g100s-lowlat" in defaults_95,
+            "Missing v3.1.7 kmod feed URL or g100s-lowlat enable in 95-g100s-17n3-defaults")
     require(b"/etc/init.d/ttyd disable" not in defaults_95,
             "95-g100s-17n3-defaults must not disable /etc/init.d/ttyd")
     require(b"zwrt-ttyd-reload" in defaults_95 and b"ucitrack" in defaults_95 and
@@ -616,7 +616,7 @@ def check_ui_helpers(listing, read):
     require(b"/base/packages.adb" in distfeeds and b"/targets/zte/zx279133/" not in distfeeds,
             "ROM distfeeds.list contains 404 targets/zte/zx279133 entry or lacks base feed")
     require(read("etc/zwrt_version").strip() == VERSION.encode(),
-            "Missing or unexpected etc/zwrt_version (expected 3.1.6)")
+            "Missing or unexpected etc/zwrt_version (expected 3.1.7)")
     home_menu = read("usr/share/luci/menu.d/luci-app-zte-home.json")
     require(b'"admin/zwrt-home"' in home_menu and b'"zte-home/index"' in home_menu,
             "Missing or invalid luci-app-zte-home menu descriptor")
