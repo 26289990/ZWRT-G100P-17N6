@@ -14,12 +14,14 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 PATCHES = ROOT / 'target/linux/zte/patches-7.3'
 PATCH_744 = PATCHES / '744-net-zx279133-companion-fttr-0702-datapath.patch'
+PATCH_757 = PATCHES / '757-net-zx279133-fttr-uni56-hw-offload-fix.patch'
 FTTR_FILES = (
     'drivers/net/ethernet/zte/zx279133.h',
     'drivers/net/ethernet/zte/zx279133-main.c',
     'drivers/net/ethernet/zte/zx279133-netdev.c',
     'drivers/net/ethernet/zte/zx279133-idm.c',
     'drivers/net/ethernet/zte/zx279133-fttr.c',
+    'drivers/net/ethernet/zte/zx279133-np.c',
 )
 
 
@@ -86,13 +88,38 @@ class FttrClientIsolateTests(unittest.TestCase):
         cls.netdev_c = (cls.root / FTTR_FILES[2]).read_text()
         cls.idm_c = (cls.root / FTTR_FILES[3]).read_text()
         cls.native = (cls.root / FTTR_FILES[4]).read_text()
+        cls.np_c = (cls.root / FTTR_FILES[5]).read_text()
 
     def test_patch_series_dry_run_zero_fuzz_zero_offset(self):
         self.assertEqual([name[:3] for name in self.checked],
-                         ['744', '745', '746', '748', '749', '750', '751'])
-        for i, line in enumerate(PATCH_744.read_text().splitlines(), 1):
-            if line.startswith('+') and not line.startswith('+++'):
-                self.assertEqual(line, line.rstrip(' \t'), f'trailing whitespace: {i}')
+                         ['744', '745', '746', '748', '749', '750', '751', '757'])
+        for patch_file in (PATCH_744, PATCH_757):
+            for i, line in enumerate(patch_file.read_text().splitlines(), 1):
+                if line.startswith('+') and not line.startswith('+++'):
+                    self.assertEqual(line, line.rstrip(' \t'),
+                                     f'{patch_file.name} trailing whitespace: {i}')
+
+    def test_uni56_fttr_hw_offload_invariants(self):
+        # 1. SDT 0x34 maps 0x0702 to UNI56 (0x8038: valid=1, omci=0, same=0, port=56)
+        self.assertIn('tag_map[1] = 0x80398038U;', self.np_c)
+        self.assertNotIn('tag_map[1] = 0x8039c045U;', self.np_c)
+        # 2. PC 2214 hook preserves GEM from h3+46..47 -> h3+60..61 (metadata[0] >> 16)
+        self.assertIn('u64 zfp_x2g5_orig_2212[4];', self.hdr)
+        self.assertIn('#define ZX279133_PPU_PC2214_ORIG\t0x0400008000000799ULL', self.np_c)
+        self.assertIn('#define ZFP_FTTR_RX_GEM_PC\t\t(ZFP_X2G5_IN_PC + 4U)', self.np_c)
+        self.assertIn('0x04080000185c0799ULL', self.np_c)
+        self.assertIn('zx279133_ppu_hash_write(eth, 2212, blk)', self.np_c)
+        self.assertIn('eth->zfp_x2g5_orig_2212[2] == ZX279133_PPU_PC2214_ORIG', self.np_c)
+        # 3. IDM RX extracts hardware-stripped GEM from desc->metadata[0] >> 16
+        rx_block = self.idm_c[self.idm_c.index('ZX279133_ZX201_FTTR_UNI_PORT ||'):
+                              self.idm_c.index('rx_ndev = fndev;')]
+        self.assertIn('desc->metadata[0]', rx_block)
+        self.assertIn('(meta0 >> 16) & 0x0fffU', rx_block)
+        self.assertNotIn('desc->metadata[4]', rx_block)
+        # 4. SDT 0x0c ZCAM response places gemport in r57[31:16] matching PC 11322 ST a=230
+        zcam = extract_func(self.native, 'static int zx279133_fttr_zcam_program_one(')
+        self.assertIn('r57 = ((u32)gemport) << 16;', zcam)
+        self.assertNotIn('r57 = (u32)gemport;', zcam)
 
     def test_sysfs_and_hotpath_invariants(self):
         for name in ('fttr_client_isolate', 'fttr_isolate_tx_drops', 'fttr_isolate_rx_drops',

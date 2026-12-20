@@ -1,0 +1,183 @@
+From: ZWRT Team <dev@zwrt.org>
+Subject: [PATCH] net: zte: zx279133: enable UNI56 FTTR NPU hardware offload
+
+Fix three issues that kept downstream FTTR PON (fttr0 / UNI56 / 0x0702)
+traffic on the CPU slow path instead of ZX279133 NPU hardware offload:
+
+1. SE SDT 0x34 companion tag map programmed 0x0702 as 0xc045 (m_omci=1),
+   forcing every upstream FTTR frame straight to CPU punt (PC 2189)
+   before L2BR or L3 flowtable lookup. Map 0x0702 to 0x8038 (valid=1,
+   m_omci=0, m_same=0, port=56) so the PPU strips the 4-byte tag, loads
+   UNI56 port state, and forwards flows in hardware.
+
+2. IDM RX descriptors only carry h3+48..63 in desc->metadata[0..3];
+   desc->metadata[4] is unpopulated on RX, and r16[15:0] is reused as
+   scratch by L4/rx_hash hooks before PC 2214. Hook PC 2214 into the
+   reserved ZFP_X2G5_IN_PC slot (11128..11131, 0 extra IRAM slots) to
+   copy the preserved 2-byte GEM from h3+46..47 (OEM PC 2769) into
+   h3+60..61 (desc->metadata[0][31:16]) for UNI56 CPU-punted frames, and
+   read desc->metadata[0] >> 16 in zx279133-idm.c.
+
+3. Downstream FTTR ZCAM (SDT 0x0c) egress at PC 11322 stores r57[31:16]
+   (ST a=230, matching OEM PC 2824), while zx279133_fttr_zcam_program_one()
+   wrote gemport into r57[15:0], stamping GEM 0 on every ZCAM hit. Shift
+   gemport left by 16 bits into r57[31:16].
+
+---
+--- a/drivers/net/ethernet/zte/zx279133.h
++++ b/drivers/net/ethernet/zte/zx279133.h
+@@ -1294,6 +1294,7 @@
+ 	u64 zfp_x2g5_orig_588[4];
+ 	u64 zfp_x2g5_orig_344[4];
+ 	u64 zfp_x2g5_orig_920[4];
++	u64 zfp_x2g5_orig_2212[4];
+ 	struct net_device __rcu *miniolt_ndev;
+ 	struct net_device __rcu *companion_lan_ndev;
+ 	int companion_lan_speed;
+--- a/drivers/net/ethernet/zte/zx279133-np.c
++++ b/drivers/net/ethernet/zte/zx279133-np.c
+@@ -4611,13 +4611,14 @@
+ 
+ 				/* 16-bit entries indexed by tag TPID & 7: BIT(15) valid,
+ 				 * BIT(14) punt to the CPU with the tag kept, BIT(6)
+-				 * keep the port attributes, bits 5:0 in-port. Treat
+-				 * upstream PON data (0x0702) like OMCI: once the PPU
+-				 * strips the tag, the GEM port fttr0 needs is lost and
+-				 * the frame surfaces on the eth0 conduit instead.
++				 * keep the port attributes, bits 5:0 in-port. Map
++				 * upstream FTTR PON data (0x0702) to UNI 56 (0x8038)
++				 * so the PPU strips the tag, loads UNI 56 port state,
++				 * and hardware-forwards flows while PC 2214 copies the
++				 * preserved GEM from h3+46..47 on CPU-punted frames.
+ 				 */
+ 				if (eth->companion_fttr)
+-					tag_map[1] = 0x8039c045U;
++					tag_map[1] = 0x80398038U;
+ 
+ 				ret = zx279133_smmu0_write(eth, base << 7,
+ 							   tag_map,
+@@ -8311,6 +8312,9 @@
+ #define ZX279133_PPU_PC344_D20_HOOK	ZX279133_PPU_JMP_INSN(ZX279133_PPU_COMP_D20_STUB_A_PC, 344U)
+ #define ZX279133_PPU_PC921_ORIG		0x0298967800055607ULL
+ #define ZX279133_PPU_PC921_D20_HOOK	ZX279133_PPU_JMP_INSN(ZX279133_PPU_COMP_D20_STUB_B_PC, 921U)
++#define ZX279133_PPU_PC2214_ORIG	0x0400008000000799ULL
++#define ZFP_FTTR_RX_GEM_PC		(ZFP_X2G5_IN_PC + 4U)
++#define ZX279133_PPU_PC2214_FTTR_HOOK	ZX279133_PPU_JMP_INSN(ZFP_FTTR_RX_GEM_PC, 2214U)
+ 
+ /*
+  * zfp-x2g5 + zfp-mesh Zone E2 blocks (0 golden slots):
+@@ -8376,13 +8380,18 @@
+ };
+ 
+ static const u64 zx279133_zfp_x2g5_in_fttr_prog[ZFP_X2G5_IN_WORDS] = {
+-	/* 11124..11129: strip 0x0702/0x0703, punt 0x0701->2189, snapshot r3->meta[0x1858] on UNI 56 */
++	/* 11124..11127: strip 0x0702/0x0703, punt 0x0701->2189, resume at PC 591 */
+ 	0x0110000004db31e0ULL, 0x011000000529b1a0ULL,
+ 	ZX279133_PPU_BR_INSN(2189U, ZFP_X2G5_IN_PC + 3U, 0x2820U),
+-	ZFP_CBR_INSN(591U, 14U, 0U, 6U, ZX279133_ZX201_FTTR_UNI_PORT, 1U),
+-	0x040000180000059bULL, /* ST_META [0x1858] <- r3 ([0x0702][gemport_id]) */
+-	ZX279133_PPU_JMP_INSN(591U, ZFP_X2G5_IN_PC + 5U),
+-	0x0000000000000000ULL, 0x0000000000000000ULL,
++	ZX279133_PPU_JMP_INSN(591U, ZFP_X2G5_IN_PC + 3U),
++	/* 11128..11131 (ZFP_FTTR_RX_GEM_PC): PC 2214 CPU-punt hook; on UNI 56
++	 * copy preserved 2B GEM from h3+46..47 (OEM PC 2769) to h3+60..61
++	 * (desc->metadata[0][31:16]) after L4/rx_hash scratch use of r16.
++	 */
++	ZX279133_PPU_PC2214_ORIG,
++	ZFP_CBR_INSN(2215U, 14U, 0U, 6U, ZX279133_ZX201_FTTR_UNI_PORT, 1U),
++	0x04080000185c0799ULL, /* cp h3+60, h3+46, 2 */
++	ZX279133_PPU_JMP_INSN(2215U, ZFP_FTTR_RX_GEM_PC + 3U),
+ 	ZX279133_PPU_IDLE_INSN, ZX279133_PPU_IDLE_INSN,
+ 	ZX279133_PPU_IDLE_INSN, ZX279133_PPU_IDLE_INSN,
+ };
+@@ -8429,7 +8438,7 @@
+ 	0x050081c7c0008520ULL, /* 11319: copy r2[0] <- r56[31], clr=1 (1=MISS) */
+ 	0x0300000038100189ULL, /* 11320: st_pkt16 [h1+12] <- 0x0702 (RAW guard) */
+ 	ZX279133_PPU_BR_INSN(ZFP_FTTR_TX_PC + 9U, ZFP_FTTR_TX_PC + 6U, 0x1000U),
+-	0x040001cc000001c9ULL, /* 11322: st_pkt16 [h1+14] <- r57[15:0] (HIT) */
++	0x040001cc000001c9ULL, /* 11322: st_pkt16 [h1+14] <- r57[31:16] (HIT) */
+ 	0x050421c580000522ULL, /* 11323: copy r16[18:16] <- r56[24:22] (Q4) */
+ 	0x0508000800000520ULL, /* 11324: ret */
+ 	0x030000007ff001c9ULL, /* 11325: st_pkt16 [h1+14] <- 0x0ffe (MISS BC/MC) */
+@@ -8480,8 +8489,9 @@
+ 	    zx279133_ppu_check_idle_range(fw, ZFP_X2G5_CORE_PC,
+ 					  ZFP_X2G5_CORE_WORDS + ZFP_X2G5_STUB_C_WORDS) ||
+ 	    (eth->companion_fttr &&
+-	     zx279133_ppu_check_idle_range(fw, ZFP_FTTR_TX_PC,
+-					   ZFP_FTTR_TX_WORDS)))
++	     (get_unaligned_be64(fw->data + 16 + 2214 * 8) != ZX279133_PPU_PC2214_ORIG ||
++	      zx279133_ppu_check_idle_range(fw, ZFP_FTTR_TX_PC,
++					    ZFP_FTTR_TX_WORDS))))
+ 		return -ESTALE;
+ 
+ 	if (eth->companion_fttr) {
+@@ -8525,6 +8535,16 @@
+ 			get_unaligned_be64(fw->data + 16 + (344 + i) * 8);
+ 		eth->zfp_x2g5_orig_920[i] =
+ 			get_unaligned_be64(fw->data + 16 + (920 + i) * 8);
++		if (eth->companion_fttr)
++			eth->zfp_x2g5_orig_2212[i] =
++				get_unaligned_be64(fw->data + 16 + (2212 + i) * 8);
++	}
++	if (eth->companion_fttr) {
++		memcpy(blk, eth->zfp_x2g5_orig_2212, sizeof(blk));
++		blk[2] = ZX279133_PPU_PC2214_FTTR_HOOK;
++		ret = zx279133_ppu_hash_write(eth, 2212, blk);
++		if (ret)
++			return ret;
+ 	}
+ 	memcpy(blk, eth->zfp_x2g5_orig_588, sizeof(blk));
+ 	blk[2] = ZX279133_PPU_PC590_D19_HOOK;
+@@ -10320,6 +10340,10 @@
+ 		if (eth->zfp_x2g5_orig_920[1] == ZX279133_PPU_PC921_ORIG)
+ 			(void)zx279133_ppu_hash_write(eth, 920,
+ 						      eth->zfp_x2g5_orig_920);
++		if (had_fttr &&
++		    eth->zfp_x2g5_orig_2212[2] == ZX279133_PPU_PC2214_ORIG)
++			(void)zx279133_ppu_hash_write(eth, 2212,
++						      eth->zfp_x2g5_orig_2212);
+ 		usleep_range(10, 20);
+ 		(void)zx279133_ppu_scrub_idle_range(
+ 			eth, ZFP_X2G5_CORE_PC,
+--- a/drivers/net/ethernet/zte/zx279133-fttr.c
++++ b/drivers/net/ethernet/zte/zx279133-fttr.c
+@@ -225,12 +225,12 @@
+ 	 *  - SE hardware sets r56[31]=1 on ZCAM MISS (OEM PC 2727..2729 & 2815);
+ 	 *    a valid ZCAM HIT response MUST keep r56[31]=0.
+ 	 *  - r56 (rsp[12..15] LE): qid[24:22] | hw_port[21:16] | 0x0702[15:0]
+-	 *  - r57 (rsp[8..11]  LE): gemport[15:0]
++	 *  - r57 (rsp[8..11]  LE): gemport[31:16] (read via ST a=230 at PC 11322)
+ 	 */
+ 	r56 = (((u32)(ZX279133_FTTR_SSCH_QID & 0x7U)) << 22) |
+ 	      (((u32)(eth->primary_hw_port & 0x3fU)) << 16) |
+ 	      (u32)ZX279133_ZX201_FTTR_TPID;
+-	r57 = (u32)gemport;
++	r57 = ((u32)gemport) << 16;
+ 	put_unaligned_le32(r57, rsp + 8);
+ 	put_unaligned_le32(r56, rsp + 12);
+ 
+--- a/drivers/net/ethernet/zte/zx279133-idm.c
++++ b/drivers/net/ethernet/zte/zx279133-idm.c
+@@ -1919,7 +1919,7 @@
+ 				      ZX279133_ZX201_OMCI_TPID)) {
+ 					struct net_device *fndev;
+ 					u16 in_gem = 0, fvid = 0;
+-					u32 meta4 = le32_to_cpu(READ_ONCE(desc->metadata[4]));
++					u32 meta0 = le32_to_cpu(READ_ONCE(desc->metadata[0]));
+ 
+ 					rcu_read_lock();
+ 					fndev = rcu_dereference(eth->companion_fttr_ndev);
+@@ -1937,8 +1937,11 @@
+ 							skb->data, 2 * ETH_ALEN);
+ 						skb_pull(skb, ZX279133_ZX201_TAG_LEN);
+ 						zx201_sw_stripped = true;
+-					} else if ((meta4 >> 16) == ZX279133_ZX201_FTTR_TPID) {
+-						in_gem = (u16)(meta4 & 0x0fffU);
++					} else if (source_port == ZX279133_ZX201_FTTR_UNI_PORT) {
++						u16 mgem = (u16)((meta0 >> 16) & 0x0fffU);
++
++						if (mgem >= 0x0100U && mgem < 0x0ffdU)
++							in_gem = mgem;
+ 					}
+ 					if (skb->len >= VLAN_ETH_HLEN &&
+ 					    eth_type_vlan(htons(get_unaligned_be16(skb->data + 2 * ETH_ALEN))))
