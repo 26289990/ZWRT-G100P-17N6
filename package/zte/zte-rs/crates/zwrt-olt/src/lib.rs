@@ -24,7 +24,7 @@ pub mod xgpon;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -88,7 +88,7 @@ mod unix_signals {
 pub struct LinuxOmciTransport {
     iface: String,
     sock: Mutex<Option<MiniOltRawSocket>>,
-    timeout: Duration,
+    timeout_ms: AtomicU64,
     cancel: Option<&'static AtomicBool>,
     bwmap_keeper: Option<gpon::BwmapKeeper>,
 }
@@ -98,7 +98,7 @@ impl LinuxOmciTransport {
         Self {
             iface: iface.into(),
             sock: Mutex::new(None),
-            timeout: Duration::from_millis(DEFAULT_OMCI_RECV_TIMEOUT_MS),
+            timeout_ms: AtomicU64::new(DEFAULT_OMCI_RECV_TIMEOUT_MS),
             cancel: None,
             bwmap_keeper: None,
         }
@@ -110,8 +110,9 @@ impl LinuxOmciTransport {
         self
     }
 
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout.max(Duration::from_millis(1));
+    pub fn with_timeout(self, timeout: Duration) -> Self {
+        self.timeout_ms
+            .store(timeout.as_millis().max(1) as u64, Ordering::Relaxed);
         self
     }
 
@@ -166,6 +167,10 @@ where
 }
 
 impl OmciTransport for LinuxOmciTransport {
+    fn set_timeout_ms(&self, ms: u64) {
+        self.timeout_ms.store(ms.max(1), Ordering::Relaxed);
+    }
+
     fn exchange(&self, family: PonFamily, onu_id: u16, tx_omci: &[u8]) -> Result<Vec<u8>> {
         // Re-arm the downlink BWmap before every request: the hardware cycle counter expires
         // after at most 4095 frames (~512 ms), which otherwise starves the ONU's upstream OMCC
@@ -190,7 +195,8 @@ impl OmciTransport for LinuxOmciTransport {
         }
         let sock = guard.as_ref().expect("socket initialized");
         sock.send_wire(&wire)?;
-        let deadline = Instant::now() + self.timeout;
+        let deadline = Instant::now()
+            + Duration::from_millis(self.timeout_ms.load(Ordering::Relaxed).max(1));
         // A reply released late (e.g. after a BWmap rewrite) belongs to an earlier
         // transaction; skip it instead of failing this one on a TCI mismatch.
         let tci = tx_omci.get(..2);

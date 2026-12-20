@@ -244,6 +244,8 @@ pub struct OnuRecord {
     pub provision_steps: Vec<String>,
     /// Only a peer-side provisioning failure schedules a retry.
     pub provision_retry_at: Option<u64>,
+    /// Consecutive failed OMCC liveness probes.
+    pub omci_fail_count: u32,
 }
 
 impl OnuRecord {
@@ -1374,6 +1376,52 @@ impl OltEngine {
             for (onu_id, serial, plan) in due {
                 self.provision_onu_bridge(onu_id, &serial, plan, &mut summary)?;
             }
+        }
+
+        // Fast OMCI liveness probe: a short-timeout ONU-G Get per online ONU on
+        // every tick.  Two consecutive misses mark the ONU offline within a few
+        // seconds (power-off / fibre cut) instead of waiting for a long timeout.
+        #[cfg(not(test))]
+        if self.family().is_gpon() || self.family().is_xgpon() {
+            let ids: Vec<u16> = self
+                .onus
+                .values()
+                .filter(|o| o.carries_data())
+                .map(|o| o.onu_id)
+                .collect();
+            self.omci_transport.set_timeout_ms(600);
+            for onu_id in ids {
+                let alive = self
+                    .omci_master
+                    .probe_omcc(
+                        self.omci_transport.as_ref(),
+                        self.family(),
+                        onu_id,
+                        OmciFormat::Baseline,
+                    )
+                    .is_ok();
+                if alive {
+                    if let Some(rec) = self.onus.get_mut(&onu_id) {
+                        rec.omci_fail_count = 0;
+                    }
+                } else {
+                    let lost = self
+                        .onus
+                        .get_mut(&onu_id)
+                        .map(|rec| {
+                            rec.omci_fail_count = rec.omci_fail_count.saturating_add(1);
+                            rec.omci_fail_count >= 2
+                        })
+                        .unwrap_or(false);
+                    if lost {
+                        if let Some(alarm) = self.report_los(onu_id)? {
+                            summary.offline_cleaned.push(onu_id);
+                            summary.alarms_raised.push(alarm);
+                        }
+                    }
+                }
+            }
+            self.omci_transport.set_timeout_ms(6000);
         }
 
         // 若到达光功率巡检周期，对所有已下发业务的在线光猫采集光功率/偏置/温度
@@ -2819,6 +2867,7 @@ impl OltEngine {
                 ctc_vlan_applied: false,
                 last_seen_secs: self.now_secs,
                 provision_steps: Vec::new(),
+                omci_fail_count: 0,
                 provision_retry_at: None,
             },
         );

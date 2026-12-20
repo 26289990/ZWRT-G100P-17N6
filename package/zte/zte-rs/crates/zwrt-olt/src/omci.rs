@@ -589,6 +589,10 @@ pub trait OmciTransport: Send + Sync {
     fn poll_notification(&self) -> Result<Option<(u16, Vec<u8>)>> {
         Ok(None)
     }
+
+    /// Temporarily change the receive timeout used by `exchange` (liveness probes).
+    fn set_timeout_ms(&self, _ms: u64) {}
+
 }
 
 /// 从光猫 UNI 接口类型。
@@ -1635,6 +1639,28 @@ impl OmciMaster {
     ///
     /// 先通过 `Get` (Attr 10 + Attr 14, mask `0x0044`) 获取收发光功率，再尝试 `Test` (`0x07` 光路监测测试)
     /// 获取偏置电流 (`2 uA`) 与温度 (`1/256 °C`)；若老光猫不支持 `Test` 则保留 `Get` 数据安全返回。
+    /// OMCC liveness probe: a single ONU-G Get (vendor id).  Success proves the
+    /// OMCI channel is alive; a missing answer means the ONU is offline.
+    pub fn probe_omcc(
+        &self,
+        transport: &dyn OmciTransport,
+        family: PonFamily,
+        onu_id: u16,
+        format: OmciFormat,
+    ) -> Result<()> {
+        let req = OmciMessage::new_request(
+            self.alloc_tci(),
+            OmciMsgType::Get,
+            format,
+            me_class::ONU_G,
+            0x0000,
+            0x8000u16.to_be_bytes().to_vec(),
+        );
+        let resp = self.send_and_decode(transport, family, onu_id, &req)?;
+        Self::check_result(&resp, false, "OMCC 探活")?;
+        Ok(())
+    }
+
     pub fn query_ani_g_diagnostics(
         &self,
         transport: &dyn OmciTransport,
