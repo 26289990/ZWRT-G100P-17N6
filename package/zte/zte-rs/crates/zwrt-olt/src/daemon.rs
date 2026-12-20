@@ -242,6 +242,8 @@ pub struct OnuRecord {
     pub ctc_vlan_applied: bool,
     pub last_seen_secs: u64,
     pub provision_steps: Vec<String>,
+    /// Next time (secs) to retry OMCI bridge provisioning.
+    pub provision_retry_at: u64,
 }
 
 impl OnuRecord {
@@ -1086,10 +1088,21 @@ impl OltEngine {
                 self.hal.open_discovery_window(self.pon_port, None)?;
                 let follow = self.tick(now_secs)?;
                 merge_tick_summary(&mut summary, follow);
+            } else if self.poll_tick % 15 == 0 {
+                // With provisioned ONUs online, periodically send Upstream_Overhead and
+                // open a short SN quiet window so newly attached O2/O3 ONUs are discovered
+                // without an OLT restart.  commit_sn_window zeroes the Ping-Pong cycle
+                // counters so the one-shot window is serviced while ONUs stay online.
+                if let Err(e) = self.send_broadcast_overhead() {
+                    eprintln!("zwrt-olt: 广播开销发送失败: {e}");
+                }
+                if let Err(e) = self.hal.open_discovery_window(self.pon_port, None) {
+                    eprintln!("zwrt-olt: 周期发现窗口打开失败: {e}");
+                } else {
+                    let follow = self.tick(now_secs)?;
+                    merge_tick_summary(&mut summary, follow);
+                }
             }
-            // With a provisioned ONU online, the steady discovery window is skipped above:
-            // a running long-cycle CBA map keeps TDBA busy, so a simultaneous one-shot SN
-            // window never clears `SN_START` and the next commit would fail.
         }
 
         self.sync_pon_led();
@@ -1349,6 +1362,24 @@ impl OltEngine {
             .collect();
         for onu_id in expired {
             self.deactivate_unresponsive_onu(onu_id, &mut summary)?;
+        }
+
+        // Retry OMCI bridge provisioning for ONUs that are online but not yet
+        // provisioned (background retry, like openwrt-fttr's service retry).
+        let retry: Vec<(u16, String, OnuResourcePlan)> = self
+            .onus
+            .values()
+            .filter(|o| {
+                o.carries_data()
+                    && o.state != OnuState::OmciProvisioned
+                    && self.now_secs >= o.provision_retry_at
+            })
+            .map(|o| (o.onu_id, o.serial_str.clone(), o.plan))
+            .collect();
+        for (onu_id, serial, plan) in retry {
+            if let Err(e) = self.provision_onu_bridge(onu_id, &serial, plan, &mut summary) {
+                eprintln!("zwrt-olt: retry provision ONU {onu_id} failed: {e}");
+            }
         }
 
         // 若到达光功率巡检周期，对所有已下发业务的在线光猫采集光功率/偏置/温度
@@ -2008,6 +2039,22 @@ impl OltEngine {
             3,
         )?;
 
+        // The ONU applies Configure_Port-ID only while it is in O5, and its
+        // O4->O5 transition after Ranging_Time is asynchronous (~325 ms seen on
+        // HL202). Re-send the OMCC assignment once it has settled so ONU-IDs
+        // whose OMCC GEM port is not 1 work.
+        #[cfg(not(test))]
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        self.hal.send_control(
+            self.pon_port,
+            &ControlMsg::GponPloam {
+                onu_id: onu_id as u8,
+                msg_id: ploam::DS_CONFIGURE_PORT_ID,
+                data: cfg_port,
+            },
+            3,
+        )?;
+
         self.enable_onu_tables_and_provision_omci(onu_id, rtt_bits, eqd, summary)
     }
 
@@ -2349,8 +2396,14 @@ impl OltEngine {
             plan.bridge_spec,
         ) {
             Ok(report) => report,
-            Err(OltError::Timeout(_) | OltError::Protocol(_)) => {
-                return self.deactivate_unresponsive_onu(onu_id, summary);
+            Err(e @ (OltError::Timeout(_) | OltError::Protocol(_))) => {
+                // Keep the ONU online (it is registered in O5); retry the OMCI
+                // bridge provisioning later instead of deactivating it.
+                eprintln!("zwrt-olt: provision ONU {onu_id} failed (keep online, retry): {e}");
+                if let Some(rec) = self.onus.get_mut(&onu_id) {
+                    rec.provision_retry_at = self.now_secs + 15;
+                }
+                return Ok(());
             }
             Err(e) => return Err(e),
         };
@@ -2749,6 +2802,7 @@ impl OltEngine {
                 ctc_vlan_applied: false,
                 last_seen_secs: self.now_secs,
                 provision_steps: Vec::new(),
+                provision_retry_at: 0,
             },
         );
         self.serial_index.insert(serial_bytes, candidate);

@@ -543,6 +543,18 @@ impl GponMacHal {
         // Drv_DbaCpuCtrlSet: no XG entries, one send, zero-based last index, start.
         let ctrl = self.wait_sn_idle(pon)?;
         let trigger = (1 << 11) | ((words.len() as u32 - 1) << 5) | reg::TDBA_SN_START;
+        // The one-shot SN/ranging window is only serviced once the active BWmap
+        // cycle has drained.  While ONUs are online the 12-bit cycle counter is
+        // re-armed to 0xFFF frames, so zero both Ping-Pong cycle counters before
+        // the trigger; otherwise SN_START stays set and the window never runs.
+        // 16-bit registers: keep the neighbouring halves intact
+        // (0x030a40 = CYCMAPA_G | CYCMAPB_G, 0x030a42 = CYCMAPB_G | CBAC | TMCTRL).
+        let cyc_a = regs::pon_reg(reg::TDBA_CYCMAPA_G, pon);
+        let cyc_b = regs::pon_reg(reg::TDBA_CYCMAPB_G, pon);
+        let va = self.bus.read32(cyc_a).unwrap_or(0);
+        self.bus.write32(cyc_a, va & 0xffff_0000)?;
+        let vb = self.bus.read32(cyc_b).unwrap_or(0);
+        self.bus.write32(cyc_b, vb & 0xffff_0000)?;
         self.bus.write32(
             regs::pon_reg(reg::TDBA_CPU_CTRL, pon),
             (ctrl & !reg::TDBA_SN_FIELDS) | trigger,

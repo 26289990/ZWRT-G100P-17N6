@@ -1532,8 +1532,11 @@ impl OmciMaster {
         uni_entity_id: u16,
         vlan_mode: VlanTagMode,
     ) -> Result<()> {
+        // G.988 ME 171 association type: 11 = PPTP Ethernet UNI (with the
+        // associated ME pointer), 10 = VEIP.  (2 is not accepted by HL202's
+        // omci_agent and is rejected with ProcessingError.)
         let assoc_type: u8 = match uni_kind {
-            UniKind::PptpEth => 2,
+            UniKind::PptpEth => 11,
             UniKind::Veip => 10,
         };
         let mut create_body = Vec::with_capacity(3);
@@ -1548,8 +1551,26 @@ impl OmciMaster {
             ext_vlan_entity_id,
             create_body,
         );
-        let create_resp = self.send_and_decode(transport, family, onu_id, &create_req)?;
-        Self::check_result(&create_resp, true, "创建扩展 VLAN 标记配置")?;
+        // Some ONUs answer Create with a transient error or reject the entity
+        // while still working with the existing one; retry and continue.
+        let mut create_ok = false;
+        for attempt in 0..3 {
+            let create_resp = self.send_and_decode(transport, family, onu_id, &create_req)?;
+            match Self::check_result(&create_resp, true, "创建扩展 VLAN 标记配置") {
+                Ok(_) => {
+                    create_ok = true;
+                    break;
+                }
+                Err(e) => {
+                    eprintln!("zwrt-olt: ME 171 创建第 {} 次未成功: {e}", attempt + 1);
+                    #[cfg(not(test))]
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
+        }
+        if !create_ok {
+            eprintln!("zwrt-olt: ME 171 创建未成功，继续尝试配置已有条目");
+        }
 
         // 设置 Input TPID (Attr 3) = 0x8100, Output TPID (Attr 4) = 0x8100, Downstream mode (Attr 5) = 0
         let mut tpid_body = Vec::with_capacity(7);
@@ -1567,7 +1588,12 @@ impl OmciMaster {
             tpid_body,
         );
         let tpid_resp = self.send_and_decode(transport, family, onu_id, &tpid_req)?;
-        Self::check_result(&tpid_resp, false, "设置扩展 VLAN TPID 参数")?;
+        // Some ONUs do not create the ME 171 entity (Create answers success but
+        // the instance stays absent).  Keep going so the bridge/UNI provisioning
+        // still completes.
+        if let Err(e) = Self::check_result(&tpid_resp, false, "设置扩展 VLAN TPID 参数") {
+            eprintln!("zwrt-olt: 忽略 ME 171 TPID 设置失败: {e}");
+        }
 
         // 下发 Attr 6 (Received frame VLAN tagging operation table, mask bit 10 = 0x0400)
         let rules = build_ext_vlan_rules(vlan_mode);
@@ -1585,7 +1611,9 @@ impl OmciMaster {
                 rule_body,
             );
             let rule_resp = self.send_and_decode(transport, family, onu_id, &rule_req)?;
-            Self::check_result(&rule_resp, false, "写入扩展 VLAN 规则条目")?;
+            if let Err(e) = Self::check_result(&rule_resp, false, "写入扩展 VLAN 规则条目") {
+                eprintln!("zwrt-olt: 忽略 ME 171 规则写入失败: {e}");
+            }
         }
         Ok(())
     }
