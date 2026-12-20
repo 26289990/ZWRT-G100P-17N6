@@ -1,12 +1,12 @@
-# FerroOS v3.3.0（铁核）· 中兴 G100 系列社区固件
+# FerroOS v3.3.1（铁核）· 中兴 G100 系列社区固件
 
-[![Release v3.3.0](https://img.shields.io/badge/release-v3.3.0-2563eb)][release] [![iStoreOS 25.12.6](https://img.shields.io/badge/iStoreOS-25.12.6-0f766e)](https://github.com/istoreos/istoreos) [![Linux 7.3.8](https://img.shields.io/badge/Linux-7.3.8-334155)][kmods]
+[![Release v3.3.1](https://img.shields.io/badge/release-v3.3.1-2563eb)][release] [![iStoreOS 25.12.6](https://img.shields.io/badge/iStoreOS-25.12.6-0f766e)](https://github.com/istoreos/istoreos) [![Linux 7.3.8](https://img.shields.io/badge/Linux-7.3.8-334155)][kmods]
 
 **FerroOS（铁核）** 是面向中兴 ZX279133 平台 G100 系列光猫的 Rust 驱动 Wi-Fi 7 & FTTR 光路由社区固件（前身为 ZWRT G100 系列），在 LuCI 中统一管理光纤接入、ZFP V4.0 硬件转发、自适应低延迟无线、无线漫游和下联光口。
 
-> **发布状态：`v3.3.0` 正式版** · OTA 稳定频道序号 `330`。修复下联 FTTR 光口（`fttr0`）双向 NPU 硬件转发通路，内核升级至 `Linux 7.3.8 r24`。禾扬 256M 仍仅开放内存识别与只读备份。
+> **发布状态：`v3.3.1` 正式版** · OTA 稳定频道序号 `331`。修复 3.3.0 下联 FTTR 光口控制路径、激光句柄保持与 NPU 数据通路开关；内核升级至 `Linux 7.3.8 r25`，新增 CO-RE eBPF/BTF/kprobes 与 `kmod-sched-bpf`、`kmod-netlink-diag`、`kmod-xdp-sockets-diag` 签名源模块。禾扬 256M 仍仅开放内存识别与只读备份。
 
-**[下载 v3.3.0][release]** · [SHA-256 校验清单][sums] · [安装与迁移](docs/INSTALL_GUIDE_ZH.md) · [OTA 更新清单][ota] · [问题反馈](https://github.com/Heroicus/ZWRT-G100S-17N3/issues)
+**[下载 v3.3.1][release]** · [SHA-256 校验清单][sums] · [安装与迁移](docs/INSTALL_GUIDE_ZH.md) · [OTA 更新清单][ota] · [问题反馈](https://github.com/Heroicus/ZWRT-G100S-17N3/issues)
 
 ## 选择固件
 
@@ -30,7 +30,13 @@
 
 本固件专注于光路由/Wi-Fi 7/硬件转发与下联光口，**不支持也不计划适配模拟电话口（FXS/VoIP/RJ11）**。
 
-### v3.3.0 更新
+### v3.3.1 更新
+
+- **下联 FTTR 控制面与激光修复**：适配 3.3.0+ 内核将 `fttr_client_isolate`、`fttr_gem_list` 等属性迁移至 `/sys/class/net/fttr0/device/` 的路径（并保留旧路径回退）；`zwrt-olt` 保持持久 `/dev/peripheral` 文件句柄，避免每次 SPI 调用结束后被内核释放回调强制关光；启动/停止 `zwrt-olt` 与 `zte-miniolt` 时同步切换 `fttr_enable` 门控开关。感谢 [mayipashu](https://github.com/mayipashu) 定位并验证三处根因。
+- **eBPF / BTF 与签名源模块增强**：内核启用 `CONFIG_DEBUG_INFO_BTF`、`CONFIG_KPROBES`、`CONFIG_KPROBE_EVENTS`、`CONFIG_BPF_EVENTS` 与 `CONFIG_XDP_SOCKETS`，并在 `v3.3.1` 签名内核源补充 `kmod-sched-bpf`、`kmod-netlink-diag`、`kmod-xdp-sockets-diag`（面向 `dae`/`daed` 等现代 eBPF 透明代理，不增加默认固件体积；FullCone NAT 已由固件内核原生 `fw4` 实现并与 NPU UDP 卸载协同，无需旧版 `kmod-ipt-fullconenat`）。
+- **保留配置与内核模块**：沿用现有单 UBI 分区布局和兼容版本；稳定频道序号 `331`，内核升级至 `Linux 7.3.8 r25`，请使用对应的 `v3.3.1` 签名内核软件源。
+
+### 此前更新摘要（v3.3.0）
 
 - **下联 FTTR 光口硬件转发修复**：修复下联光口（`fttr0`）上行流量固定上送 CPU 的标签映射配置，使其在 NPU 中完成解标并直接参与二三层流表硬件转发；修正首包上送 CPU 路径的 GEM 通道号提取，确保 FDB 学习、隔离校验和连接跟踪正常建立；修正下行硬件查表响应的 GEM 字段位偏移，使下联单播流量可直接由 NPU 封装转发。
 - **保留配置与内核模块**：沿用现有单 UBI 分区布局和兼容版本；稳定频道序号 `330`，内核升级至 `Linux 7.3.8 r24`，请使用对应的 `v3.3.0` 签名内核软件源。
@@ -153,22 +159,22 @@ v2.2.0 / v2.2.1 / v2.3.0 / v2.3.1 / v3.0.0 / v3.0.1 / v3.0.2 / v3.0.3 / v3.0.4 /
 
 ## 软件源与构建
 
-- **内核模块**：[v3.3.0 签名软件源][kmods] 仅用于匹配的固件构建。旧版设备请保留原软件源，不要混装内核模块。
+- **内核模块**：[v3.3.1 签名软件源][kmods] 仅用于匹配的固件构建。旧版设备请保留原软件源，不要混装内核模块。
 - **OTA**：[更新清单][ota]与[签名][ota-sig]沿用固定地址。三种板型共用[构建流程](.github/workflows/build-istoreos-g100s.yml)，分别提供软件包清单：[17N3 512M][n3-512-pkgs] · [17N3 256M][n3-256-pkgs] · [17N6 512M][n6-pkgs]。
 
 项目基于 [iStoreOS](https://github.com/istoreos/istoreos)、[OpenWrt](https://openwrt.org/) 和 [ZWRT](https://github.com/fxfall/ZWRT)。感谢 [Allen-1002](https://github.com/Allen-1002) 对平台、G100P 和 Wi-Fi 转发的贡献。项目按 [GPL-2.0-only](COPYING) 发布，各组件遵循各自许可。
 
-[release]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v3.3.0
-[sums]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.0/SHA256SUMS.txt
-[n3-512-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.0/G100SP-17N3-512M-sysupgrade.bin
-[n3-512-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.0/G100SP-17N3-512M-transit.itb
-[n3-512-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.0/G100SP-17N3-512M.manifest
-[n3-256-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.0/G100SP-17N3-256M-sysupgrade.bin
-[n3-256-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.0/G100SP-17N3-256M-transit.itb
-[n3-256-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.0/G100SP-17N3-256M.manifest
-[n6-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.0/G100SP-17N6-512M-transit.itb
-[n6-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.0/G100SP-17N6-512M-sysupgrade.bin
-[n6-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.0/G100SP-17N6-512M.manifest
-[kmods]: https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v3.3.0/packages.adb
+[release]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/tag/v3.3.1
+[sums]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.1/SHA256SUMS.txt
+[n3-512-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.1/G100SP-17N3-512M-sysupgrade.bin
+[n3-512-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.1/G100SP-17N3-512M-transit.itb
+[n3-512-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.1/G100SP-17N3-512M.manifest
+[n3-256-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.1/G100SP-17N3-256M-sysupgrade.bin
+[n3-256-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.1/G100SP-17N3-256M-transit.itb
+[n3-256-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.1/G100SP-17N3-256M.manifest
+[n6-ram]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.1/G100SP-17N6-512M-transit.itb
+[n6-bin]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.1/G100SP-17N6-512M-sysupgrade.bin
+[n6-pkgs]: https://github.com/Heroicus/ZWRT-G100S-17N3/releases/download/v3.3.1/G100SP-17N6-512M.manifest
+[kmods]: https://heroicus.github.io/ZWRT-G100S-17N3/kmods/v3.3.1/packages.adb
 [ota]: https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json
 [ota-sig]: https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json.sig
