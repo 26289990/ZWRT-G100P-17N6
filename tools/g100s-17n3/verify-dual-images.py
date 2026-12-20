@@ -22,8 +22,8 @@ LIMIT = 15 * 1024 * 1024
 KEY = "etc/apk/keys/public-key.pem"
 OTA_KEY = "usr/share/zte-ota/keys/release-current.pub"
 SOURCE_KEY = Path(__file__).resolve().parents[2] / "package/zte/zte-core/files" / OTA_KEY
-VERSION = "3.1.10"
-SEQUENCE = 320
+VERSION = "3.2.0"
+SEQUENCE = 321
 FEED_COMPAT_PACKAGES = frozenset({
     "libxtables12", "libip4tc2", "libip6tc2",
     "libiptext0", "libiptext6-0", "libiptext-nft0",
@@ -433,7 +433,8 @@ def manifest(path):
                  "usteer", "zte-core", "zte-miniolt",
                  "kmod-npu-tun", "luci-app-zte-home", "luci-theme-zwrt", "luci-app-zte-pon",
                  "luci-app-zte-sqm", "luci-app-zte-roam", "luci-app-zte-iptv",
-                 "zte-iptv-omcproxy", "sqm-npu-policy", "zte-pon-tools",
+                 "zte-iptv-omcproxy", "zte-iptv-msd", "zte-meshd", "odhcpd-ipv6only",
+                 "sqm-npu-policy", "zte-pon-tools",
                  "ksmbd-server", "kmod-fs-ksmbd", "luci-app-ksmbd",
                  "ttyd", "luci-app-ttyd", "luci-i18n-ttyd-zh-cn",
                  "libwebsockets-full", "luci-ssl-openssl",
@@ -449,21 +450,21 @@ def manifest(path):
         require(forbidden not in packages, f"Forbidden legacy package in manifest: {forbidden}")
     for feed_only in sorted(FEED_COMPAT_PACKAGES):
         require(feed_only not in packages, f"Feed-only compat package in ROM manifest: {feed_only}")
-    # Kernel and in-tree Linux kmods share LINUX_RELEASE (r19 for FerroOS v3.0.0);
-    # out-of-tree kmod-mac80211 (PKG_RELEASE:=11) and kmod-mt7996e (PKG_RELEASE:=20)
+    # Kernel and in-tree Linux kmods share LINUX_RELEASE for this build;
+    # out-of-tree kmod-mac80211 (PKG_RELEASE:=11) and kmod-mt7996e
     # carry their own package release counters.
-    for name, minimum in (("kernel", 18), ("kmod-zte-npu", 18), ("kmod-zte-npu-pon", 18),
-                          ("kmod-zte-zx279201", 18), ("kmod-nf-flow", 18),
-                          ("kmod-nft-offload", 18), ("kmod-npu-tun", 18),
-                          ("kmod-fs-ksmbd", 18), ("kmod-fs-btrfs", 18),
+    for name, minimum in (("kernel", 22), ("kmod-zte-npu", 22), ("kmod-zte-npu-pon", 22),
+                          ("kmod-zte-zx279201", 22), ("kmod-nf-flow", 22),
+                          ("kmod-nft-offload", 22), ("kmod-npu-tun", 22),
+                          ("kmod-fs-ksmbd", 22), ("kmod-fs-btrfs", 22),
                           ("kmod-mt7996e", 20), ("kmod-mac80211", 11), ("wpad-openssl", 10),
                           ("usteer", 4), ("zte-core", 36), ("zte-miniolt", 4),
                           ("zte-pon-tools", 17), ("luci-app-zte-home", 11),
                           ("luci-theme-zwrt", 10),
-                          ("luci-app-zte-pon", 12), ("luci-app-zte-sqm", 22),
+                          ("luci-app-zte-pon", 14), ("luci-app-zte-sqm", 22),
                           ("luci-app-zte-roam", 5), ("luci-app-zte-iptv", 13),
-                          ("zte-iptv-omcproxy", 4), ("sqm-npu-policy", 29),
-                          ("zte-iptv-msd", 4)):
+                          ("zte-iptv-omcproxy", 5), ("sqm-npu-policy", 29),
+                          ("zte-iptv-msd", 6), ("zte-meshd", 19), ("odhcpd-ipv6only", 3)):
         suffix = re.search(r"(?:^|-r)(\d+)$", packages[name])
         require(suffix and int(suffix[1]) >= minimum, f"Stale package {name}: {packages[name]}")
     require(packages["zte-core"].startswith(VERSION + "-r") and
@@ -542,8 +543,8 @@ def check_ui_helpers(listing, read):
             b"g100s-lowlat" in fw4_hotplug,
             "Missing zte-mld MLO, PON IRQ, or lowlat reload hook in 99-zte-wifi-fw4")
     defaults_95 = read("etc/uci-defaults/95-g100s-17n3-defaults")
-    require(b"kmods/v3.1.10/packages.adb" in defaults_95 and b"g100s-lowlat" in defaults_95,
-            "Missing v3.1.10 kmod feed URL or g100s-lowlat enable in 95-g100s-17n3-defaults")
+    require(b"kmods/v3.2.0/packages.adb" in defaults_95 and b"g100s-lowlat" in defaults_95,
+            "Missing v3.2.0 kmod feed URL or g100s-lowlat enable in 95-g100s-17n3-defaults")
     require(b"/etc/init.d/ttyd disable" not in defaults_95,
             "95-g100s-17n3-defaults must not disable /etc/init.d/ttyd")
     require(b"zwrt-ttyd-reload" in defaults_95 and b"ucitrack" in defaults_95 and
@@ -616,7 +617,7 @@ def check_ui_helpers(listing, read):
     require(b"/base/packages.adb" in distfeeds and b"/targets/zte/zx279133/" not in distfeeds,
             "ROM distfeeds.list contains 404 targets/zte/zx279133 entry or lacks base feed")
     require(read("etc/zwrt_version").strip() == VERSION.encode(),
-            "Missing or unexpected etc/zwrt_version (expected 3.1.10)")
+            "Missing or unexpected etc/zwrt_version (expected 3.2.0)")
     home_menu = read("usr/share/luci/menu.d/luci-app-zte-home.json")
     require(b'"admin/zwrt-home"' in home_menu and b'"zte-home/index"' in home_menu,
             "Missing or invalid luci-app-zte-home menu descriptor")
