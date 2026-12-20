@@ -22,6 +22,7 @@
 #        python3 -m http.server 8000 -d <fw-dir>/stock   (on PC)
 #        Telnet ONU: cd /tmp && wget http://<PC>:8000/backup.sh && sh backup.sh
 #      -> verify: ./g100p-migrate-256m.sh --verify-backup --dir <fw-dir>
+#   STOP here for HYF2GQ4UTACAE: backup and non-persistent RAM probing only.
 #   3. ./g100p-migrate-256m.sh --prepare --pc-ip <PC> --dir <fw-dir>
 #        Telnet ONU: cd /tmp && wget http://<PC>:8000/stage1.sh && sh stage1.sh
 #        (must print STAGE1_OK) then: reboot
@@ -304,6 +305,30 @@ check_local_images() {
 }
 
 # ---------------------------------------------------------------------------
+# Shared by the host with stock-info.txt and by both generated stock
+# scripts. An ambiguous 01,25 is not enough to identify the UT device.
+flash_kind() {
+	local id
+	id="$(grep -i '^flashid:' "$1" | tr 'A-Z' 'a-z' | sed 's/^flashid:[[:space:]]*//;s/[[:space:]]*$//')"
+	case "$id" in
+	ef,aa,22|ef,aa,22,*)
+		printf '%s\n' "$id" | grep -Eq '^ef,aa,22(,[0-9a-f][0-9a-f])*$' || return 1
+		[ "$(printf '%s\n' "$id" | wc -l)" -eq 1 ] || return 1
+		echo winbond ;;
+	01,25,01,25|01,25,01,25,00,00,00)
+		grep -iq '^flashtype:[[:space:]]*HYF2GQ4UTACAE[[:space:]]*$' "$2" || return 1
+		echo heyang ;;
+	*) return 1 ;;
+	esac
+}
+
+emit_flash_check() {
+	sed -n '/^flash_kind() {$/,/^}$/p' "$SCRIPT_DIR/g100p-migrate-256m.sh"
+	cat <<'EOF'
+kind="$(flash_kind /proc/capability/flashid /proc/capability/flashtype)" || die "unsupported 256M flash ID or model"
+EOF
+}
+
 # Stock partition dump plan: "<name> <mtd> <offset> <len>" (decimal), each piece
 # <= 16 MiB so it fits stock /tmp (60 MiB tmpfs) and stays far below the
 # 32 MiB BusyBox TFTP 16-bit block counter limit.
@@ -339,7 +364,10 @@ EOF
 		cat <<'EOF'
 W=/tmp/g100p-bk
 die() { echo "[BACKUP-ERROR] $*"; rm -rf "$W"; exit 1; }
-grep -q 'flashid: ef,aa,22' /proc/capability/flashid 2>/dev/null || die "flash ID is not ef,aa,22 (W25N02)"
+EOF
+		emit_flash_check
+		cat <<'EOF'
+[ "$kind" != heyang ] || echo "HYF2GQ4UTACAE: read-only backup; stop before stage 1"
 grep -q '^mtd0: 10000000 00020000 "whole flash"$' /proc/mtd || die "not a 256 MiB stock layout"
 EOF
 		emit_find_mtd_helper
@@ -399,7 +427,7 @@ EOF
 {
 	echo "== /proc/mtd"; cat /proc/mtd
 	echo "== /proc/cmdline"; cat /proc/cmdline
-	for f in /proc/capability/*; do echo "== $f"; cat "$f"; echo; done
+	for f in /proc/capability/flashid /proc/capability/flashtype; do echo "== $f"; cat "$f"; echo; done
 	for d in /sys/class/mtd/mtd[0-9]*; do
 		[ -r "$d/offset" ] || continue
 		n=${d##*/mtd}
@@ -450,6 +478,9 @@ do_prepare() {
 	resolve_pc_ip
 	check_local_images
 	do_verify_backup
+	record="$BACKUP_DIR/stock-info.txt"
+	[ -r "$record" ] && [ "$(flash_kind "$record" "$record")" = winbond ] ||
+		die "Stage 1 requires a Winbond ef,aa,22 stock backup; HYF2GQ4UTACAE is read-only"
 	tool="${FW_DIR}/mtd_write_strict"
 	[ -f "$tool" ] || die "Missing static aarch64 helper: ${tool}"
 	[ "$(magic4_hex "$tool")" = "7f454c46" ] || die "mtd_write_strict is not an ELF binary"
@@ -495,7 +526,10 @@ die() { echo "[STAGE1-ERROR] $*"; exit 1; }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 
 echo "[CHECK] board / flash / slot preconditions"
-grep -q 'flashid: ef,aa,22' /proc/capability/flashid 2>/dev/null || die "flash ID is not ef,aa,22"
+EOF
+		emit_flash_check
+		cat <<'EOF'
+[ "$kind" = winbond ] || die "HYF2GQ4UTACAE: read-only; no stage 1 or env writes"
 grep -q '^mtd0: 10000000 00020000 "whole flash"$' /proc/mtd || die "not 256 MiB / 128 KiB PEB"
 EOF
 		emit_find_mtd_helper
@@ -574,6 +608,13 @@ do_stage2() {
 	fi
 	ubi="$(printf "%s\n" "$rc" | awk '/^---UBI---$/{f=1; next} f && NF{print}')"
 	[ -z "$ubi" ] || die "UBI already attached (${ubi}) in RAM transit mode; refusing"
+	# The 256M transit image is shared. A matching board name/geometry
+	# alone does not imply that this NAND is writable.
+	ssh_run 'dmesg | grep -Fq "Winbond SPI NAND was found." || exit 1
+	for n in 1 7 8; do
+		flags="$(cat "/sys/class/mtd/mtd$n/flags")" || exit 1
+		[ -n "$flags" ] && [ "$((flags & 0x400))" -ne 0 ] || exit 1
+	done' || die "Read-only or unidentified flash: refusing stage 2 before upload and format"
 	ok "RAM transit verified: mtd7 16 MiB kernel, mtd8 213 MiB ubi, UBI unattached."
 
 	info "Uploading sysupgrade image..."

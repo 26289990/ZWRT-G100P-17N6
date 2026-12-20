@@ -128,7 +128,7 @@ class Zfp4SlotsAndHardeningTests(unittest.TestCase):
         self.assertIn("PKG_RELEASE:=$(if $(CONFIG_TARGET_zte_zx279133),21,3)", mk)
 
         zte_mk = (ROOT / "target/linux/zte/Makefile").read_text()
-        self.assertIn("LINUX_RELEASE:=22", zte_mk)
+        self.assertIn("LINUX_RELEASE:=23", zte_mk)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <mtd/mtd-user.h>
+#include "stock_nand.h"
 
 static int all_ff(const unsigned char *p, size_t n)
 {
@@ -114,6 +115,11 @@ int main(int argc, char **argv)
 	if (ioctl(fd, MEMGETINFO, &info) != 0) {
 		perror("MEMGETINFO");
 		return 1;
+	}
+	if (!stock_nand_writable(info.erasesize)) {
+		fprintf(stderr, "REFUSED: 128 KiB blocks require stock Winbond ef,aa,22\n");
+		close(fd);
+		return 2;
 	}
 	if (info.type != MTD_NANDFLASH && info.type != MTD_MLCNANDFLASH) {
 		fprintf(stderr, "refusing: %s is not NAND (type=%u)\n", dev, info.type);

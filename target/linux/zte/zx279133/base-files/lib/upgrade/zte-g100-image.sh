@@ -32,6 +32,10 @@ g100_layout() {
 	fi
 	kmtd="$(find_mtd_index kernel)"
 	umtd="$(find_mtd_index ubi)"
+	if [ "$board" = zte,g100p-17n3-256m ]; then
+		# Reject strict read-only NAND during -T too, before any UBI work.
+		zte_mtd_is_writeable "$kmtd" && zte_mtd_is_writeable "$umtd" || return 1
+	fi
 	[ -n "$kmtd" ] && [ -n "$umtd" ] && [ -z "$(find_mtd_index rescue)" ] &&
 		[ "$(cat "/sys/class/mtd/mtd$kmtd/size")" = 16777216 ] &&
 		[ "$(cat "/sys/class/mtd/mtd$kmtd/offset")" = "$((kbase))" ] &&

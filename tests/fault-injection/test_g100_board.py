@@ -17,13 +17,14 @@ class BoardTests(unittest.TestCase):
     def test_layout_checks_and_refuses_unknown_g100(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            program = PLATFORM + "\n" + IMAGE.replace("/sys/class/mtd/", "./").replace("/proc/", "./proc/") + r"""
+            program = PLATFORM.replace("/sys/class/mtd/", "./") + "\n" + IMAGE.replace("/sys/class/mtd/", "./").replace("/proc/", "./proc/") + r"""
 zte_board_name() { echo "$BOARD"; }
 find_mtd_index() { case "$1" in kernel) echo 7;; ubi) echo 8;; esac; }
 g100_layout && platform_ram_only_upgrade && echo "$(zte_g100s_device) $compat"
 """
             for i in (7, 8):
                 (root / f"mtd{i}").mkdir()
+                (root / f"mtd{i}/flags").write_text("0x400")
             for small in (True, False):
                 for i, size, offset in ((7, 16, 23 if small else 28), (8, 213 if small else 464, 39 if small else 44)):
                     (root / f"mtd{i}/size").write_text(str(size << 20))

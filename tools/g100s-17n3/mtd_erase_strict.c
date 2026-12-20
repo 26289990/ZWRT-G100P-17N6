@@ -8,6 +8,7 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <mtd/mtd-user.h>
+#include "stock_nand.h"
 
 int main(int argc, char **argv) {
 	if (argc != 4) {
@@ -33,6 +34,11 @@ int main(int argc, char **argv) {
 		perror("MEMGETINFO");
 		close(fd);
 		return 1;
+	}
+	if (!stock_nand_writable(info.erasesize)) {
+		fprintf(stderr, "REFUSED: 128 KiB blocks require stock Winbond ef,aa,22\n");
+		close(fd);
+		return 2;
 	}
 	/*
 	 * Hard safety lock: NEVER erase the stock bootloader region on mtd1

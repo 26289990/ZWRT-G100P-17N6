@@ -3,6 +3,12 @@
 适用对象：ZTE ZXEN G100P-17N3，`vid=10`，闪存为 **Winbond W25N02GV 256 MiB SPI-NAND**（`/proc/capability/flashid = ef,aa,22`），内存 512 MiB。
 512 MiB 闪存的 G100S-17N3 继续使用原来的 `zte_g100s-17n3` 设备与 `g100s-migrate-464m.sh`。
 
+### 禾扬 HYF2GQ4UTACAE 仅限只读验证
+
+同一份 256M 过渡镜像也包含禾扬只读识别。原厂报告的 ID 为 `01,25,01,25,00,00,00`，料号中的 Q 是字母。仅凭前两字节不能判定型号。按下方步骤 1、2 做原厂备份并校验后即停止，**不要运行自动迁移、阶段一或阶段二**。阶段一会写入 kernel2 和启动环境，不是纯内存测试。
+
+已有独立串口和内存引导条件时，可临时从内存启动 `G100SP-17N3-256M-transit.itb`，不保存启动环境。核对内核识别、页大小 2048、OOB 128、擦除块 131072、片内 ECC 6 bit/512 B 及各分区只读状态。记录读取前后的纠错计数、不可纠错计数和坏块位置，比较两次读取摘要。未确认芯片修订、ECC 状态和坏块标记前，不开放写入或在线升级。请勿公开备份和设备标识。
+
 ## 与 512M 版的差异
 
 | 项目 | G100S-17N3（512M） | G100P-17N3（256M，本移植） |
@@ -37,7 +43,7 @@
    - 电脑上：`python3 tftp_recv.py backup 6969`，同时运行 `python3 -m http.server 8000 -d stock`
    - 光猫 Telnet：`cd /tmp && wget http://PC:8000/backup.sh -O backup.sh && sh backup.sh`，等待输出 `BACKUP_OK`
    - 校验：`./g100p-migrate-256m.sh --verify-backup --dir .`，然后把 `backup/` 另存到别处
-3. **阶段一（原厂系统）**：
+3. **阶段一（仅 Winbond，原厂系统）**：
    - 生成文件：`./g100p-migrate-256m.sh --prepare --pc-ip PC --dir .`
    - 光猫 Telnet：`cd /tmp && wget http://PC:8000/stage1.sh -O stage1.sh && sh stage1.sh`
    - 这一步把过渡镜像写入空闲的 kernel2 槽，再写入一次性 env，每一步都会回读校验。

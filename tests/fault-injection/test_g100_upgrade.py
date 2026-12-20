@@ -257,6 +257,16 @@ class Upgrade(unittest.TestCase):
             self.image.write_bytes(self.image.read_bytes().replace(b"K" * 50, b"x" * 50, 1))
             self.invoke(online=True, force=True, expected=74)
 
+    def test_readonly_256m_never_passes_preflight(self):
+        self.make()
+        for n in (7, 8):
+            self.layout()
+            self.put(f"sys/class/mtd/mtd{n}/flags", "0x800")
+            self.invoke(online=True, force=True, expected=74)
+            self.invoke(expected=74)
+        self.layout()
+        self.invoke(online=True)
+
     def test_layout_and_rom_key(self):
         self.make()
         self.invoke(online=True)
