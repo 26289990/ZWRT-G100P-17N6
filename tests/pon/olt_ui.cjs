@@ -820,6 +820,32 @@ function runRpcdAndInitTests() {
 			execFileSync('/bin/sh', [initHarness, 'stop_service'], { env: initEnv, stdio: 'pipe' });
 		}, 'stop_service must propagate error when fttr_status fails to confirm laser off');
 		fs.writeFileSync(path.join(spiDevDir, 'fttr_status'), 'ready=1 pon_abs=0 bob_reset_n=0 tx_disable=1 fttr_ctrl_en=1 pon_configured=1 compat_active=1 laser_allowed=0\n');
+
+		// 3.3.0+ kernel layout: fttr0/device/{fttr_client_isolate,fttr_gem_list} + eth/fttr_enable gate
+		const fttrDevDir = path.join(fttrNetDir, 'device');
+		fs.mkdirSync(fttrDevDir, { recursive: true });
+		fs.rmSync(path.join(fttrNetDir, 'fttr_gem_list'), { force: true });
+		fs.rmSync(path.join(fttrNetDir, 'fttr_client_isolate'), { force: true });
+		fs.writeFileSync(path.join(fttrDevDir, 'fttr_gem_list'), '300 301\n');
+		fs.writeFileSync(path.join(fttrDevDir, 'fttr_client_isolate'), '0\n');
+		fs.writeFileSync(path.join(ethSysfs, 'fttr_enable'), '0\n');
+		const initEnvV330 = Object.assign({}, initEnv);
+		delete initEnvV330.ZWRT_OLT_ISOLATE_SYSFS;
+		fs.writeFileSync(uciFile, [
+			'zwrt-olt.main.enabled=1',
+			'zwrt-olt.main.mode=gpon',
+			'zwrt-olt.main.policy_mode=surveillance',
+			'zwrt-olt.main.auth_mode=accept_any'
+		].join('\n') + '\n');
+		execFileSync('/bin/sh', [initHarness, 'start_service'], { env: initEnvV330, stdio: 'pipe' });
+		assert.equal(fs.readFileSync(path.join(ethSysfs, 'fttr_enable'), 'utf8').trim(), '1');
+		assert.equal(fs.readFileSync(path.join(fttrDevDir, 'fttr_client_isolate'), 'utf8').trim(), '1');
+		assert.equal(fs.readFileSync(path.join(fttrDevDir, 'fttr_gem_list'), 'utf8'), '\n');
+
+		fs.writeFileSync(path.join(fttrDevDir, 'fttr_gem_list'), '400\n');
+		execFileSync('/bin/sh', [initHarness, 'stop_service'], { env: initEnvV330, stdio: 'pipe' });
+		assert.equal(fs.readFileSync(path.join(ethSysfs, 'fttr_enable'), 'utf8').trim(), '0');
+		assert.equal(fs.readFileSync(path.join(fttrDevDir, 'fttr_gem_list'), 'utf8'), '\n');
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });
 	}

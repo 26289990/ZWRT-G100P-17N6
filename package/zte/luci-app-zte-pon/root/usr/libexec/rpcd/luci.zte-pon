@@ -11,7 +11,19 @@ ZWRT_OLT_INIT="${ZWRT_OLT_INIT:-/etc/init.d/zwrt-olt}"
 ZTE_MINIOLT_INIT="${ZTE_MINIOLT_INIT:-/etc/init.d/zte-miniolt}"
 ZWRT_OLT_STATE_FILE="${ZWRT_OLT_STATE_FILE:-/var/run/zwrt-olt/state.json}"
 ZWRT_OLT_FAULT_FILE="${ZWRT_OLT_FAULT_FILE:-$(dirname "$ZWRT_OLT_STATE_FILE")/fault.json}"
-ZWRT_OLT_SYSFS_DIR="${ZWRT_OLT_SYSFS_DIR:-/sys/class/net/fttr0}"
+if [ -z "${ZWRT_OLT_SYSFS_DIR:-}" ]; then
+	if [ -e "/sys/class/net/fttr0/device/fttr_client_isolate" ] || \
+	   [ -e "/sys/class/net/fttr0/device/fttr_isolate_stats" ] || \
+	   [ -e "/sys/class/net/fttr0/device/fttr_gem_list" ]; then
+		ZWRT_OLT_SYSFS_DIR="/sys/class/net/fttr0/device"
+	elif [ -e "/sys/class/net/fttr0/fttr_client_isolate" ] || \
+	     [ -e "/sys/class/net/fttr0/fttr_isolate_stats" ] || \
+	     [ -e "/sys/class/net/fttr0/fttr_gem_list" ]; then
+		ZWRT_OLT_SYSFS_DIR="/sys/class/net/fttr0"
+	else
+		ZWRT_OLT_SYSFS_DIR="/sys/class/net/fttr0/device"
+	fi
+fi
 ZWRT_OLT_CONFIG_FILE="${ZWRT_OLT_CONFIG_FILE:-/etc/config/zwrt-olt}"
 MULTIDIAL_CONFIG_FILE="${ZWRT_MULTIDIAL_CONFIG_FILE:-/etc/config/multidial}"
 MULTIDIAL_SYS_NET_ROOT="${ZWRT_MULTIDIAL_SYS_NET_ROOT:-/sys/class/net}"

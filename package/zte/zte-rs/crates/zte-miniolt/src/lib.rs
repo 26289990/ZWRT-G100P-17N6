@@ -748,6 +748,28 @@ mod tests {
     }
 
     #[test]
+    fn fttr_device_attr_path_preferred_over_legacy() {
+        let root = make_temp_dir("device_attr");
+        let paths = setup_mock_zx279201(&root, true, 0, 40.0);
+        let dev_dir = root.join("net/fttr0/device");
+        fs::create_dir_all(&dev_dir).unwrap();
+        fs::write(dev_dir.join("fttr_gem_list"), "256 257 258\n").unwrap();
+
+        let snap = probe_hardware(&paths);
+        assert_eq!(snap.fttr_gem_list, vec![256, 257, 258]);
+
+        hardware::clear_fttr_gem_list(&paths);
+        assert_eq!(fs::read_to_string(dev_dir.join("fttr_gem_list")).unwrap(), "");
+        // Legacy path left untouched because 3.3.0+ device/ path was present.
+        assert_eq!(
+            fs::read_to_string(root.join("net/fttr0/fttr_gem_list")).unwrap(),
+            "1024 1025\n"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn armhf_elf_validator_matches_ctl_contract() {
         let mut valid_hdr = [0u8; 40];
         valid_hdr[0..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', 0x01, 0x01]);
