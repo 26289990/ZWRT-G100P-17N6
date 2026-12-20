@@ -30,8 +30,8 @@ use crate::hal::{
     RangingMeta, Result,
 };
 use crate::omci::{
-    AniGOpticalDiag, LoidMe, OmciFormat, OmciMaster, OmciTransport, ProvisionReport, UniKind,
-    VlanTagMode,
+    AniGOpticalDiag, LoidMe, OmciFormat, OmciMaster, OmciTransport, ProbeOutcome,
+    ProvisionReport, UniKind, VlanTagMode,
 };
 use crate::policy::{
     AlarmRecord, BusinessMode, MonitoringPolicy, OnuResourcePlan, OpticalHealthLevel, PolicyConfig,
@@ -45,6 +45,10 @@ pub const FAST_RANGING_POLL_MS: u64 = 150;
 const RANGING_TIMEOUT_SECS: u64 = 10;
 /// Steady-state polling interval when ONUs are online or recently active.
 pub const STEADY_POLL_MS: u64 = 2_000;
+// One shared receive window for a rotating batch, not N serial timeouts.
+const OMCC_TIMEOUT: Duration = Duration::from_millis(600);
+const OMCC_MAX_PER_ROUND: usize = 16;
+const OMCC_MISS_LIMIT: u8 = 2;
 /// Medium idle backoff polling interval when no slave ONU responds.
 pub const IDLE_POLL_MED_MS: u64 = 5_000;
 /// Slow idle backoff polling interval when idle or laser disabled.
@@ -244,8 +248,8 @@ pub struct OnuRecord {
     pub provision_steps: Vec<String>,
     /// Only a peer-side provisioning failure schedules a retry.
     pub provision_retry_at: Option<u64>,
-    /// Consecutive failed OMCC liveness probes.
-    pub omci_fail_count: u32,
+    /// Consecutive unanswered probes for this provisioned session only.
+    pub omci_fail_count: u8,
 }
 
 impl OnuRecord {
@@ -264,6 +268,7 @@ impl OnuRecord {
     }
 
     fn clear_bridge(&mut self) {
+        self.omci_fail_count = 0;
         self.provision_retry_at = None;
         self.tcont_instance = None;
         self.bridged_unis.clear();
@@ -586,6 +591,8 @@ pub struct OltEngine {
     last_optical_poll_secs: u64,
     optical_poll_interval_secs: u64,
     poll_tick: u64,
+    last_omcc_round: Option<Instant>,
+    omcc_cursor: u16,
 }
 
 impl OltEngine {
@@ -620,6 +627,8 @@ impl OltEngine {
             last_optical_poll_secs: 0,
             optical_poll_interval_secs: 30,
             poll_tick: 0,
+            last_omcc_round: None,
+            omcc_cursor: 0,
         }
     }
 
@@ -847,6 +856,11 @@ impl OltEngine {
         self.laser_enabled = false;
         self.initialized = false;
         self.fault_state = None;
+        self.last_omcc_round = None;
+        self.omcc_cursor = 0;
+        for rec in self.onus.values_mut() {
+            rec.omci_fail_count = 0;
+        }
 
         if self.auth.enabled() && self.family().is_epon() {
             return Err(OltError::InvalidArg("EPON 不支持下联 OMCI 认证".into()));
@@ -1105,8 +1119,99 @@ impl OltEngine {
             }
         }
 
+        // One scheduled pass, not one per tick(): discovery can drain the
+        // receive queue several times in this same service iteration.
+        let mut interval = self.recommended_poll_interval_ms();
+        if self.laser_enabled && !self.has_ranging_onus() {
+            let start = Instant::now();
+            self.probe_online_onus(start, &mut summary)?;
+            // Do not add the receive wait to the steady-state polling period.
+            let spent = start.elapsed().as_millis() as u64;
+            interval = interval.saturating_sub(spent).max(FAST_RANGING_POLL_MS);
+        }
         self.sync_pon_led();
-        Ok((summary, self.recommended_poll_interval_ms()))
+        Ok((summary, interval))
+    }
+
+    fn probe_online_onus(&mut self, now: Instant, summary: &mut TickSummary) -> Result<()> {
+        let family = self.family();
+        if family.is_epon()
+            || self.last_omcc_round.is_some_and(|last| {
+                now.saturating_duration_since(last) < Duration::from_millis(STEADY_POLL_MS)
+            })
+        {
+            return Ok(());
+        }
+        // Rotate at the batch boundary so high IDs cannot starve.
+        let start_id = self.omcc_cursor.saturating_add(1);
+        let ids: Vec<_> = self
+            .onus
+            .range(start_id..)
+            .chain(self.onus.range(..start_id))
+            .filter(|(_, rec)| {
+                rec.state == OnuState::OmciProvisioned
+                    && rec.provision_retry_at.is_none()
+                    && !summary.newly_provisioned.contains(&rec.onu_id)
+                    && !summary.optical_polled.contains(&rec.onu_id)
+            })
+            .take(OMCC_MAX_PER_ROUND)
+            .map(|(&id, _)| id)
+            .collect();
+        let Some(&last_id) = ids.last() else {
+            return Ok(());
+        };
+        self.last_omcc_round = Some(now);
+        self.omcc_cursor = last_id;
+        let outcomes = self.omci_master.probe_omcc(
+            self.omci_transport.as_ref(),
+            family,
+            &ids,
+            OMCC_TIMEOUT,
+        );
+        let outcomes = match outcomes {
+            Ok(result) => result,
+            Err(e) => {
+                for id in ids {
+                    if let Some(rec) = self.onus.get_mut(&id) {
+                        rec.omci_fail_count = 0;
+                    }
+                }
+                return Err(e);
+            }
+        };
+        let mut lost = Vec::new();
+        for (id, outcome) in outcomes {
+            let Some(rec) = self.onus.get_mut(&id) else {
+                continue;
+            };
+            match outcome {
+                ProbeOutcome::Responded => {
+                    rec.omci_fail_count = 0;
+                    rec.last_seen_secs = self.now_secs;
+                }
+                ProbeOutcome::Inconclusive => rec.omci_fail_count = 0,
+                ProbeOutcome::Silent => {
+                    rec.omci_fail_count = rec.omci_fail_count.saturating_add(1);
+                    if rec.omci_fail_count >= OMCC_MISS_LIMIT {
+                        lost.push((id, rec.serial_str.clone()));
+                    }
+                }
+            }
+        }
+        // A shared outage must not rebuild the same traffic map N times.
+        if !lost.is_empty() {
+            for &(id, _) in &lost {
+                self.withdraw_onu(id, OnuState::Offline)?;
+            }
+            self.refresh_bwmap_and_gems()?;
+            for (id, serial) in lost {
+                summary.offline_cleaned.push(id);
+                summary.alarms_raised.push(
+                    self.policy.record_omcc_timeout(id, &serial, self.now_secs),
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Handles a pending single-owner discovery IPC request from `discover.req`, if present.
@@ -1378,52 +1483,6 @@ impl OltEngine {
             }
         }
 
-        // Fast OMCI liveness probe: a short-timeout ONU-G Get per online ONU on
-        // every tick.  Two consecutive misses mark the ONU offline within a few
-        // seconds (power-off / fibre cut) instead of waiting for a long timeout.
-        #[cfg(not(test))]
-        if self.family().is_gpon() || self.family().is_xgpon() {
-            let ids: Vec<u16> = self
-                .onus
-                .values()
-                .filter(|o| o.carries_data())
-                .map(|o| o.onu_id)
-                .collect();
-            self.omci_transport.set_timeout_ms(600);
-            for onu_id in ids {
-                let alive = self
-                    .omci_master
-                    .probe_omcc(
-                        self.omci_transport.as_ref(),
-                        self.family(),
-                        onu_id,
-                        OmciFormat::Baseline,
-                    )
-                    .is_ok();
-                if alive {
-                    if let Some(rec) = self.onus.get_mut(&onu_id) {
-                        rec.omci_fail_count = 0;
-                    }
-                } else {
-                    let lost = self
-                        .onus
-                        .get_mut(&onu_id)
-                        .map(|rec| {
-                            rec.omci_fail_count = rec.omci_fail_count.saturating_add(1);
-                            rec.omci_fail_count >= 2
-                        })
-                        .unwrap_or(false);
-                    if lost {
-                        if let Some(alarm) = self.report_los(onu_id)? {
-                            summary.offline_cleaned.push(onu_id);
-                            summary.alarms_raised.push(alarm);
-                        }
-                    }
-                }
-            }
-            self.omci_transport.set_timeout_ms(6000);
-        }
-
         // 若到达光功率巡检周期，对所有已下发业务的在线光猫采集光功率/偏置/温度
         if self.now_secs.saturating_sub(self.last_optical_poll_secs)
             >= self.optical_poll_interval_secs
@@ -1463,6 +1522,9 @@ impl OltEngine {
                         Err(OltError::Timeout(_) | OltError::Protocol(_)) => continue,
                         Err(e) => return Err(e),
                     };
+                    if let Some(rec) = self.onus.get_mut(&onu_id) {
+                        rec.omci_fail_count = 0;
+                    }
                     let raised = self.policy.record_optical_sample(
                         onu_id,
                         &serial_str,
@@ -2487,6 +2549,7 @@ impl OltEngine {
     ) {
         if let Some(rec) = self.onus.get_mut(&onu_id) {
             rec.state = OnuState::OmciProvisioned;
+            rec.omci_fail_count = 0;
             rec.provision_retry_at = None;
             rec.tcont_instance = Some(report.bound_tcont_instance);
             rec.bridged_unis = report.bridged_unis;
@@ -2919,6 +2982,12 @@ impl OltEngine {
 
     /// 掉线清理：撤回硬件 Alloc/GEM 路由表、刷新 BWmap 与内核 `fttr_gem_list`。
     fn cleanup_offline_onu(&mut self, onu_id: u16, offline_state: OnuState) -> Result<()> {
+        self.withdraw_onu(onu_id, offline_state)?;
+        self.refresh_bwmap_and_gems()
+    }
+
+    /// Withdraw one subscriber. The caller commits the resulting grant map.
+    fn withdraw_onu(&mut self, onu_id: u16, offline_state: OnuState) -> Result<()> {
         let Some(plan) = self.onus.get(&onu_id).map(|o| o.plan) else {
             return Ok(());
         };
@@ -2937,7 +3006,6 @@ impl OltEngine {
         if self.auth.enabled() {
             self.hal.unbind_gem_ds(self.pon_port, plan.omci_gem_id)?;
         }
-        self.refresh_bwmap_and_gems()?;
         Ok(())
     }
 
@@ -5467,3 +5535,6 @@ mod auth_tests {
         assert_eq!(bus.lock().unwrap().last_bwmap, before);
     }
 }
+
+#[cfg(test)]
+mod omcc_tests;

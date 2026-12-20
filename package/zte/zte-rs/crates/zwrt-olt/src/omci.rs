@@ -17,6 +17,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::time::Duration;
 
 use crate::hal::{OltError, PonFamily, Result};
 
@@ -578,6 +579,21 @@ pub fn decode_miniolt_rx_frame(wire: &[u8]) -> Result<(u16, Vec<u8>)> {
     Ok((onu_id, payload.to_vec()))
 }
 
+/// One request in a bounded liveness round. A missing reply means silence
+/// only when the transport has completed the entire receive window.
+pub struct OmccProbe {
+    pub onu_id: u16,
+    pub request: Vec<u8>,
+    pub reply: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProbeOutcome {
+    Responded,
+    Silent,
+    Inconclusive,
+}
+
 /// 底层 OMCI 传输通道抽象（对接真实 `mini-olt` 原始套接字或离线多品牌仿真器）。
 pub trait OmciTransport: Send + Sync {
     /// 发送单条 OMCI 帧并同步等待对应响应载荷（不含 64B `0x0701` 私有头）。
@@ -585,14 +601,21 @@ pub trait OmciTransport: Send + Sync {
     /// the inner OMCI frame has no ONU-ID of its own.
     fn exchange(&self, family: PonFamily, onu_id: u16, tx_omci: &[u8]) -> Result<Vec<u8>>;
 
+    /// Send all requests first, then collect responses under one receive
+    /// budget. Unsupported or incomplete rounds must never imply peer loss.
+    fn exchange_probes(
+        &self,
+        _family: PonFamily,
+        _probes: &mut [OmccProbe],
+        _timeout: Duration,
+    ) -> Result<()> {
+        Err(OltError::Protocol("传输层不支持限时探测".into()))
+    }
+
     /// 轮询从光猫主动上报的异步 OMCI 报文（告警、Test Result 等）。
     fn poll_notification(&self) -> Result<Option<(u16, Vec<u8>)>> {
         Ok(None)
     }
-
-    /// Temporarily change the receive timeout used by `exchange` (liveness probes).
-    fn set_timeout_ms(&self, _ms: u64) {}
-
 }
 
 /// 从光猫 UNI 接口类型。
@@ -1635,32 +1658,60 @@ impl OmciMaster {
         Ok(())
     }
 
+    /// A matching Get response, including DeviceBusy or NotSupported,
+    /// proves the management channel answered. It need not return a value.
+    pub(crate) fn probe_omcc(
+        &self,
+        transport: &dyn OmciTransport,
+        family: PonFamily,
+        ids: &[u16],
+        timeout: Duration,
+    ) -> Result<Vec<(u16, ProbeOutcome)>> {
+        let mut batch = Vec::with_capacity(ids.len());
+        for &onu_id in ids {
+            let request = OmciMessage::new_request(
+                self.alloc_tci(),
+                OmciMsgType::Get,
+                OmciFormat::Baseline,
+                me_class::ONU_G,
+                0,
+                0x8000u16.to_be_bytes().to_vec(),
+            );
+            batch.push(OmccProbe {
+                onu_id,
+                request: request.encode()?,
+                reply: None,
+            });
+        }
+        let complete = match transport.exchange_probes(family, &mut batch, timeout) {
+            Ok(()) => true,
+            Err(OltError::Protocol(_)) => false,
+            Err(e) => return Err(e),
+        };
+        let mut results = Vec::with_capacity(batch.len());
+        for probe in batch {
+            let outcome = match probe.reply {
+                None if complete => ProbeOutcome::Silent,
+                Some(raw) if raw.len() == OMCI_BASELINE_LEN
+                    && raw[..2] == probe.request[..2]
+                    && raw[2] == (0x20 | OmciMsgType::Get as u8)
+                    && raw[3..8] == probe.request[3..8]
+                    && raw[40..44] == OMCI_BASELINE_TRAILER
+                    && OmciMessage::decode(&raw, self.verify_rx_crc && family.is_gpon()).is_ok() =>
+                {
+                    ProbeOutcome::Responded
+                }
+                _ => ProbeOutcome::Inconclusive,
+            };
+            results.push((probe.onu_id, outcome));
+        }
+        Ok(results)
+    }
+
     /// 步骤 8b：查询 `ANI-G` (ME 263) 光学诊断数据（接收/发送光功率 + 偏置电流/温度/供电电压）。
     ///
     /// 先通过 `Get` (Attr 10 + Attr 14, mask `0x0044`) 获取收发光功率，再尝试 `Test` (`0x07` 光路监测测试)
     /// 获取偏置电流 (`2 uA`) 与温度 (`1/256 °C`)；若老光猫不支持 `Test` 则保留 `Get` 数据安全返回。
-    /// OMCC liveness probe: a single ONU-G Get (vendor id).  Success proves the
-    /// OMCI channel is alive; a missing answer means the ONU is offline.
-    pub fn probe_omcc(
-        &self,
-        transport: &dyn OmciTransport,
-        family: PonFamily,
-        onu_id: u16,
-        format: OmciFormat,
-    ) -> Result<()> {
-        let req = OmciMessage::new_request(
-            self.alloc_tci(),
-            OmciMsgType::Get,
-            format,
-            me_class::ONU_G,
-            0x0000,
-            0x8000u16.to_be_bytes().to_vec(),
-        );
-        let resp = self.send_and_decode(transport, family, onu_id, &req)?;
-        Self::check_result(&resp, false, "OMCC 探活")?;
-        Ok(())
-    }
-
     pub fn query_ani_g_diagnostics(
         &self,
         transport: &dyn OmciTransport,

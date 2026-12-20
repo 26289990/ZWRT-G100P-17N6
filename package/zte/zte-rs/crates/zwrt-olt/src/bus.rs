@@ -1676,8 +1676,16 @@ impl MiniOltRawSocket {
         &self.iface
     }
 
-    #[cfg(target_os = "linux")]
     pub fn send_wire(&self, frame: &[u8]) -> Result<usize> {
+        self.send_wire_inner(frame, false)
+    }
+
+    pub(crate) fn try_send_probe(&self, frame: &[u8]) -> Result<usize> {
+        self.send_wire_inner(frame, true)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn send_wire_inner(&self, frame: &[u8], nonblocking: bool) -> Result<usize> {
         let sll = linux_ffi::sockaddr_ll {
             sll_family: linux_ffi::AF_PACKET as u16,
             sll_protocol: linux_ffi::ETH_P_ALL.to_be(),
@@ -1689,23 +1697,24 @@ impl MiniOltRawSocket {
                 self.fd,
                 frame.as_ptr() as *const std::os::raw::c_void,
                 frame.len(),
-                0,
+                if nonblocking { linux_ffi::MSG_DONTWAIT } else { 0 },
                 &sll as *const _ as *const std::os::raw::c_void,
                 std::mem::size_of::<linux_ffi::sockaddr_ll>() as u32,
             )
         };
         if n < 0 {
-            Err(OltError::Io(format!(
-                "发送管理报文失败: {}",
-                std::io::Error::last_os_error()
-            )))
+            let error = std::io::Error::last_os_error();
+            if nonblocking && error.kind() == std::io::ErrorKind::WouldBlock {
+                return Err(OltError::Protocol("本机发送队列忙，本轮不判离线".into()));
+            }
+            Err(OltError::Io(format!("发送管理报文失败: {error}")))
         } else {
             Ok(n as usize)
         }
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub fn send_wire(&self, _frame: &[u8]) -> Result<usize> {
+    fn send_wire_inner(&self, _frame: &[u8], _nonblocking: bool) -> Result<usize> {
         Err(OltError::Io("非 Linux 平台不支持原始报文发送".to_string()))
     }
 

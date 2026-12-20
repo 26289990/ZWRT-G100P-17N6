@@ -455,6 +455,7 @@ pub enum AlarmKind {
     OpticalBiasHigh,
     OpticalTempHigh,
     LinkLos,
+    OmccTimeout,
     PowerDyingGasp,
     LoopOrStormDetected,
 }
@@ -468,6 +469,7 @@ impl AlarmKind {
             Self::OpticalBiasHigh => "optical_bias_high",
             Self::OpticalTempHigh => "optical_temp_high",
             Self::LinkLos => "los",
+            Self::OmccTimeout => "omcc_timeout",
             Self::PowerDyingGasp => "dying_gasp",
             Self::LoopOrStormDetected => "loop_or_storm",
         }
@@ -481,6 +483,7 @@ impl AlarmKind {
             Self::OpticalBiasHigh => "激光器偏置电流过高",
             Self::OpticalTempHigh => "光模块温度过高",
             Self::LinkLos => "光路断纤告警",
+            Self::OmccTimeout => "从光猫管理通道无响应",
             Self::PowerDyingGasp => "从光猫掉电告警",
             Self::LoopOrStormDetected => "环路或广播风暴告警",
         }
@@ -877,6 +880,18 @@ impl MonitoringPolicy {
         emitted
     }
 
+    /// Do not mark optical power critical without a hardware LOS indication.
+    pub fn record_omcc_timeout(&mut self, onu_id: u16, serial: &str, now: u64) -> AlarmRecord {
+        self.raise_alarm(
+            onu_id,
+            serial,
+            AlarmKind::OmccTimeout,
+            AlarmSeverity::Warning,
+            format!("从光猫 {onu_id} 管理通道连续无响应，已标记离线"),
+            now,
+        )
+    }
+
     /// 记录从光猫断纤 `LOS` 告警。
     pub fn record_los(&mut self, onu_id: u16, serial: &str, timestamp_secs: u64) -> AlarmRecord {
         if let Some(st) = self.optical_states.get_mut(&onu_id) {
@@ -943,6 +958,7 @@ impl MonitoringPolicy {
     /// 当从光猫重新上线时自动清除历史断纤/掉电活跃告警。
     pub fn clear_link_alarms_on_recovery(&mut self, onu_id: u16) {
         self.clear_alarm(onu_id, AlarmKind::LinkLos);
+        self.clear_alarm(onu_id, AlarmKind::OmccTimeout);
         self.clear_alarm(onu_id, AlarmKind::PowerDyingGasp);
     }
 
