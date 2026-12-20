@@ -531,10 +531,10 @@ impl MockOnt {
             me_class::ONU_G => LoidMe::Itu256,
             _ => return None,
         };
-        Some((
-            me,
-            u16::from_be_bytes(req.contents.get(..2)?.try_into().ok()?),
-        ))
+        // ONU-G also exposes non-authentication attributes such as Vendor ID.
+        let mask = u16::from_be_bytes(req.contents.get(..2)?.try_into().ok()?);
+        (mask & (me.loid_mask() | me.password_mask() | me.status_mask()) != 0)
+            .then_some((me, mask))
     }
 
     fn handle_auth(&mut self, req: &OmciMessage, me: LoidMe, mask: u16) -> Vec<u8> {
@@ -861,6 +861,13 @@ impl MockOnt {
     }
 
     fn handle_omci_get(&self, req: &OmciMessage) -> Vec<u8> {
+        if req.me_class == me_class::ONU_G && req.me_instance == 0
+            && req.contents.starts_with(&[0x80, 0])
+        {
+            let mut out = vec![OmciResult::Success as u8, 0x80, 0];
+            out.extend_from_slice(&self.serial[..4]);
+            return out;
+        }
         if req.me_class == me_class::ANI_G && req.me_instance == self.ani_g_instance {
             let mask = if req.contents.len() >= 2 {
                 u16::from_be_bytes([req.contents[0], req.contents[1]])
@@ -1738,6 +1745,24 @@ impl MockOmciTransport {
 }
 
 impl OmciTransport for MockOmciTransport {
+    fn exchange_probes(
+        &self,
+        family: PonFamily,
+        probes: &mut [crate::omci::OmccProbe],
+        _timeout: std::time::Duration,
+    ) -> Result<()> {
+        // In-memory exchanges do not sleep. Keep the same wire validation
+        // and route checks as all other simulated management requests.
+        for p in probes {
+            p.reply = match self.exchange(family, p.onu_id, &p.request) {
+                Ok(response) => Some(response),
+                Err(OltError::Timeout(_)) => None,
+                Err(e) => return Err(e),
+            };
+        }
+        Ok(())
+    }
+
     fn exchange(&self, family: PonFamily, onu_id: u16, tx_omci: &[u8]) -> Result<Vec<u8>> {
         // 1. 真实走 ZX279201 `0x0701` 封装逻辑（校验 GPON +60B / XG-PON +64B）
         let wire_tx = encode_miniolt_tx_frame(family, onu_id, tx_omci)?;

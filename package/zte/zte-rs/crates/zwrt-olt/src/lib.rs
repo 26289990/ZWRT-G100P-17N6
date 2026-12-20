@@ -41,7 +41,7 @@ use crate::epon::EponMacHal;
 use crate::fabric::probe_chip;
 use crate::gpon::GponMacHal;
 use crate::hal::{OltError, PonFamily, PonMacHal, Result};
-use crate::omci::{decode_miniolt_rx_frame, encode_miniolt_tx_frame, OmciTransport};
+use crate::omci::{decode_miniolt_rx_frame, encode_miniolt_tx_frame, OmccProbe, OmciTransport};
 use crate::policy::{LinuxFttrSysfs, MonitoringPolicy, PolicyConfig};
 use crate::regs::{gpon as gpon_reg, top, xgpon as xgpon_reg};
 use crate::ux3326::{Ux3326Calibration, Ux3326Transceiver};
@@ -165,7 +165,95 @@ where
     }
 }
 
+/// Replies may arrive in any order. A frame flood, cancellation or a
+/// shared I/O failure must never be interpreted as a batch of silent ONUs.
+fn collect_probe_replies(
+    probes: &mut [OmccProbe],
+    deadline: Instant,
+    mut recv: impl FnMut(Instant, &mut [u8]) -> Result<usize>,
+    mut rearm: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    let mut buf = [0u8; 2048];
+    let mut pending = probes.len();
+    let mut rearm_at = Instant::now() + Duration::from_millis(300);
+    for _ in 0..128 {
+        if pending == 0 || Instant::now() >= deadline {
+            return Ok(());
+        }
+        if Instant::now() >= rearm_at {
+            rearm()?;
+            rearm_at = Instant::now() + Duration::from_millis(300);
+        }
+        let until = deadline.min(rearm_at);
+        let n = match recv(until, &mut buf) {
+            Ok(n) => n,
+            Err(OltError::Timeout(_)) if until == deadline => return Ok(()),
+            Err(OltError::Timeout(_)) => continue,
+            Err(e) => return Err(e),
+        };
+        let Ok((id, payload)) = decode_miniolt_rx_frame(&buf[..n]) else {
+            continue;
+        };
+        // Our packet socket can also see outbound requests. Ignore echoes,
+        // late transactions, other ONU IDs and repeated replies.
+        if payload.len() < 3 || payload[2] & 0x20 == 0 {
+            continue;
+        }
+        if let Some(p) = probes.iter_mut().find(|p| {
+            p.onu_id == id && p.reply.is_none() && p.request.get(..2) == payload.get(..2)
+        }) {
+            p.reply = Some(payload);
+            pending -= 1;
+        }
+    }
+    Err(OltError::Protocol("探测期间管理报文过多，本轮不判离线".into()))
+}
+
 impl OmciTransport for LinuxOmciTransport {
+    fn exchange_probes(
+        &self,
+        family: PonFamily,
+        probes: &mut [OmccProbe],
+        timeout: Duration,
+    ) -> Result<()> {
+        if probes.is_empty() {
+            return Ok(());
+        }
+        let mut guard = self.sock.try_lock().map_err(|e| match e {
+            std::sync::TryLockError::WouldBlock => OltError::Protocol("管理通道正在使用".into()),
+            std::sync::TryLockError::Poisoned(_) => OltError::Io("OMCI 传输锁异常".into()),
+        })?;
+        let rearm = || match &self.bwmap_keeper {
+            Some(keeper) => keeper.rearm(),
+            None => Ok(()),
+        };
+        let send_until = Instant::now() + Duration::from_millis(150);
+        if guard.is_none() {
+            *guard = Some(MiniOltRawSocket::bind(&self.iface)?);
+        }
+        let sock = guard.as_ref().expect("socket initialized");
+        rearm()?;
+        for p in probes.iter() {
+            if self.cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+                return Err(OltError::Io("管理通道探测已取消".into()));
+            }
+            if Instant::now() >= send_until {
+                return Err(OltError::Protocol("探测发送超时，本轮不判离线".into()));
+            }
+            let wire = encode_miniolt_tx_frame(family, p.onu_id, &p.request)?;
+            if sock.try_send_probe(&wire)? != wire.len() {
+                return Err(OltError::Io("管理通道探测发送不完整".into()));
+            }
+        }
+        // Shared deadline, independent from the configured provisioning timeout.
+        collect_probe_replies(
+            probes,
+            Instant::now() + timeout,
+            |until, buf| sock.recv_wire_deadline(buf, until, self.cancel),
+            rearm,
+        )
+    }
+
     fn exchange(&self, family: PonFamily, onu_id: u16, tx_omci: &[u8]) -> Result<Vec<u8>> {
         // Re-arm the downlink BWmap before every request: the hardware cycle counter expires
         // after at most 4095 frames (~512 ms), which otherwise starves the ONU's upstream OMCC

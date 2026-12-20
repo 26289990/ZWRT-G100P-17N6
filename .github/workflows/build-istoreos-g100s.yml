@@ -92,6 +92,7 @@ jobs:
           cd package/zte/zte-rs
           cargo check --workspace --offline --locked --all-features
           cargo test --workspace --offline --locked
+          cargo test -p zwrt-olt --features sim --test probe --offline --locked
           cargo test -p zte-core-bin --locked --no-default-features --features production
           cargo test -p zte-core-bin --locked --all-features
 
