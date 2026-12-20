@@ -6,7 +6,7 @@ keeping ZX279201 UNI57 companion port flows on the software flowtable.
 ---
 --- a/drivers/net/ethernet/zte/zx279133-offload-api.c
 +++ b/drivers/net/ethernet/zte/zx279133-offload-api.c
-@@ -722,6 +722,18 @@ int (*zx279133_pon_flow_gem_vid_hook)(u16 vlan_id, u8 pcp, u16 *gem_id,
+@@ -730,6 +730,18 @@ int (*zx279133_pon_flow_gem_vid_hook)(u16 vlan_id, u8 pcp, u16 *gem_id,
  				      u8 *tcont_idx, u16 *wire_vid_out);
  EXPORT_SYMBOL_GPL(zx279133_pon_flow_gem_vid_hook);
  
@@ -25,7 +25,7 @@ keeping ZX279201 UNI57 companion port flows on the software flowtable.
  static enum zx279133_flow_port
  zx279133_flow_dev_vlan_port(struct zx279133_eth *eth, struct net_device *dev,
  			    u16 vlan_id, u8 pcp, bool egress,
-@@ -895,8 +907,13 @@ zx279133_flow_dev_vlan_port(struct zx279133_eth *eth, struct net_device *dev,
+@@ -903,8 +915,13 @@ zx279133_flow_dev_vlan_port(struct zx279133_eth *eth, struct net_device *dev,
  			*gemport = ZX279133_ZX201_FTTR_UNI_PORT;
  		else if (eth->zx201_tagging &&
  			 (base_dev == eth->ndev ||

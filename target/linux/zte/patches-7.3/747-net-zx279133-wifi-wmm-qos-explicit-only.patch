@@ -3,7 +3,7 @@ Subject: [PATCH] net: zx279133: gate Wi-Fi SQM->WMM DSCP rewrite on explicit pri
 ---
 --- a/drivers/net/ethernet/zte/zx279133-offload.c
 +++ b/drivers/net/ethernet/zte/zx279133-offload.c
-@@ -1954,13 +1954,15 @@ zx279133_flow_parse(struct zx279133_flow_offload *offload,
+@@ -1963,13 +1963,15 @@ zx279133_flow_parse(struct zx279133_flow_offload *offload,
  		/*
  		 * zfp-wmm: single-pass multi_port L3 Wi-Fi egress carries SQM hw_q
  		 * in SPR[16][18:16] and valid marker in SPR[16][24] (fast[29] BIT(0)).
@@ -21,7 +21,7 @@ Subject: [PATCH] net: zx279133: gate Wi-Fi SQM->WMM DSCP rewrite on explicit pri
  	}
  	if (*pppoe_sid && *ingress != ZX279133_FLOW_PORT_LAN) {
  		NL_SET_ERR_MSG_MOD(f->common.extack, "PPPoE push requires LAN ingress");
-@@ -4394,17 +4396,18 @@ static void zx279133_offload_recalc_queues_locked(
+@@ -4446,17 +4448,18 @@ static void zx279133_offload_recalc_queues_locked(
  			new_spec.data.meter_bucket = 0U;
  			new_spec.data.meter_flow_id = 0U;
  		}
