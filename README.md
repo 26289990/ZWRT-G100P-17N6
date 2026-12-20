@@ -4,7 +4,7 @@
 
 **FerroOS（铁核）** 是面向中兴 ZX279133 平台 G100 系列光猫的 Rust 驱动 Wi-Fi 7 & FTTR 光路由社区固件（前身为 ZWRT G100 系列），在 LuCI 中统一管理光纤接入、ZFP V4.0 硬件转发、自适应低延迟无线、无线漫游和下联光口。
 
-> **发布状态：`v3.3.1` 正式版** · OTA 稳定频道序号 `331`。修复 3.3.0 下联 FTTR 光口控制路径、激光句柄保持与 NPU 数据通路开关；内核升级至 `Linux 7.3.8 r25`，新增 CO-RE eBPF/BTF/kprobes 与 `kmod-sched-bpf`、`kmod-netlink-diag`、`kmod-xdp-sockets-diag` 签名源模块。禾扬 256M 仍仅开放内存识别与只读备份。
+> **发布状态：`v3.3.1` 正式版** · OTA 稳定频道序号 `331`。修复 3.3.0 下联 FTTR 光口控制路径、激光句柄保持与 NPU 数据通路开关；同步上游 Wi-Fi WOE 硬件表原地无断流更新与控制面加固；内核升级至 `Linux 7.3.8 r25`，新增 CO-RE eBPF/BTF/kprobes 与 `kmod-sched-bpf`、`kmod-netlink-diag`、`kmod-xdp-sockets-diag` 签名源模块。禾扬 256M 仍仅开放内存识别与只读备份。
 
 **[下载 v3.3.1][release]** · [SHA-256 校验清单][sums] · [安装与迁移](docs/INSTALL_GUIDE_ZH.md) · [OTA 更新清单][ota] · [问题反馈](https://github.com/Heroicus/ZWRT-G100S-17N3/issues)
 
@@ -34,6 +34,7 @@
 
 - **下联 FTTR 控制面与激光修复**：适配 3.3.0+ 内核将 `fttr_client_isolate`、`fttr_gem_list` 等属性迁移至 `/sys/class/net/fttr0/device/` 的路径（并保留旧路径回退）；`zwrt-olt` 保持持久 `/dev/peripheral` 文件句柄，避免每次 SPI 调用结束后被内核释放回调强制关光；启动/停止 `zwrt-olt` 与 `zte-miniolt` 时同步切换 `fttr_enable` 门控开关。感谢 [mayipashu](https://github.com/mayipashu) 定位并验证三处根因。
 - **eBPF / BTF 与签名源模块增强**：内核启用 `CONFIG_DEBUG_INFO_BTF`、`CONFIG_KPROBES`、`CONFIG_KPROBE_EVENTS`、`CONFIG_BPF_EVENTS` 与 `CONFIG_XDP_SOCKETS`，并在 `v3.3.1` 签名内核源补充 `kmod-sched-bpf`、`kmod-netlink-diag`、`kmod-xdp-sockets-diag`（面向 `dae`/`daed` 等现代 eBPF 透明代理，不增加默认固件体积；FullCone NAT 已由固件内核原生 `fw4` 实现并与 NPU UDP 卸载协同，无需旧版 `kmod-ipt-fullconenat`）。
+- **同步上游 Wi-Fi WOE 控制面与 Linux 7.3 队列加固**：合入上游 `fxfall/ZWRT` Wi-Fi WOE 控制面加固（兼容现有 Wi-Fi 7 MLO 与休眠门控）：同 MAC 终端属性刷新改为 Make-Before-Break 原地覆写 ZCAM（0 ns 断流，写失败自动退避重试），站点查找升级为 256 桶 O(1) 哈希索引并消除 `sta_on_vport` 路径堆分配，补充 WOE 队列卡死遥测与 Linux 7.3 工作队列接口适配。
 - **保留配置与内核模块**：沿用现有单 UBI 分区布局和兼容版本；稳定频道序号 `331`，内核升级至 `Linux 7.3.8 r25`，请使用对应的 `v3.3.1` 签名内核软件源。
 
 ### 此前更新摘要（v3.3.0）
