@@ -10,6 +10,8 @@ var CSS_HREF = L.resource('zte-pon/zte-pon.css') + '?v=52';
 
 var callPonTick = rpc.declare({
 	object: 'zte.pon',
+	raise: true,
+	reject: true,
 	method: 'tick',
 	params: [ 'gen' ],
 	expect: { '': {} }
@@ -17,6 +19,8 @@ var callPonTick = rpc.declare({
 
 var callPonSnapshot = rpc.declare({
 	object: 'zte.pon',
+	raise: true,
+	reject: true,
 	method: 'snapshot',
 	expect: { '': {} }
 });
@@ -163,11 +167,18 @@ function mergeTelemetryState(prev, incoming) {
 
 function pollTelemetry(prevState, forceFull) {
 	var gen = (!forceFull && prevState && prevState.static_gen) ? Number(prevState.static_gen) : 0;
-	var rpcPromise = forceFull ? callPonSnapshot() : callPonTick(gen);
-	return rpcPromise.then(function(res) {
-		if (!res || res.ok !== true || !res.driver || res.driver.present == null)
-			throw new Error('shm_unavailable');
-		return mergeTelemetryState(forceFull ? null : prevState, res);
+	// Retry only read-only telemetry. A full snapshot after a failed delta
+	// restores the static fields without replaying any configuration action.
+	function read(full) {
+		return (full ? callPonSnapshot() : callPonTick(gen)).then(function(res) {
+			if (!res || res.ok !== true || !res.driver || res.driver.present == null)
+				throw new Error('shm_unavailable');
+			return mergeTelemetryState(forceFull ? null : prevState, res);
+		});
+	}
+	return read(forceFull).catch(function() {
+		return new Promise(function(resolve) { window.setTimeout(resolve, 250); })
+			.then(function() { return read(true); });
 	}).catch(function() {
 		// Calibration state is a boot-time snapshot, never a live DDM source.
 		return Promise.all([execMgrJson('status-json'), execNpuStatus()]).then(function(arr) {

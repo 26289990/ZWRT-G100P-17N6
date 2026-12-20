@@ -6,6 +6,7 @@ const app = require('node:path').resolve(__dirname, '../../package/zte/luci-app-
 const read = path => require('node:fs').readFileSync(app + '/' + path, 'utf8');
 const acl = JSON.parse(read('root/usr/share/rpcd/acl.d/luci-app-zte-pon.json'))['luci-app-zte-pon'];
 const fields = {}, notices = [], applies = [], writes = [], values = {};
+let rpcFailures = 0, telemetry = [];
 let snapshot, command, changes = {}, fail = false, oltOverview = null;
 function E(tag, attr = {}, content = []) {
 	const el = {
@@ -53,6 +54,11 @@ const env = {
 		if (d.method === 'olt_overview')
 			return oltOverview;
 		assert(['tick','snapshot'].includes(d.method));
+		telemetry.push(d.method);
+		if (rpcFailures > 0) {
+			rpcFailures--;
+			throw new Error('temporary RPC failure');
+		}
 		return snapshot;
 	} },
 	fs: { read: async () => '', exec: async (path, args) => command(args[0], path, args), exec_direct: async () => null },
@@ -83,6 +89,11 @@ async function test() {
 	assert(acl.read.file['/usr/sbin/zte-pon-mgr capabilities'].includes('exec'));
 	snapshot = data;
 	const initial = await api.pollTelemetry(null,true);
+	telemetry = [];
+	rpcFailures = 1;
+	const recovered = await api.pollTelemetry(initial, false);
+	assert.equal(recovered.engine, 'shm-seqlock-v4');
+	assert.deepEqual(telemetry, ['tick', 'snapshot']);
 	const statusPage = status.render(initial);
 	const r = status.refs;
 	assert.equal(all(statusPage).some(n => String(n.className || '').includes('zont-subnav')), false);
@@ -204,7 +215,9 @@ async function test() {
 	assert.doesNotMatch(api.humanState(ep,data.pond).title,/O5/);
 	snapshot = {ok:false};
 	command = () => reply({driver,optical:{rx_power_dbm:null}});
+	telemetry = [];
 	const compat = await api.pollTelemetry(initial,false);
+	assert.deepEqual(telemetry, ['tick', 'snapshot']);
 	assert.equal(compat.engine,'compat-cli');
 	assert.equal(compat.factory,undefined);
 	assert.equal(compat.optical.rx_power_dbm,null);

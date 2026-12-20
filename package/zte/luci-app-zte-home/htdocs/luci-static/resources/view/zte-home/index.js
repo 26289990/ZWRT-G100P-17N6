@@ -757,16 +757,31 @@ function shortPonState(pon) {
 	return st;
 }
 
+// Nominal downstream/upstream line capacity in Mbps, not a measured rate
+// or the subscriber's plan. Never guess 10G from missing telemetry.
+function ponLineRates(mode) {
+	var key = String(mode || '').trim().toLowerCase().replace(/[-_ ]/g, '');
+	switch (key) {
+	case 'epon': case '1gepon': return [1250, 1250];
+	case '10gepon': case '10geponasym': return [10000, 1000];
+	case '10geponsym': case 'xgspon': return [10000, 10000];
+	case 'gpon': return [2500, 1250];
+	case 'gponsym': case 'gponsym2g5': return [2500, 2500];
+	case 'xgpon': return [10000, 2500];
+	default: return null;
+	}
+}
+
+function ponLineLabel(pon) {
+	var rates = ponLineRates(pon && pon.mode);
+	return rates ? (rates[0] / 1000) + ' / ' + (rates[1] / 1000) + ' Gbps' : '--';
+}
+
 function shortPonCap(pon, ponRec) {
-	var mode = String((pon && pon.mode) || '').toUpperCase();
-	if (mode.indexOf('XG') >= 0 || mode.indexOf('10G') >= 0)
-		return '10G';
-	if (mode.indexOf('GPON') >= 0)
-		return '2.5G';
-	if (mode.indexOf('EPON') >= 0)
-		return '1G';
-	var rawCap = String((ponRec && ponRec.cap) || '10G').trim();
-	return rawCap.split('/')[0] || '10G';
+	var rates = ponLineRates(pon && pon.mode);
+	if (rates)
+		return (rates[0] / 1000) + 'G';
+	return String((ponRec && ponRec.cap) || '--').split('/')[0].trim() || '--';
 }
 
 function fmtWifiMode(wifi) {
@@ -1607,7 +1622,7 @@ return view.extend({
 					isGold: false,
 					sub: ponSub,
 					cap: ponCap,
-					speed: ponRec.speed || (ponUp ? 10000 : 0),
+					speed: ponUp ? ((ponLineRates(pon.mode) || [])[0] || Number(ponRec.speed) || 0) : 0,
 					duplex: ponRec.duplex || (ponUp ? 'full' : ''),
 					rx_bps: ponRec.rx_bps,
 					tx_bps: ponRec.tx_bps,
@@ -2654,6 +2669,7 @@ return view.extend({
 				title = fmtPonModeLabel(pon.mode);
 				ico = 'pon';
 				appendSection(refs.detailBody, '光路与注册状态', [
+					[ '标称下行 / 上行', ponLineLabel(pon) ],
 					[ '注册状态', pon.state ? (String(pon.state) + (pon.service_ready ? ' 在线' : '')) : '未注册' ],
 					[ '接收光功率', pon.rx_dbm != null ? (fmtSigned(pon.rx_dbm, 2) + ' dBm') : '--' ],
 					[ '发射光功率', pon.tx_dbm != null ? (fmtSigned(pon.tx_dbm, 2) + ' dBm') : '--' ],
@@ -2721,6 +2737,7 @@ return view.extend({
 				ico = 'network';
 				appendSection(refs.detailBody, '接入与加速链路', [
 					[ '接入制式', fmtPonModeLabel(pon.mode) ],
+					[ '标称下行 / 上行', ponLineLabel(pon) ],
 					[ '注册状态', pon.state ? String(pon.state) : '--' ],
 					[ '接收光功率', pon.rx_dbm != null ? (fmtSigned(pon.rx_dbm, 2) + ' dBm') : '--' ],
 					[ '硬件加速连接占比', npu.hw_flow_pct != null ? (Number(npu.hw_flow_pct).toFixed(1) + '%') : '--' ],
@@ -2819,7 +2836,7 @@ return view.extend({
 					var pMutedLabel = (pObj.sub === 'LAN1占用' || pObj.sub === 'SFP占用') ? pObj.sub : '复用中';
 					appendSection(refs.detailBody, '物理接口详情', [
 						[ '接口名称', pObj.label ],
-						[ '接口规格', pObj.cap || '--' ],
+						[ pObj.kind === 'pon' ? '标称下行 / 上行' : '接口规格', pObj.kind === 'pon' ? ponLineLabel(pon) : (pObj.cap || '--') ],
 						[ '连接状态', pObj.up ? '已连接' : (pMuted ? pMutedLabel : (pInserted ? '已插入' : '未连接')) ],
 						[ '协商速率', pObj.up ? pObj.sub : '--' ],
 						[ '双工模式', pObj.duplex ? (pObj.duplex === 'full' ? '全双工' : String(pObj.duplex)) : '--' ],

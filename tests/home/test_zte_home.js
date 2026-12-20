@@ -38,6 +38,14 @@ const aclJson = JSON.parse(fs.readFileSync(aclPath, 'utf8'));
 const ponAclJson = JSON.parse(fs.readFileSync(ponAclPath, 'utf8'));
 const cssSrc = fs.readFileSync(cssPath, 'utf8');
 const jsSrc = fs.readFileSync(jsPath, 'utf8');
+const rates = Function(jsSrc.slice(jsSrc.indexOf('function ponLineRates('), jsSrc.indexOf('function fmtWifiMode(')) +
+	'return { ponLineLabel, shortPonCap };')();
+for (const [mode, expected] of [['XG-PON','10 / 2.5 Gbps'],['gpon','2.5 / 1.25 Gbps'],
+	['XGS-PON','10 / 10 Gbps'], ['10gepon_sym','10 / 10 Gbps'], ['10gepon_asym','10 / 1 Gbps'],
+	['EPON','1.25 / 1.25 Gbps'], ['unknown','--']])
+	assert.equal(rates.ponLineLabel({mode}), expected);
+assert.equal(rates.shortPonCap({}, {}), '--');
+
 const rpcdCSrc = fs.readdirSync(path.dirname(rpcdCPath))
 	.filter(f => /\.(c|h|inc)$/.test(f))
 	.map(f => fs.readFileSync(path.join(path.dirname(rpcdCPath), f), 'utf8')).join('\n');
