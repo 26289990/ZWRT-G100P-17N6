@@ -20,8 +20,8 @@ KERNEL_PATCHVER:=7.3
 # v2.3.0 adds the G100P-17N6 device trees and port mapping (779).
 # v3.0.0 rebases onto upstream ZFP V4.0 (735..738/740, O(1) zcam, native mcast,
 # #228/#266) with consolidated G100S/17N6/FTTR/MLO/TCF/PS/Dual-WAN patches (742..749).
-# Refresh the kernel and module packages together for the new NPU datapath.
-LINUX_RELEASE:=22
+# Keep kernel and module releases aligned with the SPI NAND driver.
+LINUX_RELEASE:=23
 
 DEVICE_TYPE:=basic
 
