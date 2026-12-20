@@ -96,6 +96,8 @@ FIXTURE = r'''
 
 typedef uint8_t u8;
 typedef uint16_t u16;
+typedef uint32_t u32;
+struct hlist_node { struct hlist_node *next, **pprev; };
 #define ETH_ALEN 6
 #define ZX279133_WIFI_VPORT_BASE 16
 #define ZX279133_WIFI_DYN_VPORT_MAX 46

@@ -48,7 +48,7 @@ class BackendTests(unittest.TestCase):
             logic += body(src, 'static int zx279133_tcf_admit_locked(')
             worker = body(src, 'static void zx279133_wifi_sta_work_fn(')
             logic += worker.split('zte_nppt_end(np);', 1)[0]
-            logic += 'zte_nppt_end(np); fixture_retry = retry; (void)sta_changed; (void)peer_changed;\n}\n'
+            logic += 'zte_nppt_end(np); fixture_retry = retry; (void)retry_fast; (void)retry_slow; (void)sta_changed; (void)peer_changed;\n}\n'
             fixture = (HERE / 'table.c').read_text().replace('/* STATION_TYPES */', types)
             (work / 'test.c').write_text(fixture.replace('/* WORKER */', logic))
             exe = work / 'test'
@@ -68,6 +68,9 @@ class BackendTests(unittest.TestCase):
             parts += [body(hdr, 'struct zx279133_mld_retire {', '};'), '#include "hardware.h"\n']
             parts += [body(src, f'static bool zx279133_wifi_sta_{k}(')
                       for k in ('ready', 'pending', 'retry', 'retiring')]
+            parts += [body(src, 'static inline u32 zx279133_wifi_mac_hash('),
+                      body(src, 'static void zx279133_wifi_sta_hash_unlink_locked('),
+                      body(src, 'static void zx279133_wifi_sta_hash_link_locked(')]
             # Run the driver's actual post-reset station and BA requeue loops.
             reprogram = body(src, 'static void zx279133_mtk_woe_hw_reprogram_locked(')
             parts += ['static void requeue_after_reset(struct zx279133_eth *eth) {\n'

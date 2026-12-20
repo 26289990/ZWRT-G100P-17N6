@@ -328,6 +328,7 @@ typedef uint32_t u32;
 #define spin_unlock_bh(l) assert(!(--(*(l))))
 #define mod_delayed_work(wq, w, d) ((void)(wq), (void)(w), (void)(d), work_queued++)
 static int system_percpu_wq;
+struct hlist_node { struct hlist_node *next, **pprev; };
 struct zte_nppt { int unused; };
 """ + types + r"""
 struct zx133_tcf_owner { u8 qid; };

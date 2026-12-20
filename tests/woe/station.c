@@ -15,6 +15,8 @@ typedef uint32_t u32;
 #define ZX279133_WIFI_VPORT_BASE 16
 #define ZX279133_WIFI_VPORT_MAX 18
 #define ZTE_WOE_REORDER_MAX_BAIDS 2
+struct hlist_node { struct hlist_node *next, **pprev; };
+struct hlist_head { struct hlist_node *first; };
 #include "driver.h"
 
 int main(void)

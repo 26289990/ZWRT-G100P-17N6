@@ -33,6 +33,11 @@ typedef uint32_t u32;
 #define spin_lock_irqsave(l,f) do { assert(!locked); locked=true; (f)=1; } while(0)
 #define spin_unlock_irqrestore(l,f) do { assert(locked && (f)); locked=false; } while(0)
 #define clear_bit(i,m) do { assert((i)==1); returned++; } while(0)
+#define __clear_bit(i,m) ((void)(i), (void)(m))
+#define eth_zero_addr(d) memset((d), 0, ETH_ALEN)
+#define atomic64_inc(p) (++(*(p)))
+struct hlist_node { struct hlist_node *next, **pprev; };
+static inline void zx279133_wifi_sta_hash_unlink_locked(void *s) { (void)s; }
 struct work_struct { int unused; };
 struct zte_nppt { int unused; };
 /* STATION_TYPES */
@@ -48,6 +53,8 @@ struct zx279133_eth {
     struct zte_nppt *flow_offload;
     struct zx279133_wifi_sta_entry wifi_stas[ZX279133_WIFI_MAX_WCIDS];
     struct zx279133_wifi_ba_entry wifi_bas[ZTE_WOE_REORDER_MAX_BAIDS];
+    unsigned long wifi_wcid_valid[1];
+    unsigned long long wifi_zcam_inplace, wifi_zcam_retries;
     struct zx279133_wifi_slot {
         bool mc2uc;
         u8 mld5_parent;
@@ -246,5 +253,14 @@ int main(void)
     assert(state.tcf.busy[65] && state.tcf.retired_port[65]==17 && !visible);
     assert(zx133_tcf_reap(&state.tcf,65,17,false)==-EAGAIN);
     assert(!zx133_tcf_reap(&state.tcf,65,17,true) && !state.tcf.busy[65]);
+    /* Make-Before-Break in-place ZCAM update (same MAC key): 0 ns blackhole,
+     * never erases/releases live slot, increments wifi_zcam_inplace. */
+    init(); sync_sta();
+    assert(zx279133_wifi_sta_ready(s) && visible && reserved && attempts == 1 && state.wifi_zcam_inplace == 0);
+    s->dl_plcr_en = true; s->dl_plcr_bucket = 3; s->dirty = true;
+    sync_sta();
+    assert(zx279133_wifi_sta_ready(s) && visible && reserved && attempts == 2 && state.wifi_zcam_inplace == 1);
+    remove_sta(); assert(!visible && !reserved && !mask && returned == 1);
+
     return 0;
 }

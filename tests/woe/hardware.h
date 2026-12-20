@@ -58,12 +58,15 @@ struct zx279133_eth {
 	bool ppu_wifi_d17_loaded;
 	int *woe_ops;
 	int datapath_lock;
+	struct hlist_head wifi_sta_by_mac[256];
 	struct zx279133_wifi_sta_entry wifi_stas[ZX279133_WIFI_MAX_WCIDS];
 	struct zx279133_wifi_ba_entry wifi_bas[ZTE_WOE_REORDER_MAX_BAIDS];
 	struct zx279133_wifi_slot wifi_slots[3];
 	unsigned long wifi_sta_slot_used[1];
 	unsigned long wifi_wcid_valid[1];
 	unsigned int wifi_roam_stale_del_ignored;
+	unsigned long long wifi_zcam_inplace;
+	unsigned long long wifi_zcam_retries;
 };
 struct zte_woe_dev { bool paired_ports, pair_ready; };
 static struct zte_woe_dev woe_context, *g_zte_woe = &woe_context;
@@ -113,6 +116,38 @@ static unsigned long find_first_zero_bit(unsigned long *value, unsigned long n)
 #define for_each_set_bit(bit, addr, size) \
 	for ((bit) = 0; (bit) < (size); (bit)++) \
 		if ((addr)[0] & (1ul << (bit)))
+#define INIT_HLIST_NODE(h) do { (h)->next = NULL; (h)->pprev = NULL; } while (0)
+static inline bool hlist_unhashed(const struct hlist_node *h) { return !h->pprev; }
+static inline void hlist_del_init(struct hlist_node *n)
+{
+	if (!hlist_unhashed(n)) {
+		struct hlist_node *next = n->next, **pprev = n->pprev;
+		*pprev = next;
+		if (next)
+			next->pprev = pprev;
+		INIT_HLIST_NODE(n);
+	}
+}
+static inline void hlist_add_head(struct hlist_node *n, struct hlist_head *h)
+{
+	struct hlist_node *first = h->first;
+	n->next = first;
+	if (first)
+		first->pprev = &n->next;
+	h->first = n;
+	n->pprev = &h->first;
+}
+#define hash_add(ht, node, key) hlist_add_head((node), &(ht)[(key) & 255U])
+#define hash_for_each_possible_safe(ht, obj, tmp, member, key) \
+	for (struct hlist_node *_p = (ht)[(key) & 255U].first; \
+	     _p && (((tmp) = _p->next), \
+		    ((obj) = (__typeof__(obj))((char *)_p - __builtin_offsetof(__typeof__(*(obj)), member))), 1); \
+	     _p = (tmp))
+static inline u32 get_unaligned_be32(const void *p)
+{
+	const u8 *b = (const u8 *)p;
+	return ((u32)b[0] << 24) | ((u32)b[1] << 16) | ((u32)b[2] << 8) | (u32)b[3];
+}
 #define bitmap_empty(v, n) ((v)[0] == 0)
 #define ether_addr_equal(a, b) (!memcmp(a, b, ETH_ALEN))
 #define is_zero_ether_addr(mac) (!memcmp(mac, (u8[ETH_ALEN]){0}, ETH_ALEN))

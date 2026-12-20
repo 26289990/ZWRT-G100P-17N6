@@ -34,6 +34,8 @@ typedef uint16_t __be16;
 #define ZX279133_WIFI_VPORT_BASE 16
 #define ZX279133_WIFI_VPORT_MAX 18
 #define ZTE_WOE_REORDER_MAX_BAIDS 2
+struct hlist_node { struct hlist_node *next, **pprev; };
+struct hlist_head { struct hlist_node *first; };
 '''
 
 FIXTURE = r'''
@@ -112,10 +114,6 @@ static const u8 first[6] = {2,1,2,3,4,1}, second[6] = {2,1,2,3,4,2};
 static const u8 primary[6] = {2,1,2,3,4,3}, partner[6] = {2,1,2,3,4,4};
 
 static u32 get_unaligned_be16(const u8 *a) { return ((u32)a[0]<<8)|a[1]; }
-static u32 get_unaligned_be32(const u8 *a)
-{
-    return (get_unaligned_be16(a)<<16)|get_unaligned_be16(a+2);
-}
 static u32 zx279133_eram_post_qmg_block(struct zx279133_eth *e, u32 blk)
 {
     assert(e==eth && !e->is_zx279132);
@@ -418,6 +416,9 @@ def make_src(work):
              tables, body(woe, 'bool zte_woe_any_enabled('),
              body(wifi, 'static inline u32\nzx279133_wifi_slot_policy_flags('),
              body(wifi, 'static bool zx279133_wifi_sta_ready('),
+             body(wifi, 'static inline u32 zx279133_wifi_mac_hash('),
+             body(wifi, 'static void zx279133_wifi_sta_hash_unlink_locked('),
+             body(wifi, 'static void zx279133_wifi_sta_hash_link_locked('),
              body(wifi, 'static bool zx279133_wifi_sta_pending('),
              body(wifi, 'static bool zx279133_mld5_policy_ready('),
              body(wifi, 'static bool zx279133_mld5_eligible('),
