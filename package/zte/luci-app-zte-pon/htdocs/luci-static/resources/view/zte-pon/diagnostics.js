@@ -741,7 +741,7 @@ return view.extend({
 			]),
 			E('div', { 'class': 'zont-context-bar' }, [
 				E('span', {}, [ '出厂 SN ', E('strong', { 'class': 'zont-mono' }, fac.sn || '-') ]),
-				E('span', {}, [ '出厂 MAC ', E('strong', { 'class': 'zont-mono' }, fac.mac || '-') ])
+				E('span', {}, [ '出厂 PON MAC ', E('strong', { 'class': 'zont-mono' }, api.factoryPonMac(fac) || '-') ])
 			]),
 			E('div', { 'class': 'zont-action-list' }, [
 				actionRow('备份参数分区', '下载设备原始参数分区镜像，刷机或迁移前建议妥善留存。',

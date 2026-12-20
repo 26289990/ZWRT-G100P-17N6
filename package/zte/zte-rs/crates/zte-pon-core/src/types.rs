@@ -635,3 +635,53 @@ pub fn parse_mac_str(s: &str) -> Option<[u8; 6]> {
     }
     Some(mac)
 }
+
+/// Increment only the NIC part. Carry must never change the vendor prefix.
+pub fn mac_add_offset(base: &[u8; 6], offset: u32) -> [u8; 6] {
+    let nic = (((base[3] as u32) << 16) | ((base[4] as u32) << 8) | (base[5] as u32))
+        .wrapping_add(offset)
+        & 0x00ff_ffff;
+    [
+        base[0],
+        base[1],
+        base[2],
+        ((nic >> 16) & 0xff) as u8,
+        ((nic >> 8) & 0xff) as u8,
+        (nic & 0xff) as u8,
+    ]
+}
+
+pub fn pon_label(base: [u8; 6]) -> [u8; 6] {
+    mac_add_offset(&base, 8)
+}
+
+/// Neither the old base default nor the previously persisted label is a clone.
+pub fn pon_override(base: Option<[u8; 6]>, candidate: Option<[u8; 6]>) -> Option<[u8; 6]> {
+    candidate.filter(|m| Some(*m) != base && Some(*m) != base.map(pon_label))
+}
+
+pub fn effective_pon_mac(base: Option<[u8; 6]>, candidate: Option<[u8; 6]>) -> Option<[u8; 6]> {
+    pon_override(base, candidate).or_else(|| base.map(pon_label))
+}
+
+pub fn pon_label_text(factory: &str) -> String {
+    parse_mac_str(factory).map(pon_label).map(|m| {
+        format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5])
+    }).unwrap_or_default()
+}
+
+#[test]
+fn pon_defaults_are_not_clones() {
+    let base = [0x02, 1, 2, 3, 0xff, 0xfa];
+    let label = [0x02, 1, 2, 4, 0, 2];
+    let custom = [0x02, 2, 3, 4, 5, 6];
+    assert_eq!(pon_label_text("02:01:02:03:FF:FA"), "02:01:02:04:00:02");
+    assert_eq!(pon_label_text(""), "");
+    for old in [None, Some(base), Some(label)] {
+        assert_eq!(pon_override(Some(base), old), None);
+        assert_eq!(effective_pon_mac(Some(base), old), Some(label));
+    }
+    assert_eq!(effective_pon_mac(Some(base), Some(custom)), Some(custom));
+    assert_eq!(effective_pon_mac(None, Some(custom)), Some(custom));
+    assert_eq!(effective_pon_mac(None, None), None);
+}

@@ -7,7 +7,7 @@ LUCI_PKGARCH:=all
 
 PKG_NAME:=luci-app-zte-pon
 PKG_VERSION:=4.0.0
-PKG_RELEASE:=14
+PKG_RELEASE:=15
 PKG_LICENSE:=GPL-2.0-only
 
 define Package/luci-app-zte-pon/conffiles

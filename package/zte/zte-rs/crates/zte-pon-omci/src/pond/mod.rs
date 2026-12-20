@@ -65,19 +65,14 @@ extern "C" fn on_signal(sig: c_int) {
 }
 
 fn load_local_mac(ctx: &mut PondCtx) {
-    if ctx.cfg.pon_mac_set {
-        ctx.local_mac = ctx.cfg.pon_mac_bytes;
+    let candidate = ctx.cfg.pon_mac_set.then_some(ctx.cfg.pon_mac_bytes);
+    if let Some(mac) = zte_pon_core::types::effective_pon_mac(parse_mac_str(&ctx.fac.mac), candidate) {
+        ctx.local_mac = mac;
         return;
     }
     let path = resolve_path(&format!("/sys/class/net/{}/address", ctx.cfg.netdev));
     if let Ok(line) = fs::read_to_string(path) {
         if let Some(m) = parse_mac_str(line.trim()) {
-            ctx.local_mac = m;
-            return;
-        }
-    }
-    if !ctx.fac.mac.is_empty() {
-        if let Some(m) = parse_mac_str(&ctx.fac.mac) {
             ctx.local_mac = m;
             return;
         }

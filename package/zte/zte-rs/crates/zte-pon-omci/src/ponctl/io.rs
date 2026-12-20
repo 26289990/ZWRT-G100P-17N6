@@ -529,14 +529,9 @@ pub fn apply_pon_netdev_mac(
     ucfg: Option<&UciCfg>,
     quiet_missing: bool,
 ) -> Result<(), i32> {
-    let mac = if let Some(u) = ucfg.filter(|u| u.pon_mac_set) {
-        u.pon_mac_bytes
-    } else if let Some(f) = fac.filter(|f| f.valid) {
-        match parse_mac_str(&f.mac) {
-            Some(m) => m,
-            None => return Ok(()),
-        }
-    } else {
+    let base = fac.filter(|f| f.valid).and_then(|f| parse_mac_str(&f.mac));
+    let candidate = ucfg.filter(|u| u.pon_mac_set).map(|u| u.pon_mac_bytes);
+    let Some(mac) = zte_pon_core::types::effective_pon_mac(base, candidate) else {
         return Ok(());
     };
 
@@ -583,7 +578,14 @@ pub fn persist_uci_pon_opt(uci_key: &str, val: &str) {
             .status();
     };
     run_quiet(&["-q", "set", "pon.main=pon"]);
-    run_quiet(&["-q", "set", &expr]);
+    if uci_key == "macaddr" {
+        run_quiet(&["-q", "delete", "pon.main.pon_mac"]);
+    }
+    if uci_key == "macaddr" && val.is_empty() {
+        run_quiet(&["-q", "delete", "pon.main.macaddr"]);
+    } else {
+        run_quiet(&["-q", "set", &expr]);
+    }
     run_quiet(&["-q", "commit", "pon"]);
     unsafe {
         secure_zero(expr.as_bytes_mut());

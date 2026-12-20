@@ -398,6 +398,14 @@ pub fn finalize_uci_cfg(
         }
     }
 
+    if let Some(base) = fac.and_then(|f| parse_mac_str(&f.mac)) {
+        if cfg.pon_mac_set && crate::types::pon_override(Some(base), Some(cfg.pon_mac_bytes)).is_none() {
+            cfg.pon_mac_set = false;
+            cfg.pon_mac_bytes = [0; 6];
+            cfg.pon_mac.clear();
+        }
+    }
+
     // Only provide hardware identity defaults (SN / hw_ver / model) when UCI
     // leaves them empty. Never backfill factory RegID/LOID/LOID password.
     if let Some(f) = fac.filter(|f| f.valid) {

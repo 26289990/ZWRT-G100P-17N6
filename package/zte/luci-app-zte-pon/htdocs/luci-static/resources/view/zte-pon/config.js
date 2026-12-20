@@ -510,10 +510,28 @@ return view.extend({
 		};
 
 		/* Tab 3: 设备克隆与出厂标识 */
-		o = s.taboption('identity', form.Value, 'macaddr', '光口克隆 MAC 地址', '留空使用出厂 MAC（' + (fac.mac || '-') + '）');
-		o.placeholder = fac.mac || 'AA:BB:CC:DD:EE:FF';
+		var labelMac = api.factoryPonMac(fac);
+		function cloneValue(value) {
+			function hex(v) { return String(v || '').trim().replace(/[:-]/g, '').toLowerCase(); }
+			var mac = hex(value);
+			return !mac || mac === hex(fac.mac) || mac === hex(labelMac) ? '' : String(value).trim();
+		}
+		o = s.taboption('identity', form.Value, 'macaddr', '光口克隆 MAC 地址', '留空使用出厂 PON MAC（' + (labelMac || '-') + '）');
+		o.placeholder = labelMac || 'AA:BB:CC:DD:EE:FF';
 		o.validate = validMac;
 		o.rmempty = true;
+		o.cfgvalue = function(sid) { return cloneValue(uci.get('pon', sid, 'macaddr')); };
+		o.write = function(sid, value) {
+			var clone = cloneValue(value);
+			if (clone)
+				uci.set('pon', sid, 'macaddr', clone);
+			else
+				this.remove(sid);
+		};
+		o.remove = function(sid) {
+			if (uci.get('pon', sid, 'macaddr') != null)
+				uci.unset('pon', sid, 'macaddr');
+		};
 
 		o = s.taboption('identity', form.Value, 'vendor_id', '厂商代码 (Vendor ID)', '4 位大写字母，留空按 SN 派生');
 		o.datatype = 'rangelength(4,4)';

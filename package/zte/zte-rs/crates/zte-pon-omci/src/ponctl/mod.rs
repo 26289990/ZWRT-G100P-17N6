@@ -14,6 +14,7 @@ use zte_pon_core::crypto::secure_zero;
 use zte_pon_core::pon_shm::read_epon_fec;
 use zte_pon_core::types::{
     enh_mode_to_str, mode_from_str, onu_state_str, parse_mac_str, parse_sn_8b,
+    pon_label, pon_label_text, pon_override,
 };
 use zte_pon_core::uci_cfg::load_factory_info;
 use zte_pon_core::ux3326s_fttr as fttr;
@@ -451,7 +452,7 @@ fn cmd_factory(refresh: bool) -> i32 {
         }
     };
     println!(
-        "param_partition={}\nmodel={}\nhw_ver={}\nsn={}\nvendor_id={}\nvssn={}\nmac={}\nregid={}\nloid={}\nhas_loid_password={}",
+        "param_partition={}\nmodel={}\nhw_ver={}\nsn={}\nvendor_id={}\nvssn={}\nmac={}\npon_mac={}\nregid={}\nloid={}\nhas_loid_password={}",
         fac.param_part,
         fac.model,
         fac.hw_ver,
@@ -459,6 +460,7 @@ fn cmd_factory(refresh: bool) -> i32 {
         fac.vendor_id,
         fac.vssn,
         fac.mac,
+        pon_label_text(&fac.mac),
         if fac.regid.is_empty() { "" } else { "***SET***" },
         fac.loid,
         u8::from(!fac.loid_passwd.is_empty())
@@ -509,7 +511,7 @@ fn cmd_apply_mac(pon_cfg_path: &str, refresh: bool) -> i32 {
             "base={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
             base[0], base[1], base[2], base[3], base[4], base[5]
         );
-        let default_pon = mac_add_offset(&base, 8);
+        let default_pon = pon_label(base);
         print!(
             " pon_default={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
             default_pon[0], default_pon[1], default_pon[2],
@@ -525,17 +527,10 @@ fn cmd_apply_mac(pon_cfg_path: &str, refresh: bool) -> i32 {
 
     let pon_name = find_pon_netdev_name();
     if let Some(ref pname) = pon_name {
-        /* A stored factory MAC (the old default) is not a custom PON MAC:
-         * the label PON address is factory + 8. */
-        let custom_pon = ucfg.pon_mac_set &&
-            base_opt.map_or(true, |b| ucfg.pon_mac_bytes != b);
-        let mac = if custom_pon {
-            ucfg.pon_mac_bytes
-        } else {
-            /* Label layout: PON is factory + 8, while the base/label MAC
-             * belongs to br-lan. */
-            mac_add_offset(&base_opt.unwrap_or([0; 6]), 8)
-        };
+        let custom = pon_override(base_opt, ucfg.pon_mac_set.then_some(ucfg.pon_mac_bytes));
+        let custom_pon = custom.is_some();
+        // A missing base and absent override were rejected before opening the socket.
+        let mac = custom.or_else(|| base_opt.map(pon_label)).expect("validated PON identity");
         used_macs.push(mac);
         match set_iface_mac(sock, pname, &mac) {
             Ok(_) => {
@@ -680,12 +675,13 @@ fn cmd_cred_update(
             let cur_mac = find_pon_netdev_name()
                 .and_then(|pn| read_first_line(&resolve_path(&format!("/sys/class/net/{pn}/address"))))
                 .filter(|s| !s.is_empty());
+            let label = pon_label_text(&fac.mac);
             let disp = if let Some(ref c) = cur_mac {
                 c.as_str()
             } else if ucfg.pon_mac_set {
                 ucfg.pon_mac.as_str()
-            } else if !fac.mac.is_empty() {
-                fac.mac.as_str()
+            } else if !label.is_empty() {
+                label.as_str()
             } else {
                 "-"
             };
@@ -699,6 +695,7 @@ fn cmd_cred_update(
             || val.eq_ignore_ascii_case("factory")
             || val.eq_ignore_ascii_case("default")
             || val.eq_ignore_ascii_case("auto")
+            || parse_mac_str(val).is_some_and(|m| pon_override(parse_mac_str(&fac.mac), Some(m)).is_none())
         {
             persist_uci_pon_opt("macaddr", "");
             ucfg.pon_mac_set = false;

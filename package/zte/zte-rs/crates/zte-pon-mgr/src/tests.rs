@@ -284,18 +284,15 @@ fn test_mac_normalization_and_migration() {
     );
     let ctx = td.ctx();
     let mut uci = UciStore::new(&ctx);
-    assert!(migrate_legacy_pon_mac(&ctx, &mut uci, "pon"));
-    assert!(uci.get("pon.main.pon_mac").is_some(), "custom PON MAC must survive migration");
-    let net = uci.load_package("network");
-    let pon_dev_sec = net
-        .sections
-        .iter()
-        .find(|s| s.stype == "device" && s.get_value("name").as_deref() == Some("pon"))
-        .expect("pon device section created");
-    assert_eq!(
-        pon_dev_sec.get_value("macaddr").as_deref(),
-        Some("02:AA:BB:CC:DD:EE")
-    );
+    assert!(migrate_legacy_pon_mac(&mut uci));
+    assert_eq!(uci.get("pon.main.macaddr").as_deref(), Some("02:AA:BB:CC:DD:EE"));
+    assert!(uci.get("pon.main.pon_mac").is_none());
+    assert_eq!(uci.load_package("network").sections.len(), 1);
+    assert!(uci.delete_opt("pon", "main", "macaddr") && uci.commit("pon"));
+    td.write("/etc/config/network", b"config device 'pon'\n option name 'pon'\n option macaddr '02:AA:BB:CC:DD:EE'\n");
+    let mut fresh = UciStore::new(&ctx);
+    assert!(!migrate_legacy_pon_mac(&mut fresh));
+    assert!(fresh.get("pon.main.macaddr").is_none());
 }
 
 #[test]

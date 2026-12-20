@@ -77,7 +77,7 @@ const diag = load('view/zte-pon/diagnostics');
 const reply = obj => ({code: 0, stdout: JSON.stringify(obj)});
 const driver = {present:true, mode:'xgpon', onu_state:'O5 (Operation)', tx_enabled:'1', rx_los:'0'};
 const data = {ok:true, engine:'shm-seqlock-v4', seq:2, static_gen:1, driver,
-	factory:{model:'fixture'}, optical:{rx_power_dbm:-18.42, tx_power_dbm:2.46, vcc_v:3.31},
+	factory:{model:'fixture', mac:'00:11:22:33:ff:fa'}, optical:{rx_power_dbm:-18.42, tx_power_dbm:2.46, vcc_v:3.31},
 	pond:{authentication_status:1, backend_state:'ready'}, npu:{ports:[{name:'pon', up:true}]}};
 async function test() {
 	assert(!acl.write.ubus.uci?.includes('commit'));
@@ -226,6 +226,23 @@ async function test() {
 	snapshot = data;
 	command = () => reply({supported_modes:['xgpon','10gepon_asym']});
 	const configPage = await config.render(await config.load());
+	assert.equal(api.factoryPonMac({mac: '00:11:22:ff:ff:fe'}), '00:11:22:00:00:06');
+	assert.equal(api.factoryPonMac({mac: 'not a MAC'}), '');
+	assert.equal(fields.macaddr.placeholder, '00:11:22:34:00:02');
+	const originalGet = env.uci.get;
+	let clone = '02:11:22:33:44:55';
+	env.uci.get = () => clone;
+	env.uci.unset = () => { clone = null; };
+	assert.equal(fields.macaddr.cfgvalue('main'), clone);
+	fields.macaddr.write('main', '001122340002');
+	assert.equal(clone, null);
+	fields.macaddr.write('main', '02:11:22:33:44:55');
+	assert.deepEqual(writes.pop(), ['pon','main','macaddr','02:11:22:33:44:55']);
+	clone = '00-11-22-33-FF-FA';
+	assert.equal(fields.macaddr.cfgvalue('main'), '');
+	fields.macaddr.remove('main');
+	assert.equal(clone, null);
+	env.uci.get = originalGet;
 	assert.equal(all(configPage).some(n => String(n.className || '').includes('zont-subnav')), false);
 	assert.equal(all(configPage).some(n => String(n.className || '').includes('zont-kpi-grid')), false);
 	assert.deepEqual(fields.mode.options,['xgpon','10gepon_asym']);

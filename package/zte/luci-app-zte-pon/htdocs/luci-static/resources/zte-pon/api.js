@@ -559,7 +559,19 @@ function pillCta(label, href, variant) {
 	]);
 }
 
+// The shared-memory RPC exposes the base only; keep its frozen ABI intact.
+function factoryPonMac(fac) {
+	if (fac.pon_mac)
+		return fac.pon_mac;
+	var hex = String(fac.mac || '').replace(/[:-]/g, '').toLowerCase();
+	if (!/^[0-9a-f]{12}$/.test(hex) || /^0+$/.test(hex) || (parseInt(hex.slice(0, 2), 16) & 1))
+		return '';
+	var nic = (parseInt(hex.slice(6), 16) + 8) & 0xffffff;
+	return (hex.slice(0, 6) + ('000000' + nic.toString(16)).slice(-6)).match(/../g).join(':');
+}
+
 return baseclass.extend({
+	factoryPonMac: factoryPonMac,
 	ensureCss: ensureCss,
 	parseJsonSafe: parseJsonSafe,
 	pollTelemetry: pollTelemetry,

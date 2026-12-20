@@ -131,19 +131,7 @@ pub fn l2br_vlan_act_str(act: u8) -> &'static str {
     }
 }
 
-pub fn mac_add_offset(base: &[u8; 6], offset: u32) -> [u8; 6] {
-    let nic = (((base[3] as u32) << 16) | ((base[4] as u32) << 8) | (base[5] as u32))
-        .wrapping_add(offset)
-        & 0x00ff_ffff;
-    [
-        base[0],
-        base[1],
-        base[2],
-        ((nic >> 16) & 0xff) as u8,
-        ((nic >> 8) & 0xff) as u8,
-        (nic & 0xff) as u8,
-    ]
-}
+pub use zte_pon_core::types::mac_add_offset;
 
 pub fn parse_lan_index(ifname: &str) -> Option<usize> {
     let rest = ifname.strip_prefix("lan")?;
@@ -552,6 +540,7 @@ pub fn format_status_json(inp: &StatusInputs<'_>) -> String {
     j.kv_str("vendor_id", &fac.vendor_id);
     j.kv_str("vssn", &fac.vssn);
     j.kv_str("mac", &fac.mac);
+    j.kv_str("pon_mac", &zte_pon_core::types::pon_label_text(&fac.mac));
     j.kv_str("regid", &fac.regid);
     j.kv_str("loid", &fac.loid);
     j.kv_bool("has_loid_password", !fac.loid_passwd.is_empty());

@@ -308,95 +308,18 @@ pub fn sync_factory_defaults(
     Ok(vars)
 }
 
-pub fn migrate_legacy_pon_mac(ctx: &SysCtx, uci: &mut UciStore<'_>, pon_dev: &str) -> bool {
-    let mut raw_mac = uci
-        .get("pon.main.macaddr")
-        .filter(|s| !s.is_empty())
-        .or_else(|| uci.get("pon.main.pon_mac").filter(|s| !s.is_empty()));
-    let mut changed = false;
-
-    /*
-     * Older 3.1.x builds moved a custom PON MAC into the network "pon"
-     * device and then deleted pon.main.macaddr.  zte-ponctl only reads
-     * pon.main.macaddr, so those installations silently fell back to the
-     * factory MAC.  Restore the canonical option from the network device;
-     * do not delete it again below.
-     */
-    if raw_mac.is_none() && uci.pkg_file_exists("network") {
-        let net = uci.load_package("network");
-        for (_, sec) in net.sections_with_ids() {
-            if sec.stype != "device" ||
-               sec.get_value("name").as_deref() != Some(pon_dev) {
-                continue;
-            }
-            let Some(candidate) = sec.get_value("macaddr") else {
-                continue;
-            };
-            let Some(norm) = normalize_unicast_mac(&candidate) else {
-                continue;
-            };
-            if uci.set_opt("pon", "main", "macaddr", &norm) && uci.commit("pon") {
-                raw_mac = Some(norm);
-                changed = true;
-            }
-            break;
-        }
-    }
-
-    let raw_mac = match raw_mac {
-        Some(m) => m,
-        None => return changed,
+// Import of old network device overrides happens once before netifd starts.
+// Never read that mirror on reload: an empty clone means return to the label.
+pub fn migrate_legacy_pon_mac(uci: &mut UciStore<'_>) -> bool {
+    let Some(old) = uci.get("pon.main.pon_mac").and_then(|m| normalize_unicast_mac(&m)) else {
+        return false;
     };
-
-    let norm_mac = normalize_unicast_mac(&raw_mac);
-    let mut migrated = false;
-
-    if uci.pkg_file_exists("network") {
-        if let Some(mac) = norm_mac {
-            let net = uci.load_package("network");
-            let mut pon_sec: Option<String> = None;
-            let mut pon_cur = String::new();
-            for (sec_id, sec) in net.sections_with_ids() {
-                if sec.stype == "device" && sec.get_value("name").as_deref() == Some(pon_dev) {
-                    pon_sec = Some(sec_id);
-                    pon_cur = sec.get_value("macaddr").unwrap_or_default();
-                }
-            }
-            match pon_sec {
-                None => {
-                    if let Some(new_sec) = uci.add_section("network", "device") {
-                        if uci.set_opt("network", &new_sec, "name", pon_dev)
-                            && uci.set_opt("network", &new_sec, "macaddr", &mac)
-                            && uci.commit("network")
-                        {
-                            changed = true;
-                            migrated = true;
-                        }
-                    }
-                }
-                Some(ref sec_id) if pon_cur.is_empty() => {
-                    if uci.set_opt("network", sec_id, "macaddr", &mac) && uci.commit("network") {
-                        changed = true;
-                        migrated = true;
-                    }
-                }
-                Some(ref sec_id) => {
-                    if !pon_cur.eq_ignore_ascii_case(&mac) &&
-                       uci.set_opt("network", sec_id, "macaddr", &mac) &&
-                       uci.commit("network") {
-                        changed = true;
-                    }
-                    migrated = true;
-                }
-            }
-        }
+    if uci.get("pon.main.macaddr").is_none_or(|m| m.is_empty())
+        && !uci.set_opt("pon", "main", "macaddr", &old)
+    {
+        return false;
     }
-
-    if migrated {
-        changed = true;
-    }
-    let _ = ctx;
-    changed
+    uci.delete_opt("pon", "main", "pon_mac") && uci.commit("pon")
 }
 
 pub fn sync_npu_pon_initial_mode(ctx: &SysCtx, mode: &str) {
@@ -528,13 +451,8 @@ pub fn apply_pon(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "1".to_string());
 
-    let mut net_migrated = false;
+    migrate_legacy_pon_mac(uci);
     let mut pon_dev = find_pon_netdev(ctx, uci);
-    if let Some(ref dev) = pon_dev {
-        if migrate_legacy_pon_mac(ctx, uci, dev) {
-            net_migrated = true;
-        }
-    }
 
     if enabled == "0" {
         stop_pon(ctx, pon_dev.as_deref())?;
@@ -556,11 +474,6 @@ pub fn apply_pon(
     }
 
     pon_dev = find_pon_netdev(ctx, uci);
-    if let Some(ref dev) = pon_dev {
-        if migrate_legacy_pon_mac(ctx, uci, dev) {
-            net_migrated = true;
-        }
-    }
     let old_mac = pon_dev
         .as_deref()
         .and_then(|d| ctx.read_trimmed(&format!("/sys/class/net/{d}/address")));
@@ -643,8 +556,7 @@ pub fn apply_pon(
     let new_mac = pon_dev
         .as_deref()
         .and_then(|d| ctx.read_trimmed(&format!("/sys/class/net/{d}/address")));
-    if net_migrated
-        || old_mac
+    if old_mac
             .as_deref()
             .zip(new_mac.as_deref())
             .is_some_and(|(o, n)| !o.is_empty() && !n.is_empty() && o != n)

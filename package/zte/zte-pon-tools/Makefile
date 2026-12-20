@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zte-pon-tools
 PKG_VERSION:=2.1
-PKG_RELEASE:=17
+PKG_RELEASE:=18
 PKG_FILE_DEPENDS:=$(CURDIR)/files $(CURDIR)/rpcd $(CURDIR)/src
 PKG_LICENSE:=GPL-2.0-only
 
@@ -13,7 +13,7 @@ define Package/zte-pon-tools
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=ZTE ZX279133 Native PON v2.1 Daemon, SeqLock SHM & RPCD Plugin
-  DEPENDS:=@TARGET_zte +zte-core +kmod-zte-npu-pon +kmod-i2c-gpio +rpcd +libubus +libubox +libblobmsg-json +libjson-c
+  DEPENDS:=@TARGET_zte +zte-core +kmod-zte-npu-pon +kmod-i2c-gpio +rpcd +libubus +libubox +libblobmsg-json +libjson-c +jq
 endef
 
 define Package/zte-pon-tools/description
