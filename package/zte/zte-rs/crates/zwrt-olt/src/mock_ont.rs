@@ -2310,13 +2310,24 @@ pub(crate) mod tests {
             serial(b"ZTEG1234", Some(2));
             let (summary, _) = engine.ranging_step(2).unwrap();
             assert!(summary.newly_provisioned.is_empty());
-            assert_eq!(summary.offline_cleaned, vec![2]);
-            assert_eq!(engine.onu(2).unwrap().state, OnuState::Offline);
+            assert!(summary.offline_cleaned.is_empty());
+            assert_eq!(engine.onu(2).unwrap().state, OnuState::Active);
+            assert_eq!(engine.onu(2).unwrap().provision_retry_at, Some(17));
+            assert_eq!(engine.onu(1).unwrap().state, OnuState::OmciProvisioned);
+            engine.tick(16).unwrap();
+            assert_eq!(engine.onu(2).unwrap().provision_retry_at, Some(17));
+            engine.tick(17).unwrap();
+            assert_eq!(engine.onu(2).unwrap().provision_retry_at, Some(32));
+            // Real LOS, unlike a missed OMCI reply, must revoke all grants.
+            bus.lock().unwrap().inject_los(2);
+            assert_eq!(engine.tick(18).unwrap().offline_cleaned, vec![2]);
+            assert_eq!(engine.onu(2).unwrap().provision_retry_at, None);
+            assert_eq!(engine.onu(2).unwrap().state, OnuState::Los);
             let failed = engine.onu(2).unwrap().plan;
 
             // A third ONU goes silent before its ranging reply. Stop retrying it.
             serial(b"FHTT5678", None);
-            engine.ranging_step(3).unwrap();
+            engine.ranging_step(19).unwrap();
             assert!(engine.has_ranging_onus());
             assert_eq!(engine.ranging_step(60).unwrap().0.offline_cleaned, vec![3]);
             assert!(!engine.has_ranging_onus());

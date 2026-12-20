@@ -242,8 +242,8 @@ pub struct OnuRecord {
     pub ctc_vlan_applied: bool,
     pub last_seen_secs: u64,
     pub provision_steps: Vec<String>,
-    /// Next time (secs) to retry OMCI bridge provisioning.
-    pub provision_retry_at: u64,
+    /// Only a peer-side provisioning failure schedules a retry.
+    pub provision_retry_at: Option<u64>,
 }
 
 impl OnuRecord {
@@ -258,6 +258,11 @@ impl OnuRecord {
         self.auth_me = None;
         self.auth_status = 0;
         self.loid.clear();
+        self.clear_bridge();
+    }
+
+    fn clear_bridge(&mut self) {
+        self.provision_retry_at = None;
         self.tcont_instance = None;
         self.bridged_unis.clear();
         self.unlocked_unis.clear();
@@ -1088,20 +1093,13 @@ impl OltEngine {
                 self.hal.open_discovery_window(self.pon_port, None)?;
                 let follow = self.tick(now_secs)?;
                 merge_tick_summary(&mut summary, follow);
-            } else if self.poll_tick % 15 == 0 {
-                // With provisioned ONUs online, periodically send Upstream_Overhead and
-                // open a short SN quiet window so newly attached O2/O3 ONUs are discovered
-                // without an OLT restart.  commit_sn_window zeroes the Ping-Pong cycle
-                // counters so the one-shot window is serviced while ONUs stay online.
-                if let Err(e) = self.send_broadcast_overhead() {
-                    eprintln!("zwrt-olt: 广播开销发送失败: {e}");
-                }
-                if let Err(e) = self.hal.open_discovery_window(self.pon_port, None) {
-                    eprintln!("zwrt-olt: 周期发现窗口打开失败: {e}");
-                } else {
-                    let follow = self.tick(now_secs)?;
-                    merge_tick_summary(&mut summary, follow);
-                }
+            } else if self.family().is_gpon() && self.poll_tick % 15 == 0 {
+                // Only the GPON MAC has the verified one-shot window alongside
+                // an active traffic map. Shared MAC/transport errors are fatal.
+                self.send_broadcast_overhead()?;
+                self.hal.open_discovery_window(self.pon_port, None)?;
+                let follow = self.tick(now_secs)?;
+                merge_tick_summary(&mut summary, follow);
             }
         }
 
@@ -1364,21 +1362,17 @@ impl OltEngine {
             self.deactivate_unresponsive_onu(onu_id, &mut summary)?;
         }
 
-        // Retry OMCI bridge provisioning for ONUs that are online but not yet
-        // provisioned (background retry, like openwrt-fttr's service retry).
-        let retry: Vec<(u16, String, OnuResourcePlan)> = self
-            .onus
-            .values()
-            .filter(|o| {
-                o.carries_data()
-                    && o.state != OnuState::OmciProvisioned
-                    && self.now_secs >= o.provision_retry_at
-            })
-            .map(|o| (o.onu_id, o.serial_str.clone(), o.plan))
-            .collect();
-        for (onu_id, serial, plan) in retry {
-            if let Err(e) = self.provision_onu_bridge(onu_id, &serial, plan, &mut summary) {
-                eprintln!("zwrt-olt: retry provision ONU {onu_id} failed: {e}");
+        // Process disconnects before retries; EPON has a separate CTC state machine.
+        if self.family().is_gpon() || self.family().is_xgpon() {
+            let due: Vec<_> = self.onus.values()
+                .filter(|o| {
+                    matches!(o.state, OnuState::Active | OnuState::Authenticated)
+                        && o.provision_retry_at.is_some_and(|at| now_secs >= at)
+                })
+                .map(|o| (o.onu_id, o.serial_str.clone(), o.plan))
+                .collect();
+            for (onu_id, serial, plan) in due {
+                self.provision_onu_bridge(onu_id, &serial, plan, &mut summary)?;
             }
         }
 
@@ -1727,6 +1721,9 @@ impl OltEngine {
             j.kv_str("序列号", &onu.serial_str);
             j.kv_str("厂商识别码", &onu.vendor_oui);
             j.kv_str("状态", onu_state_label_zh(&onu.state));
+            if let Some(at) = onu.provision_retry_at {
+                j.kv_u64("桥接重试时间", at);
+            }
             let auth_state = match onu.state {
                 _ if !self.auth.enabled() => "legacy",
                 OnuState::AuthPending => "pending",
@@ -2043,8 +2040,17 @@ impl OltEngine {
         // O4->O5 transition after Ranging_Time is asynchronous (~325 ms seen on
         // HL202). Re-send the OMCC assignment once it has settled so ONU-IDs
         // whose OMCC GEM port is not 1 work.
+        // Do not let the existing subscribers' ~512 ms map lapse while
+        // waiting for the new ONU to reach O5.
         #[cfg(not(test))]
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        for _ in 0..5 {
+            thread::sleep(Duration::from_millis(100));
+            if self.online_onu_count() > 0 {
+                if let Some(keeper) = &self.bwmap_keeper {
+                    keeper.rearm()?;
+                }
+            }
+        }
         self.hal.send_control(
             self.pon_port,
             &ControlMsg::GponPloam {
@@ -2389,6 +2395,18 @@ impl OltEngine {
     ) -> Result<()> {
         // Scope peer failures to the OMCI exchange. Never swallow Timeout from the
         // MAC, SPI tables or laser interlock, which are shared by all ONUs.
+        // Provisioning starts with MIB Reset. Invalidate the previous report
+        // even on a policy change, without withdrawing successful authentication.
+        if let Some(rec) = self.onus.get_mut(&onu_id) {
+            rec.clear_bridge();
+            if rec.state == OnuState::OmciProvisioned {
+                rec.state = if self.auth.enabled() {
+                    OnuState::Authenticated
+                } else {
+                    OnuState::Active
+                };
+            }
+        }
         let report = match self.omci_master.provision_transparent_bridge(
             self.omci_transport.as_ref(),
             self.family(),
@@ -2399,9 +2417,9 @@ impl OltEngine {
             Err(e @ (OltError::Timeout(_) | OltError::Protocol(_))) => {
                 // Keep the ONU online (it is registered in O5); retry the OMCI
                 // bridge provisioning later instead of deactivating it.
-                eprintln!("zwrt-olt: provision ONU {onu_id} failed (keep online, retry): {e}");
+                eprintln!("从光猫 {onu_id} 桥接尚未完成，15 秒后重试：{e}");
                 if let Some(rec) = self.onus.get_mut(&onu_id) {
-                    rec.provision_retry_at = self.now_secs + 15;
+                    rec.provision_retry_at = Some(self.now_secs.saturating_add(15));
                 }
                 return Ok(());
             }
@@ -2421,6 +2439,7 @@ impl OltEngine {
     ) {
         if let Some(rec) = self.onus.get_mut(&onu_id) {
             rec.state = OnuState::OmciProvisioned;
+            rec.provision_retry_at = None;
             rec.tcont_instance = Some(report.bound_tcont_instance);
             rec.bridged_unis = report.bridged_unis;
             rec.unlocked_unis = report.unlocked_unis;
@@ -2749,9 +2768,7 @@ impl OltEngine {
             let plan = self.policy.plan_onu_resources(family, existing_id)?;
             if let Some(rec) = self.onus.get_mut(&existing_id) {
                 rec.state = OnuState::Discovered;
-                if self.auth.enabled() {
-                    rec.clear_session();
-                }
+                rec.clear_session();
                 rec.plan = plan;
                 rec.epon_mac = epon_mac.or(rec.epon_mac);
                 rec.last_seen_secs = self.now_secs;
@@ -2802,7 +2819,7 @@ impl OltEngine {
                 ctc_vlan_applied: false,
                 last_seen_secs: self.now_secs,
                 provision_steps: Vec::new(),
-                provision_retry_at: 0,
+                provision_retry_at: None,
             },
         );
         self.serial_index.insert(serial_bytes, candidate);
@@ -2858,9 +2875,7 @@ impl OltEngine {
         };
         if let Some(rec) = self.onus.get_mut(&onu_id) {
             rec.state = offline_state;
-            if self.auth.enabled() {
-                rec.clear_session();
-            }
+            rec.clear_session();
             rec.last_seen_secs = self.now_secs;
         }
         let family = self.family();
@@ -4513,6 +4528,78 @@ mod auth_tests {
 
     fn preset(me: LoidMe) -> MockOnt {
         MockOnt::zte_zteg().with_loid(me, b"subGateway", b"0000000000")
+    }
+
+    #[test]
+    fn online_discovery_finds_a_second_onu_without_restarting_the_first() {
+        for family in [PonFamily::Gpon, PonFamily::GponSym] {
+            let mut rig = discover(family, "", vec![MockOnt::huawei_hwtc()]);
+            let first_resets = rig.1.lock().unwrap().onts[0].state.mib_reset_count;
+            rig.1.lock().unwrap().onts.push(MockOnt::zte_zteg());
+            for tick in 1..15 {
+                rig.0.ranging_step(2 * tick).unwrap();
+                assert_eq!(rig.0.online_onu_count(), 1);
+            }
+            let summary = rig.0.ranging_step(30).unwrap().0;
+            assert_eq!(summary.newly_discovered, vec![2]);
+            assert_eq!(summary.newly_provisioned, vec![2]);
+            assert_data(&rig, 1, true);
+            assert_data(&rig, 2, true);
+            let b = rig.1.lock().unwrap();
+            assert_eq!(b.onts[0].state.mib_reset_count, first_resets);
+            let assigns = b.sent_controls.iter().filter(|(msg, _)| matches!(msg,
+                ControlMsg::GponPloam { onu_id: 2, msg_id: ploam::DS_CONFIGURE_PORT_ID, .. }
+            )).count();
+            assert_eq!(assigns, 2);
+        }
+    }
+
+    #[test]
+    fn policy_retry_preserves_auth_but_invalidates_old_bridge() {
+        for family in [PonFamily::Gpon, PonFamily::XgsPon] {
+            let mut rig = discover(family, "auth_mode=loid_pw", vec![preset(Ctc)]);
+            assert_data(&rig, 1, true);
+            let ont = rig.1.lock().unwrap().onts.pop().unwrap();
+            rig.0.apply_policy_config(PolicyConfig::transparent()).unwrap();
+            let rec = rig.0.onu(1).unwrap();
+            assert_eq!(rec.state, OnuState::Authenticated);
+            assert!(rec.bridged_unis.is_empty() && rec.provision_steps.is_empty());
+            assert_eq!(rec.provision_retry_at, Some(16));
+            rig.1.lock().unwrap().onts.push(ont);
+            assert!(rig.0.tick(15).unwrap().newly_provisioned.is_empty());
+            assert_eq!(rig.0.tick(16).unwrap().newly_provisioned, vec![1]);
+            assert_eq!(rig.0.onu(1).unwrap().provision_retry_at, None);
+            assert_data(&rig, 1, true);
+            assert!(rig.0.tick(32).unwrap().newly_provisioned.is_empty());
+        }
+    }
+
+    #[test]
+    fn retry_does_not_hide_bus_errors_or_run_omci_for_epon() {
+        struct FailedBus;
+        impl OmciTransport for FailedBus {
+            fn exchange(&self, _: PonFamily, _: u16, _: &[u8]) -> Result<Vec<u8>> {
+                Err(OltError::Bus("模拟传输故障".into()))
+            }
+        }
+        for family in [PonFamily::Gpon, PonFamily::Epon1G, PonFamily::Epon10G] {
+            let mut rig = discover(PonFamily::Gpon, "", vec![MockOnt::huawei_hwtc()]);
+            if family.is_epon() {
+                let bus = MockFiberBus::new(family, vec![]);
+                rig.0.hal = Box::new(crate::mock_ont::MockOltHal::new(bus));
+            }
+            let rec = rig.0.onus.get_mut(&1).unwrap();
+            rec.state = OnuState::Active;
+            rec.provision_retry_at = Some(2);
+            rig.0.omci_transport = Box::new(FailedBus);
+            let rc = rig.0.tick(2);
+            if family.is_epon() {
+                assert!(rc.is_ok());
+                assert_eq!(rig.0.onu(1).unwrap().provision_retry_at, Some(2));
+            } else {
+                assert!(matches!(rc, Err(OltError::Bus(_))));
+            }
+        }
     }
 
     #[test]

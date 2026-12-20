@@ -1528,49 +1528,38 @@ impl OmciMaster {
         onu_id: u16,
         format: OmciFormat,
         ext_vlan_entity_id: u16,
+        bridge_port_inst: u16,
         uni_kind: UniKind,
         uni_entity_id: u16,
         vlan_mode: VlanTagMode,
-    ) -> Result<()> {
-        // G.988 ME 171 association type: 11 = PPTP Ethernet UNI (with the
-        // associated ME pointer), 10 = VEIP.  (2 is not accepted by HL202's
-        // omci_agent and is rejected with ProcessingError.)
-        let assoc_type: u8 = match uni_kind {
-            UniKind::PptpEth => 11,
-            UniKind::Veip => 10,
+    ) -> Result<bool> {
+        // G.988 9.3.13: PPTP Ethernet UNI = 2, VEIP = 10. Some legacy
+        // ONUs only accept association 0 (the corresponding MAC bridge port).
+        let (assoc, pointer) = match uni_kind {
+            UniKind::PptpEth => (2, uni_entity_id),
+            UniKind::Veip => (10, uni_entity_id),
         };
-        let mut create_body = Vec::with_capacity(3);
-        create_body.push(assoc_type);
-        create_body.extend_from_slice(&uni_entity_id.to_be_bytes());
-
-        let create_req = OmciMessage::new_request(
-            self.alloc_tci(),
-            OmciMsgType::Create,
-            format,
-            me_class::EXT_VLAN_TAGGING_OP_CONFIG_DATA,
-            ext_vlan_entity_id,
-            create_body,
-        );
-        // Some ONUs answer Create with a transient error or reject the entity
-        // while still working with the existing one; retry and continue.
-        let mut create_ok = false;
-        for attempt in 0..3 {
-            let create_resp = self.send_and_decode(transport, family, onu_id, &create_req)?;
-            match Self::check_result(&create_resp, true, "创建扩展 VLAN 标记配置") {
-                Ok(_) => {
-                    create_ok = true;
-                    break;
-                }
-                Err(e) => {
-                    eprintln!("zwrt-olt: ME 171 创建第 {} 次未成功: {e}", attempt + 1);
-                    #[cfg(not(test))]
-                    std::thread::sleep(std::time::Duration::from_millis(200));
-                }
-            }
+        let create = |kind: u8, ptr: u16| {
+            let [hi, lo] = ptr.to_be_bytes();
+            let req = OmciMessage::new_request(
+                self.alloc_tci(), OmciMsgType::Create, format,
+                me_class::EXT_VLAN_TAGGING_OP_CONFIG_DATA, ext_vlan_entity_id,
+                vec![kind, hi, lo],
+            );
+            self.send_and_decode(transport, family, onu_id, &req)
+        };
+        let mut resp = create(assoc, pointer)?;
+        if uni_kind == UniKind::PptpEth
+            && matches!(resp.contents.first(), Some(1 | 3))
+        {
+            resp = create(0, bridge_port_inst)?;
         }
-        if !create_ok {
-            eprintln!("zwrt-olt: ME 171 创建未成功，继续尝试配置已有条目");
+        // Transparent forwarding needs no translation on a bridge that
+        // explicitly lacks this ME. Never skip a required PVID or a failed Set.
+        if vlan_mode == VlanTagMode::Transparent && matches!(resp.contents.first(), Some(2 | 4)) {
+            return Ok(false);
         }
+        Self::check_result(&resp, true, "创建扩展 VLAN 标记配置")?;
 
         // 设置 Input TPID (Attr 3) = 0x8100, Output TPID (Attr 4) = 0x8100, Downstream mode (Attr 5) = 0
         let mut tpid_body = Vec::with_capacity(7);
@@ -1588,12 +1577,7 @@ impl OmciMaster {
             tpid_body,
         );
         let tpid_resp = self.send_and_decode(transport, family, onu_id, &tpid_req)?;
-        // Some ONUs do not create the ME 171 entity (Create answers success but
-        // the instance stays absent).  Keep going so the bridge/UNI provisioning
-        // still completes.
-        if let Err(e) = Self::check_result(&tpid_resp, false, "设置扩展 VLAN TPID 参数") {
-            eprintln!("zwrt-olt: 忽略 ME 171 TPID 设置失败: {e}");
-        }
+        Self::check_result(&tpid_resp, false, "设置扩展 VLAN TPID 参数")?;
 
         // 下发 Attr 6 (Received frame VLAN tagging operation table, mask bit 10 = 0x0400)
         let rules = build_ext_vlan_rules(vlan_mode);
@@ -1611,11 +1595,9 @@ impl OmciMaster {
                 rule_body,
             );
             let rule_resp = self.send_and_decode(transport, family, onu_id, &rule_req)?;
-            if let Err(e) = Self::check_result(&rule_resp, false, "写入扩展 VLAN 规则条目") {
-                eprintln!("zwrt-olt: 忽略 ME 171 规则写入失败: {e}");
-            }
+            Self::check_result(&rule_resp, false, "写入扩展 VLAN 规则条目")?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// 步骤 8a：解锁 UNI 端口（`PPTP Ethernet UNI` ME 11 Attr 5 = 0，或 `VEIP` ME 329 Attr 1 = 0）。
@@ -2005,16 +1987,20 @@ impl OmciMaster {
             bridged_unis.push((uni_kind, uni_inst));
 
             let ext_vlan_inst = 0x0200u16.saturating_add(idx as u16);
-            self.configure_ext_vlan_tagging(
+            let tagged = self.configure_ext_vlan_tagging(
                 transport,
                 family,
                 onu_id,
                 format,
                 ext_vlan_inst,
+                bridge_port_inst,
                 uni_kind,
                 uni_inst,
                 spec.vlan_mode,
             )?;
+            if !tagged {
+                steps.push(format!("端口 0x{uni_inst:04x} 不支持扩展 VLAN，使用原生透明桥接"));
+            }
 
             if self
                 .unlock_uni(transport, family, onu_id, format, uni_kind, uni_inst)
@@ -2031,7 +2017,7 @@ impl OmciMaster {
             )));
         }
         steps.push(format!(
-            "UNI侧桥接与VLAN配置完成(成功={},解锁={})",
+            "UNI侧桥接完成(成功={},解锁={})",
             bridged_unis.len(),
             unlocked_unis.len()
         ));
@@ -2194,6 +2180,67 @@ pub fn encode_optical_test_tlvs(
         out.extend_from_slice(&raw.to_be_bytes());
     }
     out
+}
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct VlanReplies {
+        result: u8,
+        writes: Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl OmciTransport for VlanReplies {
+        fn exchange(&self, _: PonFamily, _: u16, tx: &[u8]) -> Result<Vec<u8>> {
+            let req = OmciMessage::decode(tx, true)?;
+            let mut writes = self.writes.lock().unwrap();
+            writes.push(req.contents[..3].to_vec());
+            let code = match self.result {
+                1 if writes.len() == 1 => 1,
+                4 => 4,
+                9 if req.msg_type == OmciMsgType::Set => 9,
+                _ => 0,
+            };
+            OmciMessage::new_response(req.tci, req.msg_type, req.format,
+                req.me_class, req.me_instance, vec![code]).encode()
+        }
+    }
+
+    #[test]
+    fn ethernet_prefers_standard_association_then_uses_its_bridge_port() {
+        let t = VlanReplies { result: 1, writes: Mutex::new(Vec::new()) };
+        assert!(OmciMaster::new().configure_ext_vlan_tagging(
+            &t, PonFamily::Gpon, 1, OmciFormat::Baseline, 0x200, 5,
+            UniKind::PptpEth, 0x101, VlanTagMode::Transparent,
+        ).unwrap());
+        let writes = t.writes.lock().unwrap();
+        assert_eq!(writes[0], [2, 1, 1]);
+        assert_eq!(writes[1], [0, 0, 5]);
+    }
+
+    #[test]
+    fn required_vlan_or_failed_set_never_reports_success() {
+        for (mode, code) in [
+            (VlanTagMode::TagPvid { vlan_id: 20, pbit: 0 }, 4),
+            (VlanTagMode::TagPvid { vlan_id: 20, pbit: 0 }, 9),
+            (VlanTagMode::Transparent, 9),
+            (VlanTagMode::Transparent, 4),
+        ] {
+            let t = VlanReplies { result: code, writes: Mutex::new(Vec::new()) };
+            let result = OmciMaster::new().configure_ext_vlan_tagging(
+                &t, PonFamily::Gpon, 1, OmciFormat::Baseline, 0x200, 5,
+                UniKind::Veip, 1, mode,
+            );
+            assert_eq!(t.writes.lock().unwrap()[0], [10, 0, 1]);
+            if mode == VlanTagMode::Transparent && code == 4 {
+                assert!(!result.unwrap());
+            } else {
+                assert!(matches!(result, Err(OltError::Protocol(_))));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

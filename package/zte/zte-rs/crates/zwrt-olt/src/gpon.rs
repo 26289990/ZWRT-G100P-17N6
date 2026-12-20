@@ -547,14 +547,14 @@ impl GponMacHal {
         // cycle has drained.  While ONUs are online the 12-bit cycle counter is
         // re-armed to 0xFFF frames, so zero both Ping-Pong cycle counters before
         // the trigger; otherwise SN_START stays set and the window never runs.
-        // 16-bit registers: keep the neighbouring halves intact
-        // (0x030a40 = CYCMAPA_G | CYCMAPB_G, 0x030a42 = CYCMAPB_G | CBAC | TMCTRL).
+        // Read both before changing either one. Preserve every non-counter
+        // field, including the neighbouring control bits in these SPI words.
         let cyc_a = regs::pon_reg(reg::TDBA_CYCMAPA_G, pon);
         let cyc_b = regs::pon_reg(reg::TDBA_CYCMAPB_G, pon);
-        let va = self.bus.read32(cyc_a).unwrap_or(0);
-        self.bus.write32(cyc_a, va & 0xffff_0000)?;
-        let vb = self.bus.read32(cyc_b).unwrap_or(0);
-        self.bus.write32(cyc_b, vb & 0xffff_0000)?;
+        let va = fabric::reject_all_ones_spi(self.bus.read32(cyc_a)?, cyc_a, "GPON 周期表 A")?;
+        let vb = fabric::reject_all_ones_spi(self.bus.read32(cyc_b)?, cyc_b, "GPON 周期表 B")?;
+        self.bus.write32(cyc_a, va & !BWMAP_MAX_CYCLES)?;
+        self.bus.write32(cyc_b, vb & !BWMAP_MAX_CYCLES)?;
         self.bus.write32(
             regs::pon_reg(reg::TDBA_CPU_CTRL, pon),
             (ctrl & !reg::TDBA_SN_FIELDS) | trigger,
@@ -564,7 +564,11 @@ impl GponMacHal {
         #[cfg(not(test))]
         {
             std::thread::sleep(std::time::Duration::from_millis(2));
-            let _ = self.wait_sn_idle(pon)?;
+            self.wait_sn_idle(pon)?;
+        }
+        // Resume the last grants immediately, not on the next daemon tick.
+        if let Some(keeper) = &self.bwmap_keeper {
+            keeper.rearm()?;
         }
         Ok(())
     }
@@ -1750,6 +1754,8 @@ mod tests {
             let traffic = bus.peek_indir(IndirBase::GponTdba, 0, 1, 0).unwrap();
             assert_eq!(traffic[0] & 0x14, rate);
             for target in [None, Some(7)] {
+                bus.seed_reg(reg::TDBA_CYCMAPA_G, 0x4321_afff);
+                bus.seed_reg(reg::TDBA_CYCMAPB_G, 0x1301_5abc);
                 bus.clear_ops();
                 if target.is_none() {
                     send_discovery_overhead(&hal, 0).unwrap();
@@ -1774,6 +1780,8 @@ mod tests {
                     expected.extend([(0x030a05, 0x0030_0000 | i as u32), (0x030a08, hi), (0x030a07, lo)]);
                 }
                 expected.extend((0..4).map(|i| (0x030a05, 0x1030_0000 | i)));
+                expected.push((reg::TDBA_CYCMAPA_G, 0x4321_a000));
+                expected.push((reg::TDBA_CYCMAPB_G, 0x1301_5000));
                 expected.push((0x030aca, 0x870));
                 let writes: Vec<_> = bus
                     .ops()
@@ -1789,6 +1797,32 @@ mod tests {
                 assert_eq!(bus.peek_reg(reg::TDBA_CBAS), 1 << 16);
                 assert_eq!(bus.peek_indir(IndirBase::GponTdba, 0, 1, 0).unwrap(), traffic);
             }
+        }
+    }
+
+    #[test]
+    fn discovery_counter_read_failure_cannot_half_clear_or_trigger() {
+        use crate::bus::BusOp;
+        struct BadCounter(InMemoryBus, u32);
+        impl Zx279201Bus for BadCounter {
+            fn read32(&self, addr: u32) -> Result<u32> {
+                if addr == self.1 {
+                    return Err(OltError::Bus("计数器读取失败".into()));
+                }
+                self.0.read32(addr)
+            }
+            fn write32(&self, addr: u32, val: u32) -> Result<()> {
+                self.0.write32(addr, val)
+            }
+            fn is_laser_allowed(&self) -> bool { false }
+        }
+        for failed in [reg::TDBA_CYCMAPA_G, reg::TDBA_CYCMAPB_G] {
+            let bus = Arc::new(BadCounter(InMemoryBus::new_zx279201(), failed));
+            let hal = GponMacHal::new(bus.clone(), PonFamily::Gpon).unwrap();
+            assert!(matches!(hal.open_discovery_window(0, None), Err(OltError::Bus(_))));
+            assert!(!bus.0.ops().iter().any(|op| matches!(op, BusOp::Write {
+                addr: reg::TDBA_CYCMAPA_G | reg::TDBA_CYCMAPB_G | reg::TDBA_CPU_CTRL, ..
+            })));
         }
     }
 
