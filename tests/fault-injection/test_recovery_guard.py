@@ -73,6 +73,8 @@ class RecoveryGuard(unittest.TestCase):
             (self.d / name).mkdir(parents=True)
         for name in ("etc/passwd", "etc/group", "etc/shadow", "proc/cmdline", "tmp/sysupgrade.tar"):
             (self.d / name).touch()
+        # End-of-archive blocks: exercise the mocked tar exit, not the length guard.
+        (self.d / "tmp/sysupgrade.tar").write_bytes(bytes(1024))
         marker = self.d / "tmp/zwrt-config-restored"
         harness = """
 mount_root() { :; }
