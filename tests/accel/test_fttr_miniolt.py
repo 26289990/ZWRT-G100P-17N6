@@ -396,6 +396,8 @@ int main(void)
         pstore_fn = extract_func(src, 'static ssize_t miniolt_power_store(')
         fstore_fn = extract_func(src, 'static ssize_t fttr_ctrl_store(')
 
+        lease_fns = extract_func(src, 'static void zx201_laser_forget_locked(')
+        lease_fns += extract_func(src, 'static void zx201_laser_off_locked(')
         harness = self.root / 'test_743_gpon.c'
         harness.write_text('''
 #pragma GCC diagnostic ignored "-Wunused-parameter"
@@ -520,7 +522,13 @@ static int regmap_clear_bits(struct regmap *map, unsigned int reg, unsigned int 
 #define regmap_read_poll_timeout(map, reg, val, cond, us, to) \
     ((void)(map), (void)(reg), (void)(us), (void)(to), (val) = ZX201_PON_PLL_LOCK, (cond) ? 0 : -ETIMEDOUT)
 
-''' + base_prof + '\n' + gpio_init_fn + '\n' + poff_fn + '\n' + pon_fn + '\n' + pshow_fn + '\n' + pstore_fn + '\n' + fstore_fn + '''
+static void *zx201_laser_owner;
+static unsigned int zx201_laser_lease_ms;
+#define cancel_delayed_work(work) ((void)0)
+#define ZX201_MINIOLT_TX_DIS_REG ZX201_REG_MINIOLT_TX_DIS
+#define ZX201_GPON_DTX_TX_CFG ZX201_REG_GPON_DTX_TX_CFG
+#define ZX201_GPON_PONDIS_SOFT ZX201_GPON_DTX_PONDIS_SOFT
+''' + lease_fns + base_prof + '\n' + gpio_init_fn + '\n' + poff_fn + '\n' + pon_fn + '\n' + pshow_fn + '\n' + pstore_fn + '\n' + fstore_fn + '''
 int main(void) {
     struct regmap map = {0};
     struct device dev = { .drvdata = &map };
@@ -594,230 +602,35 @@ int main(void) {
             'drivers/net/ethernet/zte/zx279133-main.c',
             'drivers/net/ethernet/zte/zx279133-netdev.c',
             'drivers/net/ethernet/zte/zx279133-idm.c',
+            'drivers/net/ethernet/zte/zx279133-fttr.c',
         ]
         apply_matching_patches(self.root, files)
         main_c = (self.root / files[1]).read_text()
         netdev_c = (self.root / files[2]).read_text()
         idm_c = (self.root / files[3]).read_text()
 
-        # Structural invariants locked in Phase 1 gatekeeper review (#33/#36) + v2.1.2 switchdev hardening
+        native_c = (self.root / files[4]).read_text()
+        # Native UNI56 owns service lifetime; the compatibility ABI must
+        # remain visible to both OLT managers, with filtering before learning.
         self.assertIn('DEVICE_ATTR(companion_miniolt_enable, 0600', main_c)
-        self.assertIn('DEVICE_ATTR(fttr_gem_list, 0600', netdev_c)
-        self.assertIn('DEVICE_ATTR(fttr_mac_table, 0400', netdev_c)
-        self.assertIn('DEVICE_ATTR(fttr_client_isolate, 0644', netdev_c)
-        self.assertIn('devm_add_action_or_reset(dev, zx279133_companion_miniolt_cleanup', main_c)
-
-        set_en = extract_func(netdev_c, 'int zx279133_companion_miniolt_set_enabled(')
-        self.assertIn('register_netdevice(', set_en)
-        self.assertIn('unregister_netdevice(', set_en)
-        self.assertIn('zx279133_fttr_register_switchdev(eth, fttr);', set_en)
-        self.assertGreaterEqual(set_en.count('zx279133_fttr_unregister_switchdev(fttr);'), 2)
-        self.assertNotIn('register_netdev(', set_en)
-        self.assertNotIn('unregister_netdev(', set_en)
-        self.assertNotIn('devm_', set_en)
-
-        xmit_common = extract_func(netdev_c, 'static netdev_tx_t zx279133_start_xmit_common(')
-        self.assertLess(xmit_common.index('return NETDEV_TX_BUSY;'),
-                        xmit_common.index('ZX279133_ZX201_FTTR_TPID'))
-        self.assertIn('0x08070000U', xmit_common)
-        self.assertIn('0x08000000U', xmit_common)
-        self.assertIn('0x08010000U', xmit_common)
-        self.assertIn('!is_fttr_tx', xmit_common)
-
-        pause_fn = extract_func(netdev_c, 'static bool zx279133_shared_tx_pause(')
-        resume_fn = extract_func(netdev_c, 'static void zx279133_shared_tx_resume(')
-        reclaim_fn = extract_func(idm_c, 'unsigned int zx279133_idm_tx_reclaim_queue_locked(')
-        self.assertIn('eth->fttr_ndev', pause_fn)
-        self.assertIn('eth->fttr_ndev', resume_fn)
-        self.assertIn('eth->fttr_ndev', reclaim_fn)
-
-        fast_tun = extract_func(idm_c, 'static bool zx279133_idm_rx_try_tun(')
-        self.assertLess(fast_tun.index('rcu_access_pointer(eth->fttr_ndev)'),
-                        fast_tun.index('ZX279133_ZX201_UNI_PORT'))
-
-        self.assertIn('zx279133_fttr_learn_sa(eth,\n\t\t\t\t\t\t\t\t       skb->data + ETH_ALEN,', idm_c)
-        self.assertNotIn('eth_hdr(skb)', idm_c[idm_c.index('ZX279133_ZX201_FTTR_TPID'):
-                                                idm_c.index('ZX279133_ZX201_FTTR_TPID') + 1800])
-
-        # Compile and unit-test real learn_sa / lookup_mac / gem_in_list C logic
-        learn_locked_fn = extract_func(netdev_c, 'static bool zx279133_fttr_learn_sa_locked(')
-        learn_fn = extract_func(netdev_c, 'void zx279133_fttr_learn_sa(')
-        lookup_locked_fn = extract_func(netdev_c, 'static u16 zx279133_fttr_lookup_mac_locked(')
-        # 751 adds forward declarations for these two helpers; match the
-        # definitions (including their parameter list/opening brace) so the
-        # harness does not slice in the forward declaration + lookup helper.
-        lookup_fn = extract_func(
-            netdev_c,
-            'static u16 zx279133_fttr_lookup_mac(struct zx279133_eth *eth, const u8 *mac)\n{')
-        gem_in_fn = extract_func(
-            netdev_c,
-            'static bool zx279133_fttr_gem_in_list(const struct zx279133_fttr_gems *gems,\n\t\t\t\t      u16 gem_id)\n{')
-
-        harness = self.root / 'test_766.c'
-        harness.write_text('''
-#include <assert.h>
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-
-typedef uint8_t u8;
-typedef uint16_t u16;
-typedef uint32_t u32;
-#define ETH_ALEN 6
-#define HZ 100UL
-#define ZX279133_FTTR_MAC_BUCKETS 4096U
-#define ZX279133_FTTR_MAC_PROBE_MAX 16U
-#define ZX279133_FTTR_MAC_AGE_SECS 300U
-#define ZX279133_FTTR_MAX_GEMS 100U
-#define ZX279133_FTTR_GEM_MIN 1U
-#define ZX279133_FTTR_GEM_MAX 4095U
-#define likely(x) (x)
-#define unlikely(x) (x)
-#define READ_ONCE(x) (x)
-#define WRITE_ONCE(x, v) ((x) = (v))
-#define rcu_read_lock() do {} while (0)
-#define rcu_read_unlock() do {} while (0)
-#define rcu_dereference(p) (p)
-#define spin_lock_bh(l) ((void)(l))
-#define spin_unlock_bh(l) ((void)(l))
-#define time_after(a, b) ((long)((b) - (a)) < 0)
-#define time_before(a, b) time_after(b, a)
-
-static unsigned long jiffies = 1000UL;
-static bool force_collision = false;
-
-static bool is_valid_ether_addr(const u8 *m)
-{
-    if (m[0] & 1) return false;
-    return (m[0] | m[1] | m[2] | m[3] | m[4] | m[5]) != 0;
-}
-static bool ether_addr_equal(const u8 *a, const u8 *b)
-{
-    return memcmp(a, b, ETH_ALEN) == 0;
-}
-static void ether_addr_copy(u8 *d, const u8 *s) { memcpy(d, s, ETH_ALEN); }
-
-struct zx279133_fttr_mac_entry {
-    u8 mac[ETH_ALEN];
-    u16 gem_id;
-    unsigned long last_seen;
-    bool valid;
-};
-struct zx279133_fttr_gems {
-    u16 count;
-    u16 gems[ZX279133_FTTR_MAX_GEMS];
-};
-struct zx279133_fttr_priv {
-    bool client_isolate;
-    unsigned int mac_count;
-};
-struct net_device {
-    struct zx279133_fttr_priv priv;
-};
-static inline struct zx279133_fttr_priv *netdev_priv(const struct net_device *dev)
-{
-    return (struct zx279133_fttr_priv *)&dev->priv;
-}
-struct zx279133_eth {
-    int fttr_mac_lock;
-    struct zx279133_fttr_mac_entry *fttr_mac_tbl;
-    struct net_device *fttr_ndev;
-};
-static bool zx279133_fttr_is_local_mac_rcu(const struct zx279133_eth *eth,
-                                           const struct net_device *fndev,
-                                           const u8 *mac)
-{
-    (void)eth;
-    (void)fndev;
-    (void)mac;
-    return false;
-}
-
-static u32 zx279133_fttr_mac_hash(const u8 *mac)
-{
-    if (force_collision)
-        return 42U;
-    return ((u32)mac[4] << 4 | mac[5]) & (ZX279133_FTTR_MAC_BUCKETS - 1U);
-}
-''' + learn_locked_fn + learn_fn + lookup_locked_fn + lookup_fn + gem_in_fn + '''
-int main(void)
-{
-    struct net_device fttr_ndev = { 0 };
-    struct zx279133_eth eth = { .fttr_ndev = &fttr_ndev };
-    eth.fttr_mac_tbl = calloc(ZX279133_FTTR_MAC_BUCKETS, sizeof(*eth.fttr_mac_tbl));
-    assert(eth.fttr_mac_tbl);
-
-    u8 mac_a[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x01 };
-    u8 mac_b[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x02 };
-    u8 zero_m[6] = { 0 };
-    u8 mcast_m[6] = { 0x01, 0x00, 0x5e, 0x00, 0x00, 0x01 };
-
-    /* Reject invalid MACs and out-of-range GEM IDs */
-    zx279133_fttr_learn_sa(&eth, zero_m, 1024);
-    zx279133_fttr_learn_sa(&eth, mcast_m, 1024);
-    zx279133_fttr_learn_sa(&eth, mac_a, 0);
-    zx279133_fttr_learn_sa(&eth, mac_a, 4096);
-    assert(zx279133_fttr_lookup_mac(&eth, mac_a) == 0);
-    assert(fttr_ndev.priv.mac_count == 0);
-
-    /* Basic learn, lookup, and GEM move update */
-    zx279133_fttr_learn_sa(&eth, mac_a, 1024);
-    zx279133_fttr_learn_sa(&eth, mac_b, 1025);
-    assert(fttr_ndev.priv.mac_count == 2);
-    assert(zx279133_fttr_lookup_mac(&eth, mac_a) == 1024);
-    assert(zx279133_fttr_lookup_mac(&eth, mac_b) == 1025);
-    zx279133_fttr_learn_sa(&eth, mac_a, 1026);
-    assert(fttr_ndev.priv.mac_count == 2);
-    assert(zx279133_fttr_lookup_mac(&eth, mac_a) == 1026);
-
-    /* 300s aging expiration decrements mac_count accurately */
-    jiffies += (ZX279133_FTTR_MAC_AGE_SECS * HZ) + 1UL;
-    assert(zx279133_fttr_lookup_mac(&eth, mac_a) == 0);
-    assert(zx279133_fttr_lookup_mac(&eth, mac_b) == 0);
-    assert(fttr_ndev.priv.mac_count == 0);
-
-    /* Forced 16-slot collision + oldest eviction test */
-    force_collision = true;
-    for (unsigned i = 0; i < ZX279133_FTTR_MAC_PROBE_MAX; i++) {
-        u8 m[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0x00, (u8)(i + 1) };
-        jiffies += 10UL;
-        zx279133_fttr_learn_sa(&eth, m, (u16)(2000 + i));
-    }
-    assert(fttr_ndev.priv.mac_count == ZX279133_FTTR_MAC_PROBE_MAX);
-    /* Refresh entry #0 so entry #1 becomes the oldest */
-    u8 m0[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0x00, 1 };
-    u8 m1[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0x00, 2 };
-    u8 m17[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0x00, 17 };
-    jiffies += 10UL;
-    zx279133_fttr_learn_sa(&eth, m0, 2000);
-    jiffies += 10UL;
-    zx279133_fttr_learn_sa(&eth, m17, 2017);
-    assert(fttr_ndev.priv.mac_count == ZX279133_FTTR_MAC_PROBE_MAX);
-    assert(zx279133_fttr_lookup_mac(&eth, m0) == 2000);
-    assert(zx279133_fttr_lookup_mac(&eth, m1) == 0);    /* oldest evicted */
-    assert(zx279133_fttr_lookup_mac(&eth, m17) == 2017);
-
-    /* Active GEM list & anti-reflection simulation */
-    struct zx279133_fttr_gems gems = { .count = 3, .gems = { 1024, 1025, 1026 } };
-    assert(zx279133_fttr_gem_in_list(&gems, 1025));
-    assert(!zx279133_fttr_gem_in_list(&gems, 1099));
-    u16 src_gem = 1025, flooded = 0;
-    for (u16 i = 0; i < gems.count; i++) {
-        if (gems.gems[i] != src_gem) {
-            assert(gems.gems[i] == 1024 || gems.gems[i] == 1026);
-            flooded++;
-        }
-    }
-    assert(flooded == 2);
-
-    free(eth.fttr_mac_tbl);
-    return 0;
-}
-''')
-        exe = self.cc([harness], 'test_766')
-        subprocess.run([exe], check=True, timeout=10)
+        self.assertIn('DEVICE_ATTR(fttr_gem_list, 0600', native_c)
+        self.assertIn('DEVICE_ATTR(fttr_mac_table, 0400', native_c)
+        self.assertIn('DEVICE_ATTR(fttr_client_isolate, 0644', native_c)
+        self.assertIn('zx279133_companion_fttr_register(eth)', main_c)
+        self.assertIn('register_switchdev_notifier(&eth->fttr_switchdev_nb)', native_c)
+        self.assertLess(native_c.index('unregister_switchdev_notifier('), native_c.index('unregister_netdev(ndev)'))
+        self.assertIn('synchronize_net();', native_c)
+        self.assertLess(idm_c.index('zx279133_fttr_gem_allowed('), idm_c.index('zx279133_fttr_learn_rx('))
+        self.assertIn('zx279133_fttr_skb_mark_ingress(skb, in_gem)', idm_c)
+        self.assertIn('zx279133_fttr_lookup_sa_gem(', idm_c)
+        self.assertIn('zx279133_start_xmit_common(skb, eth->ndev, ndev)', native_c)
+        self.assertIn('ZX279133_ZX201_FTTR_TPID', native_c)
+        self.assertIn('zx279133_start_xmit_common(', netdev_c)
+        self.assertIn('fttr_gem_list_store', native_c)
+        self.assertIn('synchronize_rcu()', native_c)
+        self.assertIn('zx279133_fttr_scrub_local_macs(eth)', native_c)
+        # test_fttr_isolate compiles and exercises the actual native FDB,
+        # ingress, GEM allowlist and egress implementations together.
 
     def test_libctsgw_events_and_sn_redaction(self):
         harness = self.root / 'test_libctsgw.c'

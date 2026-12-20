@@ -145,7 +145,7 @@ _Static_assert(offsetof(struct zte_npu_wan_binding_req, wanid_mask)==16, "bad ma
 struct hlist_node { struct hlist_node *next, **pprev; };
 struct hlist_head { struct hlist_node *first; };
 struct zx279133_flow_entry {
-    struct hlist_node wan_node, binding_node;
+    struct hlist_node wan_node, binding_node, cookie_node;
     int upstream, wanid, wan_sid, failed, retired, cookie, reply_indexed, fblock;
     struct zx279133_flow_entry *reply_key;
     struct {
@@ -155,6 +155,8 @@ struct zx279133_flow_entry {
 };
 struct zx279133_flow_offload {
     int lock, detached;
+    struct hlist_head *cookie_ht;
+    unsigned cookie_ht_bits;
     struct hlist_head wan_buckets[32], wan_bindings[1];
 };
 #define ZTE_NPPT_WANID_COUNT 32
@@ -167,7 +169,7 @@ struct zx279133_flow_offload {
 #define mutex_unlock(p) assert(--*(p) == 0)
 #define schedule_work(x) ((void)0)
 #define rhashtable_lookup_fast(t,key,p) (key)
-#define xa_for_each(t,i,e) for ((i)=0,(e)=NULL; (i)<0; ++(i))
+''' + region(self.flow, '#define zx279133_flows_for_each_safe(', 'static DEFINE_MUTEX(zx279133_offload_instances_lock)') + r'''
 static void hlist_add_head(struct hlist_node *n, struct hlist_head *h) {
     n->next=h->first;
     n->pprev=&h->first;
@@ -231,6 +233,12 @@ int main(void) {
     r.vlan_id=42; r.pppoe_sid=0;
     assert(!zx279133_wan_binding(&o,&r) && r.flushed==2);
     assert(!o.wan_bindings[0].first && !o.wan_buckets[31].first);
+    struct hlist_head ht[2]={0};
+    o.cookie_ht=ht; o.cookie_ht_bits=1;
+    struct zx279133_flow_entry orphan={0};
+    hlist_add_head(&orphan.cookie_node,&ht[1]);
+    assert(!zx279133_offload_flush_wanid(&o,-1,&flushed));
+    assert(orphan.retired && flushed==1);
     o.detached=1;
     assert(zx279133_wan_binding(&o,&r)==-ENODEV);
     assert(zx279133_offload_flush_wanid(&o,32,&flushed)==-EINVAL);

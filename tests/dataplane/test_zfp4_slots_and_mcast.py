@@ -89,8 +89,11 @@ class Zfp4SlotsAndHardeningTests(unittest.TestCase):
         self.assertIn("zx279133-mcast.o", txt)
         self.assertIn("module_param_cb(mcast_offload", txt)
         self.assertIn("zx279133-mcast", txt)
-        # Upstream 739 (zte-fttrd) must stay skipped so zwrt-olt 743/744 ABI is preserved.
-        self.assertEqual(list(ZTE_PATCHES.glob("739-*.patch")), [])
+        # Native FTTR now owns the data path; 744 layers the zwrt-olt ABI on it.
+        native = ZTE_PATCHES / "739-net-zx279133-fttr-uni56-datapath.patch"
+        self.assertEqual(list(ZTE_PATCHES.glob("739-*.patch")), [native])
+        self.assertIn("zx279133-fttr.c", native.read_text())
+        self.assertIn("zx279133_fttr_rx_isolate_drop", native.read_text())
         self.assertTrue((ZTE_PATCHES / "743-mfd-zx279201-fttr-laser-reset-and-ioctl-allowlist.patch").is_file())
         self.assertTrue((ZTE_PATCHES / "744-net-zx279133-companion-fttr-0702-datapath.patch").is_file())
 
@@ -125,7 +128,7 @@ class Zfp4SlotsAndHardeningTests(unittest.TestCase):
         self.assertIn("PKG_RELEASE:=$(if $(CONFIG_TARGET_zte_zx279133),21,3)", mk)
 
         zte_mk = (ROOT / "target/linux/zte/Makefile").read_text()
-        self.assertIn("LINUX_RELEASE:=19", zte_mk)
+        self.assertIn("LINUX_RELEASE:=22", zte_mk)
 
 
 if __name__ == "__main__":
