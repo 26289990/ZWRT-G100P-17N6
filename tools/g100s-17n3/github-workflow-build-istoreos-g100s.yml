@@ -224,14 +224,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/g100-out/release"
-          bins=(*-squashfs-sysupgrade.bin)
+          release_dir="$RUNNER_TEMP/g100-out/release"
+          bins=("$release_dir"/*-squashfs-sysupgrade.bin)
           (( ${#bins[@]} == 3 )) || { echo "::error::Expected 3 sysupgrade images, got ${#bins[@]}"; exit 1; }
           tag="$RELEASE_TAG"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "${bins[@]}" --clobber
+          repo="$GITHUB_REPOSITORY"
+          if gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
+            gh release upload "$tag" "${bins[@]}" -R "$repo" --clobber
           else
-            gh release create "$tag" "${bins[@]}" \
+            gh release create "$tag" "${bins[@]}" -R "$repo" \
               --title "G100S/G100P iStoreOS $tag (local test build)" \
               --notes "Built from ${{ github.ref_name }} @ ${{ github.sha }} with a temporary local APK key. Device /etc/apk/config sets allow-untrusted." \
               --target "${{ github.sha }}"
