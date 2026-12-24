@@ -17,7 +17,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: g100-multi-${{ github.ref }}
@@ -218,3 +218,21 @@ jobs:
           if-no-files-found: warn
           compression-level: 0
           retention-days: 30
+
+      - name: Publish firmware to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/g100-out/release"
+          bins=(*-squashfs-sysupgrade.bin)
+          (( ${#bins[@]} == 3 )) || { echo "::error::Expected 3 sysupgrade images, got ${#bins[@]}"; exit 1; }
+          tag="$RELEASE_TAG"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${bins[@]}" --clobber
+          else
+            gh release create "$tag" "${bins[@]}" \
+              --title "G100S/G100P iStoreOS $tag (local test build)" \
+              --notes "Built from ${{ github.ref_name }} @ ${{ github.sha }} with a temporary local APK key. Device /etc/apk/config sets allow-untrusted." \
+              --target "${{ github.sha }}"
+          fi
