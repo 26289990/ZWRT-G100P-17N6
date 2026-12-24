@@ -165,29 +165,28 @@ jobs:
           set +x
           set -euo pipefail
           umask 077
-          mkdir "$RUNNER_TEMP/g100-signer"
-          key="$RUNNER_TEMP/g100-signer/private-key.pem"
           [[ ! -e private-key.pem && ! -L private-key.pem && ! -e public-key.pem && ! -L public-key.pem ]]
-          openssl ecparam -name prime256v1 -genkey -noout -out "$key"
-          openssl pkey -in "$key" -pubout -out public-key.pem
+          openssl ecparam -name prime256v1 -genkey -noout -out private-key.pem
+          openssl ec -in private-key.pem -pubout > public-key.pem
           chmod 644 public-key.pem
           echo "Generated temporary local APK signing key for test build"
 
       - name: Build all three firmware sets (unsigned release staging)
         run: |
           set -euo pipefail
-          export BUILD_KEY_APK_SEC="$RUNNER_TEMP/g100-signer/private-key.pem"
-          trap 'rm -f -- "$BUILD_KEY_APK_SEC"' EXIT
-          test -s "$BUILD_KEY_APK_SEC"
+          test -s private-key.pem
           jobs=$(nproc)
           if (( jobs > 4 )); then jobs=4; fi
           # Reserve memory for the kernel linker and firmware compressors.
           ram_jobs=$(awk '/^MemTotal:/ {print int($2 / 2200000)}' /proc/meminfo)
           if (( jobs > ram_jobs )); then jobs=$ram_jobs; fi
           if (( jobs < 1 )); then jobs=1; fi
-          make -j"$jobs" BUILD_KEY_APK_SEC="$BUILD_KEY_APK_SEC" ||
-            make -j1 BUILD_KEY_APK_SEC="$BUILD_KEY_APK_SEC"
-          [[ ! -e private-key.pem && ! -L private-key.pem ]]
+          make -j"$jobs" || {
+            echo "::group::Verbose package/index diagnostic"
+            make -j1 V=s package/index || true
+            echo "::endgroup::"
+            false
+          }
           mkdir -p "$RUNNER_TEMP/g100-out/release" "$RUNNER_TEMP/g100-out/kmods"
           cp bin/targets/zte/zx279133/*-squashfs-sysupgrade.bin "$RUNNER_TEMP/g100-out/release/"
           cp bin/targets/zte/zx279133/packages/kernel-*.apk \
@@ -199,8 +198,8 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          rm -f -- "$RUNNER_TEMP/g100-signer/private-key.pem"
-          test ! -e "$RUNNER_TEMP/g100-signer/private-key.pem"
+          rm -f -- private-key.pem
+          test ! -e private-key.pem
 
       - name: Upload pre-signing candidates for offline signing
         uses: actions/upload-artifact@v4
