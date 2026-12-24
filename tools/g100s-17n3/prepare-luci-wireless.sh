@@ -8,8 +8,8 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 patchfile="$repo/tools/g100s-17n3/luci-wireless-radio-edit.patch"
 target="${1:-$repo/feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js}"
 
-upstream_sha=6385cebb2b415257d05def51e890620d7e6b9f8b14071a374ed9dc2ed392c45f
-patched_sha=077cc201ecf37b67475b52c9e34108694355cbff70bfee8225a042fe8f4abfab
+upstream_sha=f52bb32428ca12ed7268498143b64518d91c42709c940040166f9527a3174f57
+patched_sha=700e90c01c3186c7cbaa74b37f5e05c0ccb8e72a1984d41492a4506048041edc
 
 hash_file() {
 	if command -v sha256sum >/dev/null 2>&1; then
